@@ -1,135 +1,99 @@
 """
-HydraBaseScraper - Base class for hybrid scrapers
-Combines Camoufox + Scrapling + Crawl4AI
+Hydra Base Scraper - Combined Camoufox + Scrapling + Crawl4AI architecture
+Single browser process with multiple heads for anti-detection scraping.
 """
 import asyncio
 import logging
 from abc import ABC, abstractmethod
-from typing import Optional, List, Dict, Any
-from pathlib import Path
 from datetime import datetime
+from typing import List, Dict, Any, Optional
 
-from .camoufox_engine import CamoufoxEngine
-from .scrapling_driver import ScraplingDriver
-from .crawl4ai_extractor import Crawl4AIExtractor, ExtractorSchema
+from src.scrapers.hydra.camoufox_engine import CamoufoxEngine
+from src.scrapers.hydra.scrapling_driver import ScraplingDriver, ScraplingResult
+from src.scrapers.hydra.crawl4ai_extractor import Crawl4AIExtractor, ExtractorSchema
 
 logger = logging.getLogger(__name__)
 
 
 class HydraBaseScraper(ABC):
-    """
-    Base scraper using Hydra architecture:
-    - Camoufox for anti-detection
-    - Scrapling for human-like browsing
-    - Crawl4AI for semantic extraction
-    """
+    """Base class for Hydra-architectured scrapers."""
 
     def __init__(self, name: str, headless: bool = True):
         self.name = name
         self.headless = headless
-        self.engine: Optional[CamoufoxEngine] = None
-        self.driver: Optional[ScraplingDriver] = None
-        self.extractor: Optional[Crawl4AIExtractor] = None
-        self._initialized = False
+        self._camoufox: Optional[CamoufoxEngine] = None
+        self._scrapling: Optional[ScraplingDriver] = None
+        self._extractor: Optional[Crawl4AIExtractor] = None
 
     async def initialize(self) -> None:
         """Initialize all Hydra components."""
-        if self._initialized:
-            return
+        self._camoufox = CamoufoxEngine(headless=self.headless)
+        self._scrapling = ScraplingDriver()
+        self._extractor = Crawl4AIExtractor()
 
-        logger.info(f"Initializing {self.name} Hydra scraper")
+        await self._camoufox.start()
+        await self._scrapling.initialize()
+        await self._extractor.initialize()
 
-        # Start Camoufox
-        self.engine = CamoufoxEngine(headless=self.headless)
-        await self.engine.start()
-
-        # Start Scrapling with CDP
-        if self.engine.cdp_url:
-            self.driver = ScraplingDriver(cdp_url=self.engine.cdp_url)
-            await self.driver.start()
-
-        # Start Crawl4AI extractor
-        self.extractor = Crawl4AIExtractor()
-        await self.extractor.start()
-
-        # Register schemas
         self._register_schemas()
-
-        self._initialized = True
-        logger.info(f"{self.name} Hydra scraper initialized")
+        logger.info(f"{self.name} Hydra initialized")
 
     def _register_schemas(self) -> None:
         """Register CSS extraction schemas. Override in subclasses."""
         pass
 
-    async def fetch_page(
+    def fetch_page(
         self,
         url: str,
-        wait_for: Optional[str] = None,
         timeout: int = 30,
+        **kwargs
     ) -> Optional[str]:
-        """Fetch a page and return HTML."""
-        if not self.driver:
-            await self.initialize()
+        """Fetch a page and return HTML content."""
+        try:
+            result: ScraplingResult = self._scrapling.fetch(
+                url, timeout=timeout, **kwargs
+            )
 
-        result = await self.driver.fetch(
-            url=url,
-            wait_for=wait_for,
-            timeout=timeout,
-        )
+            if result.success and result.html:
+                return result.html
 
-        if result.success:
-            return result.html
-        else:
-            logger.error(f"{self.name}: Failed to fetch {url}: {result.error}")
+            logger.warning(f"{self.name}: Failed to fetch {url}")
+            return None
+
+        except Exception as e:
+            logger.error(f"{self.name}: Fetch error: {e}")
             return None
 
     async def extract_data(
         self,
         html: str,
         schema_name: str,
+        base_url: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """Extract data from HTML using registered schema."""
-        if not self.extractor:
-            await self.initialize()
+        """Extract data using registered schema."""
+        if not html:
+            return []
 
-        return await self.extractor.extract(html, schema_name)
-
-    async def quick_extract(
-        self,
-        html: str,
-        selector: str,
-        attributes: Optional[List[str]] = None,
-        multiple: bool = True,
-    ) -> List[Dict[str, Any]]:
-        """Quick extraction without pre-registered schema."""
-        if not self.extractor:
-            await self.initialize()
-
-        return await self.extractor.extract_from_raw(
-            html=html,
-            selector=selector,
-            attributes=attributes,
-            multiple=multiple,
-        )
+        try:
+            return await self._extractor.extract(html, schema_name, base_url)
+        except Exception as e:
+            logger.warning(f"{self.name}: Extraction error: {e}")
+            return []
 
     async def close(self) -> None:
-        """Cleanup all resources."""
-        if self.driver:
-            await self.driver.stop()
-        if self.extractor:
-            await self.extractor.stop()
-        if self.engine:
-            await self.engine.stop()
-        self._initialized = False
-        logger.info(f"{self.name} Hydra scraper closed")
+        """Cleanup all Hydra components."""
+        tasks = []
+        if self._camoufox:
+            tasks.append(self._camoufox.stop())
+        if self._scrapling:
+            tasks.append(self._scrapling.close())
+        if self._extractor:
+            tasks.append(self._extractor.close())
+
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     @abstractmethod
-    async def search(
-        self,
-        origin: str,
-        destination: str,
-        date: str,
-    ) -> List[Dict[str, Any]]:
-        """Search for trips. Must be implemented by subclasses."""
+    async def search(self, origin: str, destination: str, date_str: str) -> List[Dict[str, Any]]:
+        """Implement search logic in subclass."""
         pass

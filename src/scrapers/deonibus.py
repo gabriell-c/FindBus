@@ -50,7 +50,7 @@ class DeOnibusScraper(BaseScraper):
                     dest_slug = destination.lower().replace(" ", "-")
                     url = f"https://www.deonibus.com.br/bus/{origin_slug}/{dest_slug}/{date_str}"
 
-                    html = await self.fetch_page(url)
+                    html = self.fetch_page(url)
                     if not html:
                         return []
 

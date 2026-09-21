@@ -1,155 +1,121 @@
 """
-Crawl4AI Extractor - CSS schema extraction using JsonCssExtractionStrategy
-Uses raw://html protocol for fast extraction without second browser
+Crawl4AI Extractor - Semantic web extraction with CSS schemas
+Uses Crawl4AI's JsonCssExtractionStrategy for structured data extraction.
 """
+import asyncio
 import logging
-from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field
+from typing import List, Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass
 class ExtractorSchema:
-    """CSS extraction schema for Crawl4AI."""
+    """Schema for CSS-based data extraction."""
     name: str
     css_selector: str
     attributes: List[str] = field(default_factory=list)
-    children: Optional['ExtractorSchema'] = None
-    multiple: bool = False
+    multiple: bool = True
 
 
 class Crawl4AIExtractor:
-    """
-    Semantic web extraction using Crawl4AI JsonCssExtractionStrategy.
-    Uses raw://html protocol — no second browser needed.
-    """
+    """Extractor using Crawl4AI's semantic extraction."""
 
     def __init__(self):
-        self._crawler = None
         self._schemas: Dict[str, ExtractorSchema] = {}
-
-    async def start(self) -> None:
-        """Initialize Crawl4AI crawler."""
-        try:
-            from crawl4ai import AsyncWebCrawler
-            self._crawler = AsyncWebCrawler()
-            await self._crawler.start()
-            logger.info("Crawl4AIExtractor initialized")
-        except ImportError:
-            logger.error("Crawl4AI not installed. Run: pip install crawl4ai")
-            raise
-
-    async def stop(self) -> None:
-        """Cleanup resources."""
-        if self._crawler:
-            try:
-                await self._crawler.close()
-            except Exception as e:
-                logger.warning(f"Error stopping Crawl4AIExtractor: {e}")
-            finally:
-                self._crawler = None
+        self._extractor = None
 
     def register_schema(self, name: str, schema: ExtractorSchema) -> None:
-        """Register a CSS extraction schema."""
+        """Register an extraction schema."""
         self._schemas[name] = schema
         logger.info(f"Registered schema: {name}")
+
+    async def initialize(self) -> None:
+        """Initialize Crawl4AI extractor."""
+        try:
+            from crawl4ai import AsyncWebCrawler
+            self._extractor = AsyncWebCrawler()
+            await self._extractor.__aenter__()
+            logger.info("Crawl4AI extractor initialized")
+        except ImportError:
+            logger.warning("Crawl4AI not installed, extraction will use regex fallback")
+            self._extractor = None
 
     async def extract(
         self,
         html: str,
         schema_name: str,
+        base_url: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """
-        Extract data from HTML using registered schema.
+        """Extract data using registered schema."""
+        schema = self._schemas.get(schema_name)
+        if not schema:
+            logger.warning(f"No schema registered for: {schema_name}")
+            return []
 
-        Args:
-            html: Raw HTML content
-            schema_name: Name of registered schema
-        """
-        if schema_name not in self._schemas:
-            raise ValueError(f"Schema '{schema_name}' not registered")
-
-        schema = self._schemas[schema_name]
+        if not self._extractor:
+            # Fallback to regex extraction
+            return self._regex_extract(html, schema)
 
         try:
+            # Use raw HTML with Crawl4AI
             from crawl4ai import JsonCssExtractionStrategy
 
-            # Build extraction config
-            config = {
-                "name": schema.name,
-                "selector": schema.css_selector,
-                "multiple": schema.multiple,
-            }
+            strategy = JsonCssExtractionStrategy(
+                schema={
+                    "name": schema.name,
+                    "selector": schema.css_selector,
+                    "multiple": schema.multiple,
+                    "extract": {attr: f"@{attr}" for attr in schema.attributes} if schema.attributes else None,
+                }
+            )
 
-            if schema.attributes:
-                config["attributes"] = schema.attributes
-
-            # Use raw://html protocol
-            url = f"raw://html"
-
-            strategy = JsonCssExtractionStrategy(config)
-
-            if self._crawler:
-                result = await self._crawler.arun(
-                    url=url,
-                    html=html,
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._extractor.arun,
+                    f"raw://{html[:1000]}",  # Crawl4AI accepts raw HTML via raw:// protocol
                     extraction_strategy=strategy,
-                )
+                ),
+                timeout=15
+            )
 
-                if result.success and result.extracted_content:
-                    import json
-                    return json.loads(result.extracted_content)
+            if result.success and result.extracted_content:
+                import json
+                return json.loads(result.extracted_content)
 
             return []
 
         except Exception as e:
-            logger.error(f"Extraction failed for schema '{schema_name}': {e}")
-            return []
+            logger.warning(f"Crawl4AI extraction failed, using regex fallback: {e}")
+            return self._regex_extract(html, schema)
 
-    async def extract_from_raw(
-        self,
-        html: str,
-        selector: str,
-        attributes: Optional[List[str]] = None,
-        multiple: bool = True,
-    ) -> List[Dict[str, Any]]:
-        """
-        Quick extraction without pre-registered schema.
+    def _regex_extract(self, html: str, schema: ExtractorSchema) -> List[Dict[str, Any]]:
+        """Fallback regex extraction."""
+        import re
+        results = []
 
-        Args:
-            html: Raw HTML content
-            selector: CSS selector
-            attributes: Attributes to extract
-            multiple: Whether to extract multiple elements
-        """
-        try:
-            from crawl4ai import JsonCssExtractionStrategy
+        # Simple regex-based extraction
+        pattern = re.compile(schema.css_selector.replace(".", r"\.").replace("#", r"\#"), re.IGNORECASE)
+        matches = pattern.findall(html)
 
-            config = {
-                "selector": selector,
-                "multiple": multiple,
-            }
+        for match in matches:
+            item = {}
+            for attr in schema.attributes:
+                attr_pattern = re.compile(rf'{attr}=["\']([^"\']+)["\']', re.IGNORECASE)
+                attr_match = attr_pattern.search(html)
+                if attr_match:
+                    item[attr] = attr_match.group(1)
+            if item:
+                results.append(item)
 
-            if attributes:
-                config["attributes"] = attributes
+        return results[:20]  # Limit results
 
-            strategy = JsonCssExtractionStrategy(config)
-            url = "raw://html"
-
-            if self._crawler:
-                result = await self._crawler.arun(
-                    url=url,
-                    html=html,
-                    extraction_strategy=strategy,
-                )
-
-                if result.success and result.extracted_content:
-                    import json
-                    return json.loads(result.extracted_content)
-
-            return []
-
-        except Exception as e:
-            logger.error(f"Quick extraction failed: {e}")
-            return []
+    async def close(self) -> None:
+        """Cleanup resources."""
+        if self._extractor:
+            try:
+                await self._extractor.__aexit__(None, None, None)
+            except Exception:
+                pass
+            self._extractor = None

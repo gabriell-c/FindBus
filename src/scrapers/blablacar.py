@@ -56,7 +56,7 @@ class BlaBlaCarScraper(BaseScraper):
                     dest_slug = destination.lower().replace(" ", "-")
                     url = f"https://www.blablacar.br/rides/{origin_slug}/{dest_slug}/{date_str}"
 
-                    html = await self.fetch_page(url, wait_for="body", timeout=45)
+                    html = self.fetch_page(url, timeout=45)
                     if not html:
                         return []
 

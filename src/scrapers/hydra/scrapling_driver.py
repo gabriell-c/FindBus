@@ -1,11 +1,10 @@
 """
-Scrapling Driver - Human-like browser automation via CDP
-Uses Scrapling's StealthyFetcher with Camoufox CDP URL
+Scrapling Driver - Anti-detection web fetching with Scrapling
+Uses Scrapling's StealthyFetcher with built-in stealth mode.
 """
-import asyncio
 import logging
-from typing import Optional, Dict, Any, List
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import Optional, Any
 
 logger = logging.getLogger(__name__)
 
@@ -13,95 +12,84 @@ logger = logging.getLogger(__name__)
 @dataclass
 class ScraplingResult:
     """Result from Scrapling fetch."""
+    url: str
+    html: str
+    status_code: int
+    headers: dict
     success: bool
-    html: str = ""
-    error: str = ""
-    status_code: int = 0
-    headers: Dict[str, str] = field(default_factory=dict)
+    error: Optional[str] = None
 
 
 class ScraplingDriver:
-    """
-    Human-like driver using Scrapling's StealthyFetcher.
-    Uses Camoufox CDP URL for anti-detection.
-    """
+    """Driver for Scrapling's StealthyFetcher."""
 
-    def __init__(self, cdp_url: str, max_retries: int = 3):
-        self.cdp_url = cdp_url
-        self.max_retries = max_retries
+    def __init__(self):
         self._fetcher = None
 
-    async def start(self) -> None:
-        """Initialize StealthyFetcher."""
+    async def initialize(self) -> None:
+        """Initialize Scrapling fetcher."""
         try:
-            from scrapling.fetchers import StealthyFetcher
-            self._fetcher = StealthyFetcher(
-                cdps=self.cdp_url,
-                hide_canvas=True,
-                block_webrtc=True,
-                stealth=True,
-            )
-            logger.info("ScraplingDriver initialized with Camoufox CDP")
+            from scrapling import StealthyFetcher
+            self._fetcher = StealthyFetcher()
+            logger.info("Scrapling driver initialized")
         except ImportError:
             logger.error("Scrapling not installed. Run: pip install scrapling")
             raise
 
-    async def fetch(
+    def fetch(
         self,
         url: str,
-        headers: Optional[Dict[str, str]] = None,
-        wait_for: Optional[str] = None,
+        headers: Optional[dict] = None,
         timeout: int = 30,
+        **kwargs
     ) -> ScraplingResult:
-        """
-        Fetch URL with anti-detection.
+        """Fetch a page using Scrapling's stealth fetcher (sync)."""
+        from scrapling import StealthyFetcher
 
-        Args:
-            url: Target URL
-            headers: Custom headers
-            wait_for: CSS selector to wait for
-            timeout: Request timeout in seconds
-        """
         if not self._fetcher:
-            return ScraplingResult(
-                success=False,
-                error="Fetcher not initialized. Call start() first."
+            self._fetcher = StealthyFetcher()
+
+        try:
+            response = self._fetcher.fetch(
+                url,
+                headers=headers or self._default_headers(),
+                **kwargs
             )
 
-        for attempt in range(self.max_retries):
-            try:
-                response = await self._fetcher.fetch(
-                    url=url,
-                    headers=headers,
-                    wait_for=wait_for,
-                    timeout=timeout,
-                )
+            # Scrapling Response object
+            html = getattr(response, 'text', '') or ''
+            status = getattr(response, 'status', 0)
+            resp_headers = getattr(response, 'headers', {})
+            if resp_headers and not isinstance(resp_headers, dict):
+                resp_headers = dict(resp_headers)
 
-                result = ScraplingResult(
-                    success=True,
-                    html=response.html if hasattr(response, 'html') else str(response),
-                    status_code=response.status if hasattr(response, 'status') else 200,
-                    headers=dict(response.headers) if hasattr(response, 'headers') else {},
-                )
+            return ScraplingResult(
+                url=getattr(response, 'url', url),
+                html=html,
+                status_code=status,
+                headers=resp_headers or {},
+                success=bool(html),
+            )
 
-                return result
+        except Exception as e:
+            logger.warning(f"Scrapling fetch error: {e}")
+            return ScraplingResult(
+                url=url, html="", status_code=0,
+                headers={}, success=False,
+                error=str(e)
+            )
 
-            except Exception as e:
-                logger.warning(f"Fetch attempt {attempt + 1} failed for {url}: {e}")
-                if attempt < self.max_retries - 1:
-                    await asyncio.sleep(2 ** attempt)
+    def _default_headers(self) -> dict:
+        """Return default stealth headers."""
+        return {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+            "Accept-Encoding": "gzip, deflate, br",
+            "Connection": "keep-alive",
+            "Upgrade-Insecure-Requests": "1",
+        }
 
-        return ScraplingResult(
-            success=False,
-            error=f"Failed after {self.max_retries} attempts: {e}"
-        )
-
-    async def stop(self) -> None:
+    async def close(self) -> None:
         """Cleanup resources."""
-        if self._fetcher:
-            try:
-                await self._fetcher.close()
-            except Exception as e:
-                logger.warning(f"Error stopping ScraplingDriver: {e}")
-            finally:
-                self._fetcher = None
+        self._fetcher = None

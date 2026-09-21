@@ -1,11 +1,11 @@
 """
-Camoufox Engine - Anti-detection browser initialization
-Uses Playwright's existing Chromium — no separate binary download
+Camoufox Engine - Anti-detection browser using Playwright's Firefox
+Camoufox is a Playwright-based Firefox wrapper for anti-detection scraping.
 """
 import asyncio
 import logging
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Any
 
 logger = logging.getLogger(__name__)
 
@@ -13,31 +13,24 @@ CAMOUFOX_PROFILE_DIR = Path(__file__).resolve().parent.parent.parent.parent / "c
 
 
 class CamoufoxEngine:
-    """Camoufox stealth browser for anti-detection scraping."""
+    """Camoufox stealth browser wrapper around Playwright Firefox."""
 
     def __init__(self, headless: bool = True, profile_dir: Optional[Path] = None):
         self.headless = headless
         self.profile_dir = profile_dir or CAMOUFOX_PROFILE_DIR
         self._browser = None
-        self._context = None
         self._page = None
-        self._cdp_url: Optional[str] = None
 
-    async def start(self) -> None:
-        """Start Camoufox browser and get CDP URL."""
+    async def start(self) -> Any:
+        """Start Camoufox/Playwright browser and return the Browser object."""
         try:
-            from camoufox.async_api import AsyncCamoufox
+            from camoufox import AsyncCamoufox
 
-            # Create browser with stealth settings
-            self._browser = AsyncCamoufox(
-                headless=self.headless,
-                profile_dir=str(self.profile_dir),
-            )
+            browser = AsyncCamoufox(headless=self.headless)
+            self._browser = await browser.start()
 
-            # Get CDP endpoint for Scrapling
-            self._cdp_url = self._browser.cdp_url
-
-            logger.info(f"Camoufox started at {self._cdp_url}")
+            logger.info("Camoufox/Playwright Firefox started")
+            return self._browser
 
         except ImportError:
             logger.error("Camoufox not installed. Run: pip install camoufox")
@@ -47,7 +40,7 @@ class CamoufoxEngine:
             raise
 
     async def stop(self) -> None:
-        """Stop Camoufox browser."""
+        """Stop Camoufox/Playwright browser."""
         if self._browser:
             try:
                 await self._browser.close()
@@ -56,18 +49,26 @@ class CamoufoxEngine:
                 logger.warning(f"Error stopping Camoufox: {e}")
             finally:
                 self._browser = None
-                self._cdp_url = None
+                self._page = None
+
+    async def close(self) -> None:
+        """Alias for stop()."""
+        await self.stop()
+
+    async def new_page(self, **kwargs) -> Any:
+        """Create a new page in the browser."""
+        if not self._browser:
+            await self.start()
+        self._page = await self._browser.new_page(**kwargs)
+        return self._page
+
+    async def get_page(self) -> Any:
+        """Get or create the current page."""
+        if not self._page:
+            return await self.new_page()
+        return self._page
 
     @property
-    def cdp_url(self) -> Optional[str]:
-        """Get CDP URL for Scrapling."""
-        return self._cdp_url
-
-    async def screenshot(self, path: str) -> None:
-        """Take screenshot of current page."""
-        if self._page:
-            try:
-                await self._page.screenshot(path=path, full_page=True)
-                logger.info(f"Screenshot saved to {path}")
-            except Exception as e:
-                logger.warning(f"Screenshot failed: {e}")
+    def is_running(self) -> bool:
+        """Check if browser is running."""
+        return self._browser is not None
