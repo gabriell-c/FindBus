@@ -1,0 +1,9 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* You can add custom global styles below */
+body { background-color: #f0f0f0; color: #333; }
+h1 { color: #1e3a8a; }
+
+

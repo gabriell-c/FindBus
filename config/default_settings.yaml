@@ -1,0 +1,37 @@
+app:
+  name: "FindBus"
+  version: "0.2.0"
+  language: "pt_BR"
+  debug: false
+
+scraping:
+  max_concurrent_requests: 4
+  timeout_seconds: 30
+  retry_count: 2
+  backoff_factor: 2.0
+  cache_ttl_hours: 6
+  scrapling_default_level: "stealth"
+
+rules:
+  min_connection_minutes: 45
+  max_connection_minutes: 240
+  max_hub_radius_km: 200
+  max_hub_results: 4
+  max_route_deviation_factor: 2.0
+  min_savings_percentage: 5.0
+  min_savings_brl: 10.0
+  min_population_for_hub: 60000
+
+sources:
+  clickbus:
+    enabled: true
+    priority: 1
+  buser:
+    enabled: true
+    priority: 2
+  flixbus:
+    enabled: true
+    priority: 3
+  queropassagem:
+    enabled: true
+    priority: 4

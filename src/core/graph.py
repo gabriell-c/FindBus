@@ -1,0 +1,86 @@
+from datetime import datetime
+from typing import List, Tuple
+from src.config import settings
+from src.core.models import City, TripSegment, ConnectionInfo, RouteOption
+
+
+def calculate_savings(direct_price: float, combined_price: float) -> Tuple[float, float]:
+    """Calcula economia absoluta (R$) e percentual entre rota direta e combinada.
+
+    Retorna (savings_brl, savings_pct).
+    savings_brl = direct_price - combined_price
+    savings_pct = (savings_brl / direct_price) * 100
+    """
+    if direct_price <= 0:
+        return 0.0, 0.0
+    savings_brl = direct_price - combined_price
+    savings_pct = (savings_brl / direct_price) * 100
+    return round(savings_brl, 2), round(savings_pct, 2)
+
+
+def is_connection_viable(arrival_first: datetime, departure_second: datetime) -> bool:
+    """Verifica se a janela de conexão entre dois trechos é viável.
+
+    Regra: min_connection_minutes <= delta <= max_connection_minutes
+    Valores lidos de settings.rules.
+    """
+    delta_minutes = (departure_second - arrival_first).total_seconds() / 60
+    return settings.rules.min_connection_minutes <= delta_minutes <= settings.rules.max_connection_minutes
+
+
+def meets_savings_threshold(direct_price: float, combined_price: float) -> bool:
+    """Verifica se a economia da combinação atinge o limiar mínimo configurado.
+
+    Regra: savings_pct >= min_savings_percentage OU savings_brl >= min_savings_brl
+    """
+    savings_brl, savings_pct = calculate_savings(direct_price, combined_price)
+    if savings_brl <= 0:
+        return False
+    return (savings_pct >= settings.rules.min_savings_percentage or
+            savings_brl >= settings.rules.min_savings_brl)
+
+
+def build_combined_routes(
+    first_legs: List[TripSegment],
+    second_legs: List[TripSegment],
+    hub_city: City,
+    direct_cheapest_price: float
+) -> List[RouteOption]:
+    """Cruza todas as combinações de primeira perna (O->H) com segunda perna (H->D).
+
+    Para cada par (leg1, leg2):
+    1. Verifica se a janela de conexão é viável (45m <= delta <= 240m).
+    2. Calcula o preço total combinado.
+    3. Verifica se a economia atinge o limiar mínimo (15% ou R$30).
+    4. Se todas as condições passam, cria o RouteOption com ConnectionInfo.
+
+    Retorna lista de RouteOption ordenada por preço total ascendente.
+    """
+    combined_routes: List[RouteOption] = []
+
+    for leg1 in first_legs:
+        for leg2 in second_legs:
+            if not is_connection_viable(leg1.arrival, leg2.departure):
+                continue
+
+            combined_price = leg1.price_brl + leg2.price_brl
+
+            if direct_cheapest_price > 0 and not meets_savings_threshold(direct_cheapest_price, combined_price):
+                continue
+
+            connection = ConnectionInfo(
+                hub_city=hub_city,
+                arrival_first_leg=leg1.arrival,
+                departure_second_leg=leg2.departure,
+            )
+
+            route = RouteOption(
+                legs=[leg1, leg2],
+                connection=connection,
+                direct_reference_price=direct_cheapest_price,
+            )
+
+            combined_routes.append(route)
+
+    combined_routes.sort(key=lambda r: r.total_price)
+    return combined_routes

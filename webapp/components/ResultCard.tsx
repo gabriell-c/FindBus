@@ -1,0 +1,377 @@
+import { useState } from 'react';
+import { Modal } from './Modal';
+
+// Modern UI/UX icons
+const Bus = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 16V8a2 2 0 012-2h12a2 2 0 012 2v8" />
+    <path d="M4 16h16v4a2 2 0 01-2 2H6a2 2 0 01-2-2v-4z" />
+    <circle cx="8" cy="20" r="2" />
+    <circle cx="16" cy="20" r="2" />
+  </svg>
+);
+
+const Clock = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="10" />
+    <path d="M12 6v6l4 2" />
+  </svg>
+);
+
+const ArrowRight = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <line x1="5" y1="12" x2="19" y2="12" />
+    <polyline points="12 5 19 12 12 19" />
+  </svg>
+);
+
+const Leaf = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+    <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+  </svg>
+);
+
+const ExternalLink = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+    <polyline points="15 3 21 3 21 9" />
+    <line x1="10" y1="14" x2="21" y2="3" />
+  </svg>
+);
+
+interface Leg {
+  origin: string;
+  destination: string;
+  departure: string;
+  arrival: string;
+  price_brl: number;
+  bus_company: string;
+  source: string;
+  booking_url?: string;
+  bus_type?: string;
+}
+
+interface ConnectionInfo {
+  hub_city: string;
+  waiting_minutes: number;
+  arrival_first_leg: string;
+  departure_second_leg: string;
+}
+
+interface Trip {
+  id?: string;
+  is_direct?: boolean;
+  is_hub?: boolean;
+  bus_company: string;
+  departure: string;
+  arrival: string;
+  price_brl: number;
+  total_price?: number;
+  savings_brl?: number;
+  savings_pct?: number;
+  direct_reference_price?: number;
+  source?: string;
+  booking_url?: string;
+  bus_type?: string;
+  duration_minutes?: number;
+  stops?: string[];
+  origin?: string;
+  destination?: string;
+  connection?: ConnectionInfo;
+  legs?: Leg[];
+  origin_city?: string;
+  destination_city?: string;
+}
+
+const formatTime = (isoString: string) => {
+  if (!isoString) return '--:--';
+  const date = new Date(isoString);
+  return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+};
+
+const formatDate = (isoString: string) => {
+  if (!isoString) return '';
+  const date = new Date(isoString);
+  return date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+};
+
+const formatDuration = (minutes: number) => {
+  const hours = Math.floor(minutes / 60);
+  const mins = Math.round(minutes % 60);
+  if (hours === 0) return `${mins}min`;
+  if (mins === 0) return `${hours}h`;
+  return `${hours}h ${mins}min`;
+};
+
+export const ResultCard = ({ trip }: { trip: Trip }) => {
+  const [open, setOpen] = useState(false);
+
+  const price = trip.price_brl ?? trip.total_price ?? 0;
+  const isDirect = trip.is_direct ?? !trip.is_hub;
+  const savings = trip.savings_brl ?? 0;
+  const savingsPercent = trip.savings_pct ?? 0;
+  const duration = trip.duration_minutes ?? 0;
+
+  // Get the first leg's booking URL as the main link
+  const mainLeg = trip.legs?.[0];
+  const bookingUrl = trip.booking_url || mainLeg?.booking_url || 'https://www.clickbus.com.br';
+
+  return (
+    <div className="group relative bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:shadow-xl hover:border-indigo-300 transition-all duration-300 hover:-translate-y-1">
+      {/* Savings Badge */}
+      {savings > 0 && (
+        <div className="absolute -top-2 -right-2 z-10">
+          <div className="flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-emerald-500 to-teal-500 text-white rounded-full shadow-lg text-xs font-bold">
+            <Leaf />
+            <span>Economia de R$ {savings.toFixed(2)}</span>
+            <span className="bg-white/20 px-1.5 py-0.5 rounded text-[10px]">
+              {savingsPercent.toFixed(0)}%
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Card Header */}
+      <div className="flex items-start justify-between mb-4">
+        <div className="flex-1">
+          <div className="flex items-center gap-2 mb-2">
+            <span className={`px-3 py-1 rounded-full text-xs font-bold ${
+              isDirect
+                ? 'bg-emerald-100 text-emerald-700 border border-emerald-200'
+                : 'bg-purple-100 text-purple-700 border border-purple-200'
+            }`}>
+              {isDirect ? 'DIRECTO' : `CONEXÃO VIA ${trip.connection?.hub_city?.toUpperCase() || 'ESCALA'}`}
+            </span>
+            {trip.source && (
+              <span className="px-2 py-1 bg-slate-100 text-slate-600 rounded-full text-[10px] font-medium">
+                {trip.source}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-500 font-medium">{trip.bus_company}</p>
+          {trip.bus_type && (
+            <p className="text-xs text-slate-400 mt-0.5">{trip.bus_type}</p>
+          )}
+        </div>
+
+        {/* Price - Large and Prominent */}
+        <div className="text-right">
+          <div className="flex items-baseline gap-1">
+            <span className="text-xs text-slate-400">R$</span>
+            <span className="text-3xl font-black text-slate-900 tracking-tight">
+              {price.toFixed(2).replace('.', ',')}
+            </span>
+          </div>
+          {trip.direct_reference_price && trip.direct_reference_price > price && (
+            <p className="text-xs text-slate-400 line-through mt-1">
+              R$ {trip.direct_reference_price.toFixed(2).replace('.', ',')}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Time Info */}
+      <div className="flex items-center justify-between bg-slate-50 rounded-xl p-3 mb-4">
+        <div className="text-center">
+          <p className="text-lg font-bold text-slate-900">
+            {formatTime(trip.departure)}
+          </p>
+          <p className="text-[10px] text-slate-500 font-medium">
+            {trip.origin_city || trip.origin}
+          </p>
+        </div>
+
+        <div className="flex-1 mx-4 flex items-center gap-2">
+          <div className="flex-1 h-px bg-slate-300"></div>
+          <div className="flex items-center gap-1 text-xs text-slate-500 font-medium">
+            <Clock />
+            <span>{formatDuration(duration)}</span>
+          </div>
+          <div className="flex-1 h-px bg-slate-300"></div>
+          {isDirect || !trip.connection ? (
+            <ArrowRight />
+          ) : (
+            <div className="flex flex-col items-center">
+              <span className="text-[10px] text-purple-600 font-bold">
+                {trip.connection?.hub_city}
+              </span>
+              <span className="text-[9px] text-slate-400">
+                {trip.connection?.waiting_minutes?.toFixed(0)}min escala
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="text-center">
+          <p className="text-lg font-bold text-slate-900">
+            {formatTime(trip.arrival)}
+          </p>
+          <p className="text-[10px] text-slate-500 font-medium">
+            {trip.destination_city || trip.destination}
+          </p>
+        </div>
+      </div>
+
+      {/* Footer Actions */}
+      <div className="flex items-center gap-3">
+        <button
+          onClick={() => setOpen(true)}
+          className="flex-1 py-2.5 bg-slate-100 text-slate-700 rounded-xl font-semibold text-sm hover:bg-slate-200 transition-all duration-200 active:scale-95"
+        >
+          Ver Detalhes
+        </button>
+        <a
+          href={bookingUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex-1 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl font-semibold text-sm hover:from-emerald-700 hover:to-teal-700 transition-all duration-200 flex items-center justify-center gap-2 shadow-md hover:shadow-lg active:scale-95"
+        >
+          <span>Comprar Passagem</span>
+          <ExternalLink />
+        </a>
+      </div>
+
+      {/* Modal */}
+      <Modal isOpen={open} onClose={() => setOpen(false)} title="Detalhes da Viagem">
+        <div className="space-y-6">
+          {/* Price Summary */}
+          <div className="bg-gradient-to-br from-slate-50 to-emerald-50 rounded-xl p-4 border border-emerald-100">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-sm text-slate-600 font-medium">Preço Total</span>
+              {savings > 0 && (
+                <span className="flex items-center gap-1 px-3 py-1 bg-emerald-500 text-white rounded-full text-xs font-bold">
+                  <Leaf />
+                  Economize R$ {savings.toFixed(2)} ({savingsPercent.toFixed(0)}%)
+                </span>
+              )}
+            </div>
+            <div className="flex items-baseline gap-1">
+              <span className="text-sm text-slate-500">R$</span>
+              <span className="text-4xl font-black text-emerald-600">
+                {price.toFixed(2).replace('.', ',')}
+              </span>
+              <span className="text-sm text-slate-400 ml-2">por pessoa</span>
+            </div>
+            {trip.direct_reference_price && trip.direct_reference_price > price && (
+              <p className="text-xs text-slate-500 mt-2">
+                Preço de referência: <span className="line-through">R$ {trip.direct_reference_price.toFixed(2).replace('.', ',')}</span>
+              </p>
+            )}
+          </div>
+
+          {/* Trip Info Grid */}
+          <div className="grid grid-cols-2 gap-4">
+            <div className="bg-slate-50 rounded-lg p-3">
+              <p className="text-xs text-slate-500 mb-1">Data de Saída</p>
+              <p className="font-semibold text-slate-900">{formatDate(trip.departure)}</p>
+            </div>
+            <div className="bg-slate-50 rounded-lg p-3">
+              <p className="text-xs text-slate-500 mb-1">Duração</p>
+              <p className="font-semibold text-slate-900">{formatDuration(duration)}</p>
+            </div>
+            <div className="bg-slate-50 rounded-lg p-3">
+              <p className="text-xs text-slate-500 mb-1">Horário de Saída</p>
+              <p className="font-semibold text-slate-900">{formatTime(trip.departure)}</p>
+            </div>
+            <div className="bg-slate-50 rounded-lg p-3">
+              <p className="text-xs text-slate-500 mb-1">Horário de Chegada</p>
+              <p className="font-semibold text-slate-900">{formatTime(trip.arrival)}</p>
+            </div>
+          </div>
+
+          {/* Legs Details */}
+          {trip.legs && trip.legs.length > 0 && (
+            <div>
+              <h3 className="font-bold text-slate-800 text-sm mb-3 flex items-center gap-2">
+                <Bus />
+                Trechos da Viagem
+              </h3>
+              <div className="space-y-3">
+                {trip.legs.map((leg, i) => (
+                  <div key={i} className="relative bg-slate-50 rounded-xl p-4 border border-slate-200">
+                    {trip.legs.length > 1 && (
+                      <div className="absolute -top-2 left-4 px-2 py-0.5 bg-indigo-600 text-white text-[10px] font-bold rounded-full">
+                        Perna {i + 1}
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between mb-3 pt-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-900 text-sm">
+                          {leg.origin} → {leg.destination}
+                        </span>
+                      </div>
+                      <span className="text-emerald-600 font-bold text-sm">
+                        R$ {leg.price_brl?.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-slate-500">
+                      <div className="flex items-center gap-3">
+                        <span className="flex items-center gap-1">
+                          <Clock />
+                          {formatTime(leg.departure)} - {formatTime(leg.arrival)}
+                        </span>
+                        <span className="px-2 py-0.5 bg-white rounded border border-slate-200">
+                          {leg.bus_type}
+                        </span>
+                      </div>
+                      <span className="font-medium text-slate-600">
+                        {leg.bus_company}
+                      </span>
+                    </div>
+                    {leg.booking_url && (
+                      <a
+                        href={leg.booking_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-3 flex items-center gap-1 text-xs text-emerald-600 hover:text-emerald-700 font-medium"
+                      >
+                        <ExternalLink />
+                        Ver no site {leg.source}
+                      </a>
+                    )}
+                    {i < trip.legs.length - 1 && trip.connection && (
+                      <div className="mt-3 pt-3 border-t border-slate-200 flex items-center gap-2 text-xs text-purple-600">
+                        <span className="px-2 py-1 bg-purple-50 rounded-full font-medium">
+                          {trip.connection.hub_city}
+                        </span>
+                        <span>Escala de {trip.connection.waiting_minutes?.toFixed(0)} min</span>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Stops */}
+          {trip.stops && trip.stops.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+              <p className="text-xs text-amber-700 font-medium mb-1">Paradas intermediárias</p>
+              <p className="text-xs text-amber-600">{trip.stops.join(', ')}</p>
+            </div>
+          )}
+
+          {/* Action Buttons */}
+          <div className="flex gap-3 pt-2">
+            <a
+              href={bookingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex-1 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl font-bold text-sm hover:from-emerald-700 hover:to-teal-700 transition-all duration-200 flex items-center justify-center gap-2 shadow-lg hover:shadow-xl active:scale-95"
+            >
+              <span>Ir para Compra</span>
+              <ExternalLink />
+            </a>
+            <button
+              onClick={() => setOpen(false)}
+              className="px-4 py-3 bg-slate-100 text-slate-700 rounded-xl font-medium text-sm hover:bg-slate-200 transition-colors"
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+};

@@ -1,0 +1,1471 @@
+[
+  {
+    "ibge_id": "3543402",
+    "name": "Ribeirão Preto",
+    "state": "SP",
+    "lat": -21.1775,
+    "lon": -47.8103,
+    "slug_clickbus": "ribeirao-preto-sp",
+    "slug_buser": "ribeirao-preto-sp",
+    "slug_flixbus": "ribeirao-preto",
+    "aliases": [
+      "ribeirao preto",
+      "rp",
+      "ribeirão preto sp",
+      "ribeirao preto/sp"
+    ]
+  },
+  {
+    "ibge_id": "3550308",
+    "name": "São Paulo",
+    "state": "SP",
+    "lat": -23.5505,
+    "lon": -46.6333,
+    "slug_clickbus": "sao-paulo-sp-todos",
+    "slug_buser": "sao-paulo-sp",
+    "slug_flixbus": "sao-paulo",
+    "aliases": [
+      "sao paulo",
+      "sp",
+      "sampa",
+      "tiete",
+      "barra funda",
+      "são paulo sp",
+      "sao paulo/sp"
+    ]
+  },
+  {
+    "ibge_id": "3509502",
+    "name": "Campinas",
+    "state": "SP",
+    "lat": -22.9056,
+    "lon": -47.0608,
+    "slug_clickbus": "campinas-sp",
+    "slug_buser": "campinas-sp",
+    "slug_flixbus": "campinas",
+    "aliases": [
+      "campinas sp",
+      "campinas/sp"
+    ]
+  },
+  {
+    "ibge_id": "3552205",
+    "name": "Sorocaba",
+    "state": "SP",
+    "lat": -23.5015,
+    "lon": -47.4526,
+    "slug_clickbus": "sorocaba-sp",
+    "slug_buser": "sorocaba-sp",
+    "slug_flixbus": "sorocaba",
+    "aliases": [
+      "sorocaba sp",
+      "sorocaba/sp"
+    ]
+  },
+  {
+    "ibge_id": "4106902",
+    "name": "Curitiba",
+    "state": "PR",
+    "lat": -25.4284,
+    "lon": -49.2733,
+    "slug_clickbus": "curitiba-pr",
+    "slug_buser": "curitiba-pr",
+    "slug_flixbus": "curitiba",
+    "aliases": [
+      "curitiba pr",
+      "ctba",
+      "curitiba/pr"
+    ]
+  },
+  {
+    "ibge_id": "3106200",
+    "name": "Belo Horizonte",
+    "state": "MG",
+    "lat": -19.9167,
+    "lon": -43.9345,
+    "slug_clickbus": "belo-horizonte-mg",
+    "slug_buser": "belo-horizonte-mg",
+    "slug_flixbus": "belo-horizonte",
+    "aliases": [
+      "bh",
+      "belo horizonte",
+      "belo horizonte mg",
+      "belo horizonte/mg"
+    ]
+  },
+  {
+    "ibge_id": "3304557",
+    "name": "Rio de Janeiro",
+    "state": "RJ",
+    "lat": -22.9068,
+    "lon": -43.1729,
+    "slug_clickbus": "rio-de-janeiro-rj-todos",
+    "slug_buser": "rio-de-janeiro-rj",
+    "slug_flixbus": "rio-de-janeiro",
+    "aliases": [
+      "rio",
+      "rj",
+      "rio de janeiro",
+      "rio de janeiro rj",
+      "rio de janeiro/rj"
+    ]
+  },
+  {
+    "ibge_id": "5208707",
+    "name": "Goiânia",
+    "state": "GO",
+    "lat": -16.6869,
+    "lon": -49.2648,
+    "slug_clickbus": "goiania-go",
+    "slug_buser": "goiania-go",
+    "slug_flixbus": "goiania",
+    "aliases": [
+      "goiania",
+      "gyn",
+      "goiânia go",
+      "goiania/go"
+    ]
+  },
+  {
+    "ibge_id": "5300108",
+    "name": "Brasília",
+    "state": "DF",
+    "lat": -15.7975,
+    "lon": -47.8919,
+    "slug_clickbus": "brasilia-df",
+    "slug_buser": "brasilia-df",
+    "slug_flixbus": "brasilia",
+    "aliases": [
+      "brasilia",
+      "bsb",
+      "brasília df",
+      "brasilia/df"
+    ]
+  },
+  {
+    "ibge_id": "3170206",
+    "name": "Uberlândia",
+    "state": "MG",
+    "lat": -18.9186,
+    "lon": -48.2772,
+    "slug_clickbus": "uberlandia-mg",
+    "slug_buser": "uberlandia-mg",
+    "slug_flixbus": "uberlandia",
+    "aliases": [
+      "uberlandia",
+      "udia",
+      "uberlândia mg",
+      "uberlandia/mg"
+    ]
+  },
+  {
+    "ibge_id": "4113700",
+    "name": "Londrina",
+    "state": "PR",
+    "lat": -23.3103,
+    "lon": -51.1628,
+    "slug_clickbus": "londrina-pr",
+    "slug_buser": "londrina-pr",
+    "slug_flixbus": "londrina",
+    "aliases": [
+      "londrina pr",
+      "londrina/pr"
+    ]
+  },
+  {
+    "ibge_id": "4115200",
+    "name": "Maringá",
+    "state": "PR",
+    "lat": -23.4205,
+    "lon": -51.9333,
+    "slug_clickbus": "maringa-pr",
+    "slug_buser": "maringa-pr",
+    "slug_flixbus": "maringa",
+    "aliases": [
+      "maringa",
+      "maringá pr",
+      "maringa/pr"
+    ]
+  },
+  {
+    "ibge_id": "4205407",
+    "name": "Florianópolis",
+    "state": "SC",
+    "lat": -27.5954,
+    "lon": -48.548,
+    "slug_clickbus": "florianopolis-sc",
+    "slug_buser": "florianopolis-sc",
+    "slug_flixbus": "florianopolis",
+    "aliases": [
+      "florianopolis",
+      "floripa",
+      "florianópolis sc",
+      "florianopolis/sc"
+    ]
+  },
+  {
+    "ibge_id": "4314902",
+    "name": "Porto Alegre",
+    "state": "RS",
+    "lat": -30.0346,
+    "lon": -51.2177,
+    "slug_clickbus": "porto-alegre-rs",
+    "slug_buser": "porto-alegre-rs",
+    "slug_flixbus": "porto-alegre",
+    "aliases": [
+      "porto alegre",
+      "poa",
+      "porto alegre rs",
+      "porto alegre/rs"
+    ]
+  },
+  {
+    "ibge_id": "5002704",
+    "name": "Campo Grande",
+    "state": "MS",
+    "lat": -20.4428,
+    "lon": -54.6458,
+    "slug_clickbus": "campo-grande-ms",
+    "slug_buser": "campo-grande-ms",
+    "slug_flixbus": "campo-grande",
+    "aliases": [
+      "campo grande",
+      "campo grande ms",
+      "cg",
+      "campo grande/ms"
+    ]
+  },
+  {
+    "ibge_id": "3548500",
+    "name": "Santos",
+    "state": "SP",
+    "lat": -23.9608,
+    "lon": -46.3331,
+    "slug_clickbus": "santos-sp",
+    "slug_buser": "santos-sp",
+    "slug_flixbus": "santos",
+    "aliases": [
+      "santos sp",
+      "santos/sp"
+    ]
+  },
+  {
+    "ibge_id": "3549904",
+    "name": "São José dos Campos",
+    "state": "SP",
+    "lat": -23.1896,
+    "lon": -45.8841,
+    "slug_clickbus": "sao-jose-dos-campos-sp",
+    "slug_buser": "sao-jose-dos-campos-sp",
+    "slug_flixbus": "sao-jose-dos-campos",
+    "aliases": [
+      "sao jose dos campos",
+      "sjc",
+      "são josé dos campos sp",
+      "sao jose dos campos/sp"
+    ]
+  },
+  {
+    "ibge_id": "2611606",
+    "name": "Recife",
+    "state": "PE",
+    "lat": -8.0539,
+    "lon": -34.8811,
+    "slug_clickbus": "recife-pe",
+    "slug_buser": "recife-pe",
+    "slug_flixbus": "recife",
+    "aliases": [
+      "recife pe",
+      "recife/pe"
+    ]
+  },
+  {
+    "ibge_id": "2927408",
+    "name": "Salvador",
+    "state": "BA",
+    "lat": -12.9714,
+    "lon": -38.5124,
+    "slug_clickbus": "salvador-ba",
+    "slug_buser": "salvador-ba",
+    "slug_flixbus": "salvador",
+    "aliases": [
+      "salvador ba",
+      "salvador/ba"
+    ]
+  },
+  {
+    "ibge_id": "2304400",
+    "name": "Fortaleza",
+    "state": "CE",
+    "lat": -3.7172,
+    "lon": -38.5433,
+    "slug_clickbus": "fortaleza-ce",
+    "slug_buser": "fortaleza-ce",
+    "slug_flixbus": "fortaleza",
+    "aliases": [
+      "fortaleza ce",
+      "fortaleza/ce"
+    ]
+  },
+  {
+    "ibge_id": "3518800",
+    "name": "Guarulhos",
+    "state": "SP",
+    "lat": -23.4538,
+    "lon": -46.5333,
+    "slug_clickbus": "guarulhos-sp",
+    "slug_buser": "guarulhos-sp",
+    "slug_flixbus": "guarulhos",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3534908",
+    "name": "Osasco",
+    "state": "SP",
+    "lat": -23.5329,
+    "lon": -46.7919,
+    "slug_clickbus": "osasco-sp",
+    "slug_buser": "osasco-sp",
+    "slug_flixbus": "osasco",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3503406",
+    "name": "Araraquara",
+    "state": "SP",
+    "lat": -21.7944,
+    "lon": -48.1756,
+    "slug_clickbus": "araraquara-sp",
+    "slug_buser": "araraquara-sp",
+    "slug_flixbus": "araraquara",
+    "aliases": [
+      "araraquara sp"
+    ]
+  },
+  {
+    "ibge_id": "3547806",
+    "name": "Ribeirão das Neves",
+    "state": "MG",
+    "lat": -19.7667,
+    "lon": -44.0861,
+    "slug_clickbus": "ribeirao-das-neves-mg",
+    "slug_buser": "ribeirao-das-neves-mg",
+    "slug_flixbus": "ribeirao-das-neves",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3511000",
+    "name": "Caraguatatuba",
+    "state": "SP",
+    "lat": -23.6208,
+    "lon": -45.4083,
+    "slug_clickbus": "caraguatatuba-sp",
+    "slug_buser": "caraguatatuba-sp",
+    "slug_flixbus": "caraguatatuba",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3528407",
+    "name": "Limeira",
+    "state": "SP",
+    "lat": -22.5647,
+    "lon": -47.4017,
+    "slug_clickbus": "limeira-sp",
+    "slug_buser": "limeira-sp",
+    "slug_flixbus": "limeira",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3531009",
+    "name": "Marília",
+    "state": "SP",
+    "lat": -22.2139,
+    "lon": -49.9456,
+    "slug_clickbus": "marilia-sp",
+    "slug_buser": "marilia-sp",
+    "slug_flixbus": "marilia",
+    "aliases": [
+      "marília sp"
+    ]
+  },
+  {
+    "ibge_id": "3546902",
+    "name": "São José do Rio Preto",
+    "state": "SP",
+    "lat": -20.8197,
+    "lon": -49.3794,
+    "slug_clickbus": "sao-jose-do-rio-preto-sp",
+    "slug_buser": "sao-jose-do-rio-preto-sp",
+    "slug_flixbus": "sao-jose-do-rio-preto",
+    "aliases": [
+      "rio preto",
+      "sao jose do rio preto",
+      "são josé do rio preto"
+    ]
+  },
+  {
+    "ibge_id": "3513806",
+    "name": "Catanduva",
+    "state": "SP",
+    "lat": -21.1389,
+    "lon": -48.9886,
+    "slug_clickbus": "catanduva-sp",
+    "slug_buser": "catanduva-sp",
+    "slug_flixbus": "catanduva",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3514002",
+    "name": "Jaú",
+    "state": "SP",
+    "lat": -22.2708,
+    "lon": -48.5828,
+    "slug_clickbus": "jau-sp",
+    "slug_buser": "jau-sp",
+    "slug_flixbus": "jau",
+    "aliases": [
+      "jaú sp"
+    ]
+  },
+  {
+    "ibge_id": "3527300",
+    "name": "Itapetininga",
+    "state": "SP",
+    "lat": -23.5928,
+    "lon": -49.7808,
+    "slug_clickbus": "itapetininga-sp",
+    "slug_buser": "itapetininga-sp",
+    "slug_flixbus": "itapetininga",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3529007",
+    "name": "Lençóis Paulista",
+    "state": "SP",
+    "lat": -22.7419,
+    "lon": -49.3969,
+    "slug_clickbus": "lencois-paulista-sp",
+    "slug_buser": "lencois-paulista-sp",
+    "slug_flixbus": "lencois-paulista",
+    "aliases": [
+      "lençóis paulista"
+    ]
+  },
+  {
+    "ibge_id": "3530005",
+    "name": "Lins",
+    "state": "SP",
+    "lat": -21.5958,
+    "lon": -49.7706,
+    "slug_clickbus": "lins-sp",
+    "slug_buser": "lins-sp",
+    "slug_flixbus": "lins",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3535004",
+    "name": "Praia Grande",
+    "state": "SP",
+    "lat": -24.0058,
+    "lon": -46.4028,
+    "slug_clickbus": "praia-grande-sp",
+    "slug_buser": "praia-grande-sp",
+    "slug_flixbus": "praia-grande",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3542701",
+    "name": "Presidente Prudente",
+    "state": "SP",
+    "lat": -22.1256,
+    "lon": -51.3892,
+    "slug_clickbus": "presidente-prudente-sp",
+    "slug_buser": "presidente-prudente-sp",
+    "slug_flixbus": "presidente-prudente",
+    "aliases": [
+      "prudente"
+    ]
+  },
+  {
+    "ibge_id": "3545002",
+    "name": "Rio Claro",
+    "state": "SP",
+    "lat": -22.4111,
+    "lon": -47.5617,
+    "slug_clickbus": "rio-claro-sp",
+    "slug_buser": "rio-claro-sp",
+    "slug_flixbus": "rio-claro",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3551306",
+    "name": "Taubaté",
+    "state": "SP",
+    "lat": -23.0264,
+    "lon": -45.5556,
+    "slug_clickbus": "taubate-sp",
+    "slug_buser": "taubate-sp",
+    "slug_flixbus": "taubate",
+    "aliases": [
+      "taubaté sp"
+    ]
+  },
+  {
+    "ibge_id": "3502705",
+    "name": "Araras",
+    "state": "SP",
+    "lat": -22.3147,
+    "lon": -47.3508,
+    "slug_clickbus": "araras-sp",
+    "slug_buser": "araras-sp",
+    "slug_flixbus": "araras",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3506507",
+    "name": "Botucatu",
+    "state": "SP",
+    "lat": -22.8856,
+    "lon": -48.4481,
+    "slug_clickbus": "botucatu-sp",
+    "slug_buser": "botucatu-sp",
+    "slug_flixbus": "botucatu",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3515507",
+    "name": "Franca",
+    "state": "SP",
+    "lat": -20.5333,
+    "lon": -47.4,
+    "slug_clickbus": "franca-sp",
+    "slug_buser": "franca-sp",
+    "slug_flixbus": "franca",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3519006",
+    "name": "Hortolândia",
+    "state": "SP",
+    "lat": -22.8583,
+    "lon": -47.22,
+    "slug_clickbus": "hortolandia-sp",
+    "slug_buser": "hortolandia-sp",
+    "slug_flixbus": "hortolandia",
+    "aliases": [
+      "hortolândia sp"
+    ]
+  },
+  {
+    "ibge_id": "3522004",
+    "name": "Indaiatuba",
+    "state": "SP",
+    "lat": -23.0928,
+    "lon": -47.2178,
+    "slug_clickbus": "indaiatuba-sp",
+    "slug_buser": "indaiatuba-sp",
+    "slug_flixbus": "indaiatuba",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3524000",
+    "name": "Itu",
+    "state": "SP",
+    "lat": -23.2686,
+    "lon": -47.2997,
+    "slug_clickbus": "itu-sp",
+    "slug_buser": "itu-sp",
+    "slug_flixbus": "itu",
+    "aliases": [
+      "itu sp"
+    ]
+  },
+  {
+    "ibge_id": "3526006",
+    "name": "Jundiaí",
+    "state": "SP",
+    "lat": -23.1864,
+    "lon": -46.8842,
+    "slug_clickbus": "jundiai-sp",
+    "slug_buser": "jundiai-sp",
+    "slug_flixbus": "jundiai",
+    "aliases": [
+      "jundiaí sp"
+    ]
+  },
+  {
+    "ibge_id": "3532007",
+    "name": "Mogi das Cruzes",
+    "state": "SP",
+    "lat": -23.5228,
+    "lon": -46.1858,
+    "slug_clickbus": "mogi-das-cruzes-sp",
+    "slug_buser": "mogi-das-cruzes-sp",
+    "slug_flixbus": "mogi-das-cruzes",
+    "aliases": [
+      "mogi das cruzes"
+    ]
+  },
+  {
+    "ibge_id": "3550001",
+    "name": "São Bernardo do Campo",
+    "state": "SP",
+    "lat": -23.6914,
+    "lon": -46.565,
+    "slug_clickbus": "sao-bernardo-do-campo-sp",
+    "slug_buser": "sao-bernardo-do-campo-sp",
+    "slug_flixbus": "sao-bernardo-do-campo",
+    "aliases": [
+      "são bernardo do campo"
+    ]
+  },
+  {
+    "ibge_id": "3550704",
+    "name": "São Caetano do Sul",
+    "state": "SP",
+    "lat": -23.6189,
+    "lon": -46.5628,
+    "slug_clickbus": "sao-caetano-do-sul-sp",
+    "slug_buser": "sao-caetano-do-sul-sp",
+    "slug_flixbus": "sao-caetano-do-sul",
+    "aliases": [
+      "são caetano do sul"
+    ]
+  },
+  {
+    "ibge_id": "3551603",
+    "name": "São Sebastião",
+    "state": "SP",
+    "lat": -23.8083,
+    "lon": -45.4036,
+    "slug_clickbus": "sao-sebastiao-sp",
+    "slug_buser": "sao-sebastiao-sp",
+    "slug_flixbus": "sao-sebastiao",
+    "aliases": [
+      "são sebastião sp"
+    ]
+  },
+  {
+    "ibge_id": "3551702",
+    "name": "São Vicente",
+    "state": "SP",
+    "lat": -23.9633,
+    "lon": -46.3917,
+    "slug_clickbus": "sao-vicente-sp",
+    "slug_buser": "sao-vicente-sp",
+    "slug_flixbus": "sao-vicente",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3552502",
+    "name": "Adamantina",
+    "state": "SP",
+    "lat": -21.85,
+    "lon": -50.75,
+    "slug_clickbus": "adamantina-sp",
+    "slug_buser": "adamantina-sp",
+    "slug_flixbus": "adamantina",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3553005",
+    "name": "Araçatuba",
+    "state": "SP",
+    "lat": -21.2097,
+    "lon": -50.4364,
+    "slug_clickbus": "aracatuba-sp",
+    "slug_buser": "aracatuba-sp",
+    "slug_flixbus": "aracatuba",
+    "aliases": [
+      "araçatuba sp"
+    ]
+  },
+  {
+    "ibge_id": "3553500",
+    "name": "Assis",
+    "state": "SP",
+    "lat": -22.6289,
+    "lon": -50.8122,
+    "slug_clickbus": "assis-sp",
+    "slug_buser": "assis-sp",
+    "slug_flixbus": "assis",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3554003",
+    "name": "Avaré",
+    "state": "SP",
+    "lat": -22.9944,
+    "lon": -49.61,
+    "slug_clickbus": "avare-sp",
+    "slug_buser": "avare-sp",
+    "slug_flixbus": "avare",
+    "aliases": [
+      "avané sp"
+    ]
+  },
+  {
+    "ibge_id": "3554508",
+    "name": "Barretos",
+    "state": "SP",
+    "lat": -20.5611,
+    "lon": -48.5589,
+    "slug_clickbus": "barretos-sp",
+    "slug_buser": "barretos-sp",
+    "slug_flixbus": "barretos",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3556503",
+    "name": "Birigui",
+    "state": "SP",
+    "lat": -21.2944,
+    "lon": -50.3408,
+    "slug_clickbus": "birigui-sp",
+    "slug_buser": "birigui-sp",
+    "slug_flixbus": "birigui",
+    "aliases": [
+      "biriguí sp"
+    ]
+  },
+  {
+    "ibge_id": "3558509",
+    "name": "Bragança Paulista",
+    "state": "SP",
+    "lat": -22.9544,
+    "lon": -46.5439,
+    "slug_clickbus": "braganca-paulista-sp",
+    "slug_buser": "braganca-paulista-sp",
+    "slug_flixbus": "braganca-paulista",
+    "aliases": [
+      "bragança paulista"
+    ]
+  },
+  {
+    "ibge_id": "1703401",
+    "name": "Palmas",
+    "state": "TO",
+    "lat": -10.2497,
+    "lon": -48.3244,
+    "slug_clickbus": "palmas-to",
+    "slug_buser": "palmas-to",
+    "slug_flixbus": "palmas",
+    "aliases": []
+  },
+  {
+    "ibge_id": "1302603",
+    "name": "Manaus",
+    "state": "AM",
+    "lat": -3.119,
+    "lon": -60.0217,
+    "slug_clickbus": "manaus-am",
+    "slug_buser": "manaus-am",
+    "slug_flixbus": "manaus",
+    "aliases": []
+  },
+  {
+    "ibge_id": "1600909",
+    "name": "Aripuanã",
+    "state": "MT",
+    "lat": -9.975,
+    "lon": -60.41,
+    "slug_clickbus": "aripuana-mt",
+    "slug_buser": "aripuana-mt",
+    "slug_flixbus": "aripuana",
+    "aliases": [
+      "aripuã"
+    ]
+  },
+  {
+    "ibge_id": "5003705",
+    "name": "Aquidauana",
+    "state": "MS",
+    "lat": -20.4719,
+    "lon": -55.8439,
+    "slug_clickbus": "aquidauana-ms",
+    "slug_buser": "aquidauana-ms",
+    "slug_flixbus": "aquidauana",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5003754",
+    "name": "Bataguassu",
+    "state": "MS",
+    "lat": -21.1,
+    "lon": -55.2167,
+    "slug_clickbus": "bataguassu-ms",
+    "slug_buser": "bataguassu-ms",
+    "slug_flixbus": "bataguassu",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5003804",
+    "name": "Batayporã",
+    "state": "MS",
+    "lat": -20.8333,
+    "lon": -54.8333,
+    "slug_clickbus": "bataypora-ms",
+    "slug_buser": "bataypora-ms",
+    "slug_flixbus": "bataypora",
+    "aliases": [
+      "batayporã"
+    ]
+  },
+  {
+    "ibge_id": "5004000",
+    "name": "Bela Vista",
+    "state": "MS",
+    "lat": -20.2,
+    "lon": -55.1,
+    "slug_clickbus": "bela-vista-ms",
+    "slug_buser": "bela-vista-ms",
+    "slug_flixbus": "bela-vista",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5004208",
+    "name": "Bonito",
+    "state": "MS",
+    "lat": -21.1439,
+    "lon": -56.4808,
+    "slug_clickbus": "bonito-ms",
+    "slug_buser": "bonito-ms",
+    "slug_flixbus": "bonito",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5004505",
+    "name": "Caarapó",
+    "state": "MS",
+    "lat": -22.0167,
+    "lon": -54.7,
+    "slug_clickbus": "caarapo-ms",
+    "slug_buser": "caarapo-ms",
+    "slug_flixbus": "caarapo",
+    "aliases": [
+      "caarapó"
+    ]
+  },
+  {
+    "ibge_id": "5005007",
+    "name": "Coxim",
+    "state": "RO",
+    "lat": -12.0833,
+    "lon": -61.5,
+    "slug_clickbus": "coxim-ro",
+    "slug_buser": "coxim-ro",
+    "slug_flixbus": "coxim",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5005205",
+    "name": "Corguinho",
+    "state": "MS",
+    "lat": -20.8833,
+    "lon": -54.95,
+    "slug_clickbus": "corguinho-ms",
+    "slug_buser": "corguinho-ms",
+    "slug_flixbus": "corguinho",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5005403",
+    "name": "Coronel Sapucaia",
+    "state": "MS",
+    "lat": -21.2833,
+    "lon": -54.8,
+    "slug_clickbus": "coronel-sapucaia-ms",
+    "slug_buser": "coronel-sapucaia-ms",
+    "slug_flixbus": "coronel-sapucaia",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5005601",
+    "name": "Corumbá",
+    "state": "MS",
+    "lat": -19.0097,
+    "lon": -57.6594,
+    "slug_clickbus": "corumba-ms",
+    "slug_buser": "corumba-ms",
+    "slug_flixbus": "corumba",
+    "aliases": [
+      "corumbá"
+    ]
+  },
+  {
+    "ibge_id": "5005809",
+    "name": "Costa Rica",
+    "state": "MS",
+    "lat": -20.5333,
+    "lon": -57.2333,
+    "slug_clickbus": "costa-rica-ms",
+    "slug_buser": "costa-rica-ms",
+    "slug_flixbus": "costa-rica",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5006005",
+    "name": "Cavalcante",
+    "state": "GO",
+    "lat": -12.5333,
+    "lon": -47.7,
+    "slug_clickbus": "cavalcante-go",
+    "slug_buser": "cavalcante-go",
+    "slug_flixbus": "cavalcante",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5006203",
+    "name": "Rio Brilhante",
+    "state": "MS",
+    "lat": -21.1333,
+    "lon": -54.2667,
+    "slug_clickbus": "rio-brilhante-ms",
+    "slug_buser": "rio-brilhante-ms",
+    "slug_flixbus": "rio-brilhante",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5006500",
+    "name": "Dourados",
+    "state": "MS",
+    "lat": -22.1561,
+    "lon": -54.8058,
+    "slug_clickbus": "dourados-ms",
+    "slug_buser": "dourados-ms",
+    "slug_flixbus": "dourados",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5006708",
+    "name": "Fátima do Sul",
+    "state": "MS",
+    "lat": -20.7,
+    "lon": -54.9,
+    "slug_clickbus": "fatima-do-sul-ms",
+    "slug_buser": "fatima-do-sul-ms",
+    "slug_flixbus": "fatima-do-sul",
+    "aliases": [
+      "fátima do sul"
+    ]
+  },
+  {
+    "ibge_id": "5006807",
+    "name": "Figueirão",
+    "state": "MS",
+    "lat": -21.2,
+    "lon": -54.65,
+    "slug_clickbus": "figueirao-ms",
+    "slug_buser": "figueirao-ms",
+    "slug_flixbus": "figueirao",
+    "aliases": [
+      "figueirão"
+    ]
+  },
+  {
+    "ibge_id": "5007003",
+    "name": "Glória de Dourados",
+    "state": "MS",
+    "lat": -22.3333,
+    "lon": -54.8833,
+    "slug_clickbus": "gloria-de-dourados-ms",
+    "slug_buser": "gloria-de-dourados-ms",
+    "slug_flixbus": "gloria-de-dourados",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5007201",
+    "name": "Guia Lopes da Laguna",
+    "state": "MS",
+    "lat": -21.8667,
+    "lon": -55.3,
+    "slug_clickbus": "guia-lopes-da-laguna-ms",
+    "slug_buser": "guia-lopes-da-laguna-ms",
+    "slug_flixbus": "guia-lopes-da-laguna",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5007508",
+    "name": "Iguatemi",
+    "state": "MS",
+    "lat": -22.3833,
+    "lon": -54.5333,
+    "slug_clickbus": "iguatemi-ms",
+    "slug_buser": "iguatemi-ms",
+    "slug_flixbus": "iguatemi",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5007607",
+    "name": "Inocências",
+    "state": "MS",
+    "lat": -19.7333,
+    "lon": -56.2667,
+    "slug_clickbus": "inocencias-ms",
+    "slug_buser": "inocencias-ms",
+    "slug_flixbus": "inocencias",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5007904",
+    "name": "Itahum",
+    "state": "MS",
+    "lat": -22.65,
+    "lon": -55.35,
+    "slug_clickbus": "itahum-ms",
+    "slug_buser": "itahum-ms",
+    "slug_flixbus": "itahum",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5008001",
+    "name": "Itaquiraí",
+    "state": "MS",
+    "lat": -23.05,
+    "lon": -54.9,
+    "slug_clickbus": "itaquirai-ms",
+    "slug_buser": "itaquirai-ms",
+    "slug_flixbus": "itaquirai",
+    "aliases": [
+      "itaquiraí"
+    ]
+  },
+  {
+    "ibge_id": "5008308",
+    "name": "Japorã",
+    "state": "MS",
+    "lat": -23.15,
+    "lon": -54.55,
+    "slug_clickbus": "japora-ms",
+    "slug_buser": "japora-ms",
+    "slug_flixbus": "japora",
+    "aliases": [
+      "japorã"
+    ]
+  },
+  {
+    "ibge_id": "5008506",
+    "name": "Jaraguari",
+    "state": "MS",
+    "lat": -22.7,
+    "lon": -55.65,
+    "slug_clickbus": "jaraguari-ms",
+    "slug_buser": "jaraguari-ms",
+    "slug_flixbus": "jaraguari",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5008704",
+    "name": "Jardim",
+    "state": "MS",
+    "lat": -21.5167,
+    "lon": -55.6667,
+    "slug_clickbus": "jardim-ms",
+    "slug_buser": "jardim-ms",
+    "slug_flixbus": "jardim",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5008803",
+    "name": "Jateí",
+    "state": "MS",
+    "lat": -22.95,
+    "lon": -54.75,
+    "slug_clickbus": "jatei-ms",
+    "slug_buser": "jatei-ms",
+    "slug_flixbus": "jatei",
+    "aliases": [
+      "jateí"
+    ]
+  },
+  {
+    "ibge_id": "5008902",
+    "name": "Juti",
+    "state": "MS",
+    "lat": -21.6833,
+    "lon": -55.0333,
+    "slug_clickbus": "juti-ms",
+    "slug_buser": "juti-ms",
+    "slug_flixbus": "juti",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5009009",
+    "name": "Ladário",
+    "state": "MS",
+    "lat": -20.74,
+    "lon": -56.32,
+    "slug_clickbus": "ladario-ms",
+    "slug_buser": "ladario-ms",
+    "slug_flixbus": "ladario",
+    "aliases": [
+      "ladário"
+    ]
+  },
+  {
+    "ibge_id": "5009108",
+    "name": "Laguna Carapã",
+    "state": "MS",
+    "lat": -22.85,
+    "lon": -54.7,
+    "slug_clickbus": "laguna-carapã-ms",
+    "slug_buser": "laguna-carapã-ms",
+    "slug_flixbus": "laguna-carapã",
+    "aliases": [
+      "laguna carapã"
+    ]
+  },
+  {
+    "ibge_id": "5009306",
+    "name": "Maracaju",
+    "state": "MS",
+    "lat": -22.6167,
+    "lon": -55.2333,
+    "slug_clickbus": "maracaju-ms",
+    "slug_buser": "maracaju-ms",
+    "slug_flixbus": "maracaju",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5009504",
+    "name": "Miranda",
+    "state": "MS",
+    "lat": -20.9667,
+    "lon": -56.0833,
+    "slug_clickbus": "miranda-ms",
+    "slug_buser": "miranda-ms",
+    "slug_flixbus": "miranda",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5009686",
+    "name": "Morungaba",
+    "state": "SP",
+    "lat": -23.0,
+    "lon": -46.65,
+    "slug_clickbus": "morungaba-sp",
+    "slug_buser": "morungaba-sp",
+    "slug_flixbus": "morungaba",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5009702",
+    "name": "Naviraí",
+    "state": "MS",
+    "lat": -22.6667,
+    "lon": -54.4,
+    "slug_clickbus": "navirai-ms",
+    "slug_buser": "navirai-ms",
+    "slug_flixbus": "navirai",
+    "aliases": [
+      "naviraí"
+    ]
+  },
+  {
+    "ibge_id": "5009801",
+    "name": "Nioaque",
+    "state": "MS",
+    "lat": -21.1833,
+    "lon": -55.9833,
+    "slug_clickbus": "nioaque-ms",
+    "slug_buser": "nioaque-ms",
+    "slug_flixbus": "nioaque",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5010007",
+    "name": "Nova Alvorada do Sul",
+    "state": "MS",
+    "lat": -21.8667,
+    "lon": -54.6833,
+    "slug_clickbus": "nova-alvorada-do-sul-ms",
+    "slug_buser": "nova-alvorada-do-sul-ms",
+    "slug_flixbus": "nova-alvorada-do-sul",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5010205",
+    "name": "Nova Andradina",
+    "state": "MS",
+    "lat": -22.65,
+    "lon": -55.7667,
+    "slug_clickbus": "nova-andradina-ms",
+    "slug_buser": "nova-andradina-ms",
+    "slug_flixbus": "nova-andradina",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5010403",
+    "name": "Novo Horizonte do Sul",
+    "state": "MS",
+    "lat": -22.5,
+    "lon": -54.8333,
+    "slug_clickbus": "novo-horizonte-do-sul-ms",
+    "slug_buser": "novo-horizonte-do-sul-ms",
+    "slug_flixbus": "novo-horizonte-do-sul",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5010601",
+    "name": "Paranaíba",
+    "state": "MS",
+    "lat": -19.2667,
+    "lon": -55.3333,
+    "slug_clickbus": "paranaiba-ms",
+    "slug_buser": "paranaiba-ms",
+    "slug_flixbus": "paranaiba",
+    "aliases": [
+      "paranaíba"
+    ]
+  },
+  {
+    "ibge_id": "5010650",
+    "name": "Paranhos",
+    "state": "MS",
+    "lat": -22.2833,
+    "lon": -55.15,
+    "slug_clickbus": "paranhos-ms",
+    "slug_buser": "paranhos-ms",
+    "slug_flixbus": "paranhos",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5010700",
+    "name": "Pedro Gomes",
+    "state": "MS",
+    "lat": -21.9833,
+    "lon": -55.4667,
+    "slug_clickbus": "pedro-gomes-ms",
+    "slug_buser": "pedro-gomes-ms",
+    "slug_flixbus": "pedro-gomes",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5011005",
+    "name": "Ponta Porã",
+    "state": "MS",
+    "lat": -22.5364,
+    "lon": -55.7297,
+    "slug_clickbus": "ponta-pora-ms",
+    "slug_buser": "ponta-pora-ms",
+    "slug_flixbus": "ponta-pora",
+    "aliases": [
+      "ponta porã"
+    ]
+  },
+  {
+    "ibge_id": "5011203",
+    "name": "Porto Murtinho",
+    "state": "MS",
+    "lat": -21.6333,
+    "lon": -56.9,
+    "slug_clickbus": "porto-murtinho-ms",
+    "slug_buser": "porto-murtinho-ms",
+    "slug_flixbus": "porto-murtinho",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5011302",
+    "name": "Ribas do Rio Pardo",
+    "state": "MS",
+    "lat": -21.4667,
+    "lon": -55.4167,
+    "slug_clickbus": "ribas-do-rio-pardo-ms",
+    "slug_buser": "ribas-do-rio-pardo-ms",
+    "slug_flixbus": "ribas-do-rio-pardo",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5011500",
+    "name": "Rio Negro",
+    "state": "MS",
+    "lat": -22.7667,
+    "lon": -54.6167,
+    "slug_clickbus": "rio-negro-ms",
+    "slug_buser": "rio-negro-ms",
+    "slug_flixbus": "rio-negro",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5011609",
+    "name": "Rio Verde de Mato Grosso",
+    "state": "MS",
+    "lat": -20.5667,
+    "lon": -55.2833,
+    "slug_clickbus": "rio-verde-de-mato-grosso-ms",
+    "slug_buser": "rio-verde-de-mato-grosso-ms",
+    "slug_flixbus": "rio-verde-de-mato-grosso",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5011708",
+    "name": "Rochedo",
+    "state": "MS",
+    "lat": -21.2833,
+    "lon": -54.7,
+    "slug_clickbus": "rochedo-ms",
+    "slug_buser": "rochedo-ms",
+    "slug_flixbus": "rochedo",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5011757",
+    "name": "Santa Rita do Pardo",
+    "state": "MS",
+    "lat": -20.6,
+    "lon": -55.55,
+    "slug_clickbus": "santa-rita-do-pardo-ms",
+    "slug_buser": "santa-rita-do-pardo-ms",
+    "slug_flixbus": "santa-rita-do-pardo",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5011807",
+    "name": "São Gabriel do Oeste",
+    "state": "MS",
+    "lat": -21.9833,
+    "lon": -55.6833,
+    "slug_clickbus": "sao-gabriel-do-oeste-ms",
+    "slug_buser": "sao-gabriel-do-oeste-ms",
+    "slug_flixbus": "sao-gabriel-do-oeste",
+    "aliases": [
+      "são gabriel do oeste"
+    ]
+  },
+  {
+    "ibge_id": "5011906",
+    "name": "Selvíria",
+    "state": "MS",
+    "lat": -20.65,
+    "lon": -56.1833,
+    "slug_clickbus": "selviria-ms",
+    "slug_buser": "selviria-ms",
+    "slug_flixbus": "selviria",
+    "aliases": [
+      "selvíria"
+    ]
+  },
+  {
+    "ibge_id": "5012003",
+    "name": "Sete Quedas",
+    "state": "MS",
+    "lat": -23.1167,
+    "lon": -54.6833,
+    "slug_clickbus": "sete-quedas-ms",
+    "slug_buser": "sete-quedas-ms",
+    "slug_flixbus": "sete-quedas",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5012102",
+    "name": "Sidrolândia",
+    "state": "MS",
+    "lat": -21.2333,
+    "lon": -54.9667,
+    "slug_clickbus": "sidrolandia-ms",
+    "slug_buser": "sidrolandia-ms",
+    "slug_flixbus": "sidrolandia",
+    "aliases": [
+      "sidrolândia"
+    ]
+  },
+  {
+    "ibge_id": "5012151",
+    "name": "Sonora",
+    "state": "MS",
+    "lat": -21.9667,
+    "lon": -54.5833,
+    "slug_clickbus": "sonora-ms",
+    "slug_buser": "sonora-ms",
+    "slug_flixbus": "sonora",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5012201",
+    "name": "Tacuru",
+    "state": "MS",
+    "lat": -22.4667,
+    "lon": -55.5,
+    "slug_clickbus": "tacuru-ms",
+    "slug_buser": "tacuru-ms",
+    "slug_flixbus": "tacuru",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5012250",
+    "name": "Taquararu",
+    "state": "MS",
+    "lat": -22.75,
+    "lon": -55.15,
+    "slug_clickbus": "taquararu-ms",
+    "slug_buser": "taquararu-ms",
+    "slug_flixbus": "taquararu",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5012300",
+    "name": "Terenos",
+    "state": "MS",
+    "lat": -21.6833,
+    "lon": -55.7833,
+    "slug_clickbus": "terenos-ms",
+    "slug_buser": "terenos-ms",
+    "slug_flixbus": "terenos",
+    "aliases": []
+  },
+  {
+    "ibge_id": "5012409",
+    "name": "Três Lagoas",
+    "state": "MS",
+    "lat": -20.7667,
+    "lon": -52.3833,
+    "slug_clickbus": "tres-lagoas-ms",
+    "slug_buser": "tres-lagoas-ms",
+    "slug_flixbus": "tres-lagoas",
+    "aliases": [
+      "três lagoas"
+    ]
+  },
+  {
+    "ibge_id": "5012508",
+    "name": "Vicentina",
+    "state": "MS",
+    "lat": -22.35,
+    "lon": -55.55,
+    "slug_clickbus": "vicentina-ms",
+    "slug_buser": "vicentina-ms",
+    "slug_flixbus": "vicentina",
+    "aliases": []
+  },
+  {
+    "ibge_id": "3205309",
+    "name": "Vitória",
+    "state": "ES",
+    "lat": -20.3155,
+    "lon": -40.3128,
+    "slug_clickbus": "vitoria-es",
+    "slug_buser": "vitoria-es",
+    "slug_flixbus": "vitoria",
+    "aliases": [
+      "vitoria",
+      "vitoria es",
+      "vitória es",
+      "vitória/es"
+    ]
+  },
+  {
+    "ibge_id": "4209102",
+    "name": "Joinville",
+    "state": "SC",
+    "lat": -26.3045,
+    "lon": -48.8487,
+    "slug_clickbus": "joinville-sc",
+    "slug_buser": "joinville-sc",
+    "slug_flixbus": "joinville",
+    "aliases": [
+      "joinville",
+      "joinville sc",
+      "joinville/sc"
+    ]
+  }
+]

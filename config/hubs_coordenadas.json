@@ -1,0 +1,44 @@
+[
+  {
+    "ibge_id": "3550308",
+    "name": "São Paulo",
+    "state": "SP",
+    "relevance": "hub_nacional"
+  },
+  {
+    "ibge_id": "3509502",
+    "name": "Campinas",
+    "state": "SP",
+    "relevance": "hub_regional"
+  },
+  {
+    "ibge_id": "3552205",
+    "name": "Sorocaba",
+    "state": "SP",
+    "relevance": "hub_regional"
+  },
+  {
+    "ibge_id": "3543402",
+    "name": "Ribeirão Preto",
+    "state": "SP",
+    "relevance": "hub_regional"
+  },
+  {
+    "ibge_id": "4106902",
+    "name": "Curitiba",
+    "state": "PR",
+    "relevance": "hub_nacional"
+  },
+  {
+    "ibge_id": "3106200",
+    "name": "Belo Horizonte",
+    "state": "MG",
+    "relevance": "hub_nacional"
+  },
+  {
+    "ibge_id": "3304557",
+    "name": "Rio de Janeiro",
+    "state": "RJ",
+    "relevance": "hub_nacional"
+  }
+]

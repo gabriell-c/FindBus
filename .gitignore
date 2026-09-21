@@ -1,0 +1,218 @@
+# ============================================
+# FINDBUS — Git Ignore
+# ============================================
+
+# ============================================
+# 1. AMBIENTE VIRTUAL (NÃO COMITÁVEL)
+# ============================================
+.venv/
+venv/
+ENV/
+env/
+.pyenv/
+conda/
+conda-bld/
+.mpackages/
+
+# ============================================
+# 2. ARQUIVOS DE COMPILAÇÃO / CACHE PYTHON
+# ============================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ============================================
+# 3. CACHE DO PROJETO (SCRAPER E BIBLIOTECA)
+# ============================================
+cache/
+cache.db
+*.sqlite3
+*.db
+*.db-journal
+.e2e_cache/
+_scraper_cache/
+
+# ============================================
+# 4. TESTES E COBERTURA
+# ============================================
+.pytest_cache/
+htmlcov/
+.coverage
+.coverage.*
+coverage/
+tests/.coverage
+test-results/
+junit.xml
+*.snap
+*.snap.new
+
+# ============================================
+# 5. TELAS E SCREENSHOTS DE TESTE
+# ============================================
+e2e_screenshots/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.mp4
+*.mov
+*.gif
+*.webm
+
+# ============================================
+# 6. BUILD DO FRONTEND
+# ============================================
+webapp/.next/
+webapp/.cache/
+webapp/node_modules/
+frontend_next/.next/
+frontend_next/node_modules/
+frontend/.cache/
+frontend/node_modules/
+node_modules/
+
+# ============================================
+# 7. AMBIENTE LOCAL / VARIAVEIS DE AMBIENTE
+# ============================================
+.env
+.env.local
+.env.*.local
+.env.production
+.env.staging
+*.secret
+secrets/
+config/secrets/
+
+# ============================================
+# 8. ARQUIVOS DO USUÁRIO / SO
+# ============================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# ============================================
+# 9. ARQUIVOS TEMPORÁRIOS
+# ============================================
+tmp/
+temp/
+.tmp/
+.Temp/
+.temp/
+*.tmp
+*.temp
+backup/
+*.backup
+*.bak
+dump.rdb
+__MACOSX/
+
+# ============================================
+# 10. LOGS
+# ============================================
+*.log
+logs/
+log/
+
+# ============================================
+# 11. ARQUIVOS DE DOCUMENTAÇÃO INTERNA / DEBUG
+# ============================================
+.trae/
+.tragen/
+.claude/plans/
+docs/_drafts/
+*.md.bak
+plano-*.md
+plano_detalhado*.md
+plano_execucao_*.md
+plano_migracao*.md
+
+# ============================================
+# 12. ARQUIVOS DE PERFIL / RESULTADOS TEMPORÁRIOS
+# ============================================
+FINAL_SUMMARY.md
+INTEGRATION_RESULTS.md
+INTERESTING_TESTS.md
+TEST_SUMMARY.md
+*.txt
+*.html
+debug-*.md
+example*.py
+
+# ============================================
+# 13. SCRIPTS DE TESTE NÃO PRODUTIVOS
+# ============================================
+install_*.py
+probe_*.py
+synthetic_generator.py
+e2e_test_runner.py
+e2e_final.py
+e2e_screenshots.py
+add_cities.py
+api_results.txt
+test_search.py
+
+# ============================================
+# 14. ARQUIVOS DE DADOS CRUS (se houver)
+# ============================================
+data/cities_raw.json
+data/*.csv
+data/*.xlsx
+data/*.jsonl
+
+# ============================================
+# 15. ARQUIVOS DE PERFIL (BROWSER)
+# ============================================
+playwright_browsers/
+camoufox_browser/
+.chromium/
+.chrome/
+.firefox/
+
+# Temporary test/debug scripts
+reproduce_playwright_error.py
+test_api.py
+test_clickbus.py
+test_edge_cases.py
+test_massive_routes.py
+test_scrapers.py
+tmp_test_request.py
+test_*.py
+script_*.py
+debug-*.py
+
+# Server outputs
+server.err
+server.out
+run_all_tests.bat
+run_full_e2e_test.py
+run_python.bat
+scraper_debug.py
+scraper_debug_quick.py
