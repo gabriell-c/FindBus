@@ -42,6 +42,12 @@ class HydraBaseScraper(ABC):
         """Register CSS extraction schemas. Override in subclasses."""
         pass
 
+    def register_schema(self, name: str, schema: ExtractorSchema) -> None:
+        """Register a CSS extraction schema."""
+        if not hasattr(self, '_extractor') or not self._extractor:
+            return
+        self._extractor.register_schema(name, schema)
+
     def fetch_page(
         self,
         url: str,
