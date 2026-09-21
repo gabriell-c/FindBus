@@ -3,6 +3,14 @@
 ## Projeto
 FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 
+## Regras de Idioma (OBRIGATÓRIO)
+- **Responda SEMPRE em português do Brasil**
+- Pode usar inglês apenas quando:
+  - O usuário pedir explicitamente em inglês
+  - For código, commands ou documentação técnica
+  - For nome de variáveis/funções
+- **NUNCA** responda em espanhol, chinês, ou qualquer outro idioma
+
 ## Arquitetura Atual
 - **Core**: `src/core/graph.py` (cálculo de rotas), `src/core/distance.py` (distâncias)
 - **Scrapers**: `src/scrapers/` (ClickBus, Buser, FlixBus)
@@ -21,6 +29,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 ## Hooks Configurados
 - **SessionEnd**: Roda testes core ao final de cada sessão
 - **PreToolUse**: Verifica testes antes de commits git
+- **Stop**: Verifica se o pedido foi 100% concluído antes de finalizar
 
 ## Qualidade
 - Testes core: `test_graph.py`, `test_cache.py`, `test_scraper_cache_integration.py`

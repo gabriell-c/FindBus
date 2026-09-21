@@ -11,9 +11,14 @@ class City(BaseModel):
     state: str
     lat: float = Field(..., alias="latitude")
     lon: float = Field(..., alias="longitude")
+    population: Optional[int] = None
     slug_clickbus: Optional[str] = None
     slug_buser: Optional[str] = None
     slug_flixbus: Optional[str] = None
+    slug_queropassagem: Optional[str] = None
+    slug_deonibus: Optional[str] = None
+    slug_buson: Optional[str] = None
+    slug_blablacar: Optional[str] = None
     aliases: List[str] = Field(default_factory=list)
 
 

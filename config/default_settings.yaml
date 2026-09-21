@@ -35,3 +35,12 @@ sources:
   queropassagem:
     enabled: true
     priority: 4
+  deonibus:
+    enabled: true
+    priority: 5
+  buson:
+    enabled: true
+    priority: 6
+  blablacar:
+    enabled: true
+    priority: 7

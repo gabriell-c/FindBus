@@ -42,6 +42,10 @@ class SourcesConfig(BaseModel):
     clickbus: SourceConfig
     buser: SourceConfig
     flixbus: SourceConfig
+    queropassagem: SourceConfig
+    deonibus: SourceConfig
+    buson: SourceConfig
+    blablacar: SourceConfig
 
 
 class Settings(BaseSettings):

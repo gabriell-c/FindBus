@@ -7,7 +7,7 @@ from datetime import date, datetime, time, timedelta
 from typing import List, Optional, Dict, Any
 from src.core.distance import CityRepository, filter_viable_hubs, haversine_distance
 from src.core.graph import build_combined_routes, calculate_savings
-from src.scrapers import ClickBusScraper, BuserScraper, FlixBusScraper, QueroPassagemScraper
+from src.scrapers import ClickBusScraper, BuserScraper, FlixBusScraper, QueroPassagemScraper, DeOnibusScraper, BusonScraper, BlaBlaCarScraper
 from src.core.models import City, TripSegment, RouteOption, ConnectionInfo
 
 app = FastAPI(title="FindBus API - Enhanced")
@@ -50,6 +50,9 @@ def get_enabled_scrapers():
         BuserScraper(),
         FlixBusScraper(),
         QueroPassagemScraper(),
+        DeOnibusScraper(),
+        BusonScraper(),
+        BlaBlaCarScraper(),
     ]
 
 @app.post("/api/search")
@@ -67,8 +70,8 @@ async def search_trips(
     """
     print(f"\n[Search] {req.origin} -> {req.destination} on {req.date}")
 
-    origin_city = city_repo.find_by_name(req.origin)
-    dest_city = city_repo.find_by_name(req.destination)
+    origin_city = city_repo.resolve(req.origin)
+    dest_city = city_repo.resolve(req.destination)
 
     if not origin_city or not dest_city:
         return {

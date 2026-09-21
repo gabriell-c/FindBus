@@ -37,5 +37,44 @@
   ],
   "autoPush": true,
   "pushRemote": "origin",
-  "commitFormat": "conventional"
+  "commitFormat": "conventional",
+  "language": "portuguese",
+  "hooks": {
+    "SessionEnd": [
+      {
+        "matcher": "other",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -m pytest tests/test_graph.py tests/test_cache.py tests/test_scraper_cache_integration.py -q --tb=short",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "if": "Bash(git commit*)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -m pytest tests/test_graph.py tests/test_cache.py -q --tb=short",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "other",
+        "hooks": [
+          {
+            "type": "prompt",
+            "prompt": "Verifique se o pedido do usuário foi 100% concluído. Se sim, responda 'APROVADO'. Se faltar algo, responda 'BLOQUEADO: [razão]' - exceto se depender de decisão humana ou houver bloqueio real."
+          }
+        ]
+      }
+    ]
+  }
 }
