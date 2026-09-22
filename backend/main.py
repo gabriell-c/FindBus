@@ -1,3 +1,9 @@
+import sys
+from pathlib import Path
+# Adiciona a raiz do projeto ao PYTHONPATH
+project_root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(project_root))
+
 from fastapi import FastAPI, Query, HTTPException
 import uuid
 import asyncio
@@ -31,12 +37,19 @@ class SearchRequest(BaseModel):
     return_date: Optional[str] = None
 
 async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: float = 15.0) -> List[TripSegment]:
-    """Runs scraper in thread with a strict timeout to prevent hangs."""
+    """Runs scraper with a strict timeout to prevent hangs."""
+    import inspect
     try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(scraper.search, origin_city, dest_city, travel_date),
-            timeout=timeout
-        )
+        coro = scraper._search(origin_city, dest_city, travel_date)
+        if inspect.iscoroutine(coro):
+            # Async scraper
+            return await asyncio.wait_for(coro, timeout=timeout)
+        else:
+            # Sync scraper - run in thread
+            return await asyncio.wait_for(
+                asyncio.to_thread(lambda: scraper._search(origin_city, dest_city, travel_date)),
+                timeout=timeout
+            )
     except asyncio.TimeoutError:
         print(f"[Timeout] Scraper {scraper.source_name} timed out for {origin_city.name} -> {dest_city.name}")
         return []
@@ -93,20 +106,20 @@ def estimate_price_by_distance(origin: City, dest: City, source: str = "estimate
         return []
 
 @app.post("/api/search")
-def search_trips(req: SearchRequest):
+async def search_trips(req: SearchRequest):
     try:
         origin_city = city_repo.resolve(req.origin)
         dest_city = city_repo.resolve(req.destination)
 
         if not origin_city:
-            return {"error": f"无法找到出发城市: {req.origin}。请尝试：São Paulo, Rio de Janeiro, Curitiba等"}
+            return {"error": f"Cidade de origem não encontrada: {req.origin}. Tente: São Paulo, Rio de Janeiro, Curitiba"}
         if not dest_city:
-            return {"error": f"无法找到目的城市: {req.destination}。请尝试：São Paulo, Rio de Janeiro, Curitiba等"}
+            return {"error": f"Cidade de destino não encontrada: {req.destination}. Tente: São Paulo, Rio de Janeiro, Curitiba"}
 
         try:
             travel_date = datetime.strptime(req.date, "%Y-%m-%d").date()
         except ValueError:
-            return {"error": f"日期格式错误，请使用 YYYY-MM-DD 格式: {req.date}"}
+            return {"error": f"Formato de data inválido. Use YYYY-MM-DD: {req.date}"}
 
         print(f"[Search] {origin_city.name} ({origin_city.state}) -> {dest_city.name} ({dest_city.state}) on {req.date}")
 
@@ -147,7 +160,7 @@ def search_trips(req: SearchRequest):
                 elif isinstance(result, Exception):
                     print(f"[Error] {name} raised: {result}")
 
-        asyncio.run(search_all())
+        await search_all()
 
         # Filter invalid trips
         all_direct_trips = filter_valid_trips(all_direct_trips)
@@ -210,7 +223,7 @@ def search_trips(req: SearchRequest):
                 combined = build_combined_routes(hub_trips_1, hub_trips_2, hub, direct_cheapest)
                 all_combined_routes.extend(combined)
 
-        asyncio.run(search_hubs())
+        await search_hubs()
 
         print(f"[Search] Found {len(all_combined_routes)} combined routes via hubs")
 
@@ -302,7 +315,7 @@ def search_trips(req: SearchRequest):
                 "total": 0,
                 "page": page,
                 "pageSize": pageSize,
-                "message": "未找到该路线的行程。请尝试不同的日期或更大的城市。",
+                "message": "Nenhuma viagem encontrada. Tente uma data diferente ou uma rota mais popular.",
             }
 
         return {
@@ -318,7 +331,7 @@ def search_trips(req: SearchRequest):
         print(f"[Fatal Error] {e}")
         import traceback
         traceback.print_exc()
-        return {"error": f"服务器错误: {str(e)}"}
+        return {"error": f"Erro no servidor: {str(e)}"}
 
 @app.get("/api/cities")
 def get_cities():

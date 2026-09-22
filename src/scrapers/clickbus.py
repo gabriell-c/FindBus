@@ -1,8 +1,11 @@
+"""
+Scraper para o site ClickBus usando Playwright (browser automation).
+Nota: ClickBus retorna apenas preços por data via API low-fare, sem horários específicos.
+"""
 import logging
-from datetime import datetime
-from typing import List
-
-from scrapling.fetchers.stealth_chrome import StealthyFetcher
+from datetime import datetime, timedelta
+from typing import List, Optional
+from playwright.async_api import async_playwright
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
@@ -10,133 +13,144 @@ from src.config import settings
 
 log = logging.getLogger(__name__)
 
+
 class ClickBusScraper(BaseScraper):
-    """Scraper para o site ClickBus usando Scrapling para evitar anti-bot."""
+    """Scraper para o site ClickBus usando Playwright."""
     source_name: str = "clickbus"
 
     def __init__(self):
         self.semaphore = settings.scraping.max_concurrent_requests
 
-    def _search(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
-        url = self._build_search_url(origin, destination, travel_date)
+    async def _search(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+        """Buscar trechos no ClickBus usando Playwright."""
         try:
-            html = self._fetch_page(url)
-            return self._parse_results(html, origin, destination, travel_date)
-        except RuntimeError:
-            # Re-raise anti-bot errors
-            raise
+            async with async_playwright() as p:
+                browser = await p.chromium.launch(headless=True)
+                page = await browser.new_page()
+
+                log.info(f"ClickBus: Buscando {origin.name} -> {destination.name}")
+                await page.context.set_extra_http_headers({
+                    "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+                })
+                await page.goto("https://www.clickbus.com.br/", wait_until="domcontentloaded", timeout=30000)
+
+                search_data = None
+
+                async def handle_response(response):
+                    nonlocal search_data
+                    if 'bff.clickbus.com' in response.url and 'low-fare' in response.url:
+                        try:
+                            data = await response.json()
+                            if isinstance(data, list):
+                                search_data = data
+                        except Exception:
+                            pass
+
+                page.on('response', handle_response)
+
+                # Preencher formulário
+                await page.evaluate('''() => {
+                    const setVal = (id, val) => {
+                        const el = document.getElementById(id);
+                        if (el) {
+                            el.value = val;
+                            el.dispatchEvent(new Event("input", { bubbles: true }));
+                            el.dispatchEvent(new Event("change", { bubbles: true }));
+                        }
+                    };
+                    setVal("origin", "%s");
+                    setVal("destination", "%s");
+                    setVal("departure-date", "%s");
+                    setVal("origin-final", "%s");
+                    setVal("destination-final", "%s");
+                    setVal("departure-date-final", "%s");
+                }''' % (
+                    origin.name,
+                    destination.name,
+                    travel_date.strftime("%d/%m/%Y"),
+                    origin.slug_clickbus or origin.name.lower().replace(' ', '-'),
+                    destination.slug_clickbus or destination.name.lower().replace(' ', '-'),
+                    travel_date.strftime("%Y-%m-%d"),
+                ))
+                await page.wait_for_timeout(2000)
+
+                # Clicar em buscar
+                btn = page.locator('button:has-text("Buscar")')
+                if await btn.count() > 0 and not await btn.is_disabled():
+                    await btn.click()
+                    log.info("ClickBus: Busca iniciada")
+                    await page.wait_for_timeout(8000)
+
+                await browser.close()
+                if search_data:
+                    return self._parse_results(search_data, origin, destination, travel_date)
+                return []
+
         except Exception as e:
-            log.warning(f"ClickBusScraper error: {e}")
+            log.error(f"ClickBusScraper error: {e}")
             return []
 
-    def _build_search_url(self, origin: City, destination: City, travel_date: datetime) -> str:
-        # Use slugs if available, otherwise use formatted city names
-        origin_slug = getattr(origin, 'slug_clickbus', None) or self._format_city_name(origin.name)
-        dest_slug = getattr(destination, 'slug_clickbus', None) or self._format_city_name(destination.name)
-
-        return f"https://www.clickbus.com.br/busca?from={origin_slug}&to={dest_slug}&date={travel_date.strftime('%Y-%m-%d')}"
-
-    def _format_city_name(self, city_name: str) -> str:
-        """Format city name to URL-friendly format."""
-        import unicodedata
-        # Remove accents and spaces
-        normalized = unicodedata.normalize('NFKD', city_name).encode('ASCII', 'ignore').decode('ASCII')
-        # Convert to lowercase and replace spaces with hyphens
-        return normalized.lower().replace(' ', '-')
-
-    def _fetch_page(self, url: str) -> str:
-        """Fetch page using Scrapling with anti-bot protection."""
-        response = StealthyFetcher.fetch(
-            url,
-            useragent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            extra_headers={
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-                "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
-            },
-            timeout=settings.scraping.timeout_seconds * 1000,
-        )
-
-        status = getattr(response, "status", None)
-        if not isinstance(status, int):
-            status = getattr(response, "status_code", 200)
-        if status == 429:
-            raise RuntimeError("Bloqueio anti-bot Detectado (HTTP 429)")
-        if status == 404:
-            return ""
-        if hasattr(response, "raise_for_status"):
-            response.raise_for_status()
-        if hasattr(response, "html") and isinstance(response.html, str):
-            return response.html
-        if hasattr(response, "body") and isinstance(response.body, bytes):
-            return response.body.decode("utf-8", errors="ignore")
-        return str(getattr(response, "html_content", getattr(response, "text", response)))
-
-    def _parse_results(self, html: str, origin: City, destination: City, travel_date) -> List[TripSegment]:
-        """Parse ClickBus HTML results."""
-        from bs4 import BeautifulSoup
-        from datetime import datetime
-        import re
-
-        soup = BeautifulSoup(html, "html.parser")
+    def _parse_results(self, data: list, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+        """Parsear resultados da API low-fare do ClickBus."""
         trips: List[TripSegment] = []
-        base_date = travel_date.date() if isinstance(travel_date, datetime) else travel_date
 
-        # Tenta selecionar os cards de viagem
-        cards = soup.select(".trip-card, .result-item, div.item")
-        for item in cards:
-            try:
-                txt = item.get_text(" ", strip=True)
+        # Encontrar a rota específica (origem -> destino)
+        target_route = None
+        for route in data:
+            if not isinstance(route, dict):
+                continue
+            origin_slug = route.get('origin', {}).get('slug', '')
+            dest_slug = route.get('destination', {}).get('slug', '')
+            if origin_slug == (origin.slug_clickbus or origin.name.lower().replace(' ', '-')) and \
+               dest_slug == (destination.slug_clickbus or destination.name.lower().replace(' ', '-')):
+                target_route = route
+                break
 
-                # Extrair horários
-                times = re.findall(r"\b([0-1]?[0-9]|2[0-3]):([0-5][0-9])\b", txt)
-                if not times or len(times) < 1:
-                    continue
+        if not target_route:
+            log.warning("ClickBus: Rota não encontrada nos dados low-fare")
+            return []
 
-                dep_hour, dep_min = int(times[0][0]), int(times[0][1])
-                departure = datetime.combine(base_date, datetime.strptime(times[0][0] + ":" + times[0][1], "%H:%M").time())
+        # Processar departures para a data solicitada
+        departures = target_route.get('departures', [])
+        travel_date_str = travel_date.strftime("%Y-%m-%d")
 
-                if len(times) >= 2:
-                    arr_hour, arr_min = int(times[1][0]), int(times[1][1])
-                    arrival = datetime.combine(base_date, datetime.strptime(times[1][0] + ":" + times[1][1], "%H:%M").time())
-                else:
-                    arrival = departure
-
-                # Extrair preço
-                price_match = re.search(r"R\$[\s]*([\d\.,]+)", txt)
-                if price_match:
-                    price_str = price_match.group(1).replace(".", "").replace(",", ".")
-                    price = float(price_str)
-                else:
-                    price = 0.0
-
-                # Company
-                company = "ClickBus"
-                company_el = item.select_one(".company, [class*='company']")
-                if company_el:
-                    company = company_el.get_text(strip=True)
-
-                # Booking URL
-                booking_url = None
-                link_el = item.select_one("a[href]")
-                if link_el and link_el.has_attr("href"):
-                    booking_url = link_el["href"]
-                    if not booking_url.startswith("http"):
-                        booking_url = f"https://www.clickbus.com.br{booking_url}"
-
-                trips.append(
-                    TripSegment(
-                        origin_city=origin,
-                        destination_city=destination,
-                        departure=departure,
-                        arrival=arrival,
-                        price_brl=price,
-                        bus_company=company,
-                        source=self.source_name,
-                        booking_url=booking_url,
-                    )
-                )
-            except Exception as exc:
-                log.debug("Falha ao parsear item no ClickBus: %s", exc)
+        for dep in departures:
+            if dep.get('date') != travel_date_str:
                 continue
 
+            price = dep.get('price')
+            if not price or price < 10.0:
+                continue
+
+            # ClickBus não fornece horários reais na API low-fare
+            # Criar trecho estimado com horário padrão
+            departure = datetime(travel_date.year, travel_date.month, travel_date.day, 8, 0)
+            # Estimativa de duração: 70km/h como média
+            from src.core.distance import haversine_distance
+            dist = haversine_distance(origin, destination)
+            duration_hours = int(dist / 70)
+            duration_minutes = int((dist / 70 % 1) * 60)
+            arrival = departure + timedelta(hours=duration_hours, minutes=duration_minutes)
+
+            trips.append(TripSegment(
+                origin_city=origin,
+                destination_city=destination,
+                departure=departure,
+                arrival=arrival,
+                price_brl=round(float(price), 2),
+                bus_company="ClickBus",
+                source=self.source_name,
+                booking_url=None,
+            ))
+
         return trips
+
+    def _parse_datetime(self, dt_str: str, travel_date: datetime) -> Optional[datetime]:
+        """Parsear string de datetime."""
+        if not dt_str:
+            return None
+        try:
+            dt = datetime.fromisoformat(dt_str.replace('Z', '+00:00'))
+            return dt.replace(tzinfo=None)
+        except (ValueError, AttributeError):
+            return None

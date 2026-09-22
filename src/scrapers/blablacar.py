@@ -151,13 +151,9 @@ class BlaBlaCarScraper(BaseScraper):
 
         return trips
 
-    def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
-        """Sync search - runs async in thread."""
-        loop = asyncio.new_event_loop()
-        try:
-            return loop.run_until_complete(self._search_async(origin, destination, travel_date))
-        finally:
-            loop.close()
+    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+        """Async search implementation."""
+        return await self._search_async(origin, destination, travel_date)
 
     async def close(self):
         """Cleanup resources."""

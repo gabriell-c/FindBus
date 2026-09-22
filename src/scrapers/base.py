@@ -6,14 +6,15 @@ from src.core.models import City, TripSegment
 import src.cache.sqlite_cache as cache_module
 
 class BaseScraper(abc.ABC):
-    def search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
-        """Public method that uses cache and calls the concrete scraper implementation."""
-        return self._search_with_cache(origin, destination, travel_date)
     """Interface abstrata para todos os scrapers de fontes de passagens."""
     source_name: str = "base"
 
+    def search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+        """Public method that uses cache and calls the concrete scraper implementation."""
+        return self._search_with_cache(origin, destination, travel_date)
+
     @abc.abstractmethod
-    def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
         """Buscar trechos de ônibus entre origem e destino na data informada.
 
         Deve retornar uma lista de objetos ``TripSegment`` contendo ao menos:
@@ -46,7 +47,6 @@ class BaseScraper(abc.ABC):
     def _search_with_cache(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
         """Check cache before delegating to the concrete scraper implementation."""
         key = self._cache_key(origin, destination, travel_date)
-        
 
         cached = cache_module.cache.get(self.source_name, *key)
         if cached is not None:
@@ -58,7 +58,3 @@ class BaseScraper(abc.ABC):
         trips = self._search(origin, destination, travel_date)
         cache_module.cache.set(self.source_name, *key, trips)
         return trips
-
-    def search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
-        """Public entry point that uses caching."""
-        return self._search_with_cache(origin, destination, travel_date)
