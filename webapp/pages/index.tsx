@@ -334,6 +334,9 @@ export default function Home() {
                       const newPage = page - 1;
                       setPage(newPage);
                       fetchTrips(newPage, sort, companyFilter);
+                      if (typeof window !== 'undefined') {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
                     }}
                     className="px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg disabled:opacity-50 hover:bg-slate-50 font-medium"
                   >
@@ -345,6 +348,9 @@ export default function Home() {
                       const newPage = page + 1;
                       setPage(newPage);
                       fetchTrips(newPage, sort, companyFilter);
+                      if (typeof window !== 'undefined') {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
                     }}
                     className="px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg disabled:opacity-50 hover:bg-slate-50 font-medium"
                   >

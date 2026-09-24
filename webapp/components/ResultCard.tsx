@@ -118,7 +118,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
   const bookingUrl = trip.booking_url || mainLeg?.booking_url || 'https://www.clickbus.com.br';
 
   return (
-    <div className="group relative bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:shadow-xl hover:border-indigo-300 transition-all duration-300 hover:-translate-y-1">
+    <div data-testid="result-card" className="result-card group relative bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:shadow-xl hover:border-indigo-300 transition-all duration-300 hover:-translate-y-1">
       {/* Savings Badge */}
       {savings > 0 && (
         <div className="absolute -top-2 -right-2 z-10">
@@ -248,27 +248,44 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
       </div>
 
       {/* Footer Actions */}
-      <div className="flex items-center gap-3">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
         <button
           onClick={() => setOpen(true)}
-          className="flex-1 py-2.5 bg-slate-100 text-slate-700 rounded-xl font-semibold text-sm hover:bg-slate-200 transition-all duration-200 active:scale-95"
+          className="py-2.5 px-4 bg-slate-100 text-slate-700 rounded-xl font-semibold text-xs sm:text-sm hover:bg-slate-200 transition-all duration-200 active:scale-95 flex items-center justify-center gap-1.5"
         >
-          Ver Detalhes
+          <span>Ver Detalhes e Timeline</span>
         </button>
+
         {trip.source === 'distance_estimated' ? (
           <div className="flex-1 py-2.5 bg-slate-100 text-slate-500 rounded-xl font-medium text-xs flex items-center justify-center text-center px-2">
             <span>Sem ônibus direto (veja as conexões)</span>
           </div>
-        ) : (
+        ) : isDirect || !trip.legs || trip.legs.length <= 1 ? (
           <a
             href={bookingUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex-1 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl font-semibold text-sm hover:from-emerald-700 hover:to-teal-700 transition-all duration-200 flex items-center justify-center gap-2 shadow-md hover:shadow-lg active:scale-95"
+            className="flex-1 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl font-semibold text-xs sm:text-sm hover:from-emerald-700 hover:to-teal-700 transition-all duration-200 flex items-center justify-center gap-2 shadow-md hover:shadow-lg active:scale-95"
           >
-            <span>Comprar Passagem</span>
+            <span>Comprar Passagem Direta</span>
             <ExternalLink />
           </a>
+        ) : (
+          <div className="flex-1 flex gap-2">
+            {trip.legs.map((leg, i) => (
+              <a
+                key={i}
+                href={leg.booking_url || bookingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 py-2 px-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl font-bold text-xs hover:from-indigo-700 hover:to-purple-700 transition-all duration-200 flex items-center justify-center gap-1 shadow-sm hover:shadow-md text-center"
+                title={`Comprar ${i + 1}º Trecho (${leg.origin} -> ${leg.destination})`}
+              >
+                <span>{i + 1}º Trecho (R$ {leg.price_brl?.toFixed(0)})</span>
+                <ExternalLink />
+              </a>
+            ))}
+          </div>
         )}
       </div>
 
@@ -323,59 +340,92 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           {/* Legs Details */}
           {trip.legs && trip.legs.length > 0 && (
             <div>
-              <h3 className="font-bold text-slate-800 text-sm mb-3 flex items-center gap-2">
-                <Bus />
-                Trechos da Viagem
+              <h3 className="font-bold text-slate-800 text-sm mb-3 flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <Bus />
+                  Passo a Passo da Viagem ({trip.legs.length} Trechos)
+                </span>
+                {trip.legs.length > 1 && (
+                  <span className="text-xs text-purple-600 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
+                    Rota com Escala em {trip.connection?.hub_city}
+                  </span>
+                )}
               </h3>
-              <div className="space-y-3">
+
+              <div className="space-y-4">
                 {trip.legs.map((leg, i) => (
-                  <div key={i} className="relative bg-slate-50 rounded-xl p-4 border border-slate-200">
-                    {trip.legs.length > 1 && (
-                      <div className="absolute -top-2 left-4 px-2 py-0.5 bg-indigo-600 text-white text-[10px] font-bold rounded-full">
-                        Perna {i + 1}
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between mb-3 pt-1">
+                  <div key={i} className="relative bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                    <div className="flex items-center justify-between mb-3">
                       <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 bg-indigo-600 text-white text-xs font-bold rounded-md">
+                          Passo {i + 1}
+                        </span>
                         <span className="font-bold text-slate-900 text-sm">
                           {leg.origin} → {leg.destination}
                         </span>
                       </div>
-                      <span className="text-emerald-600 font-bold text-sm">
+                      <span className="text-emerald-600 font-extrabold text-base">
                         R$ {leg.price_brl?.toFixed(2)}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-xs text-slate-500">
-                      <div className="flex items-center gap-3">
-                        <span className="flex items-center gap-1">
-                          <Clock />
-                          {formatTime(leg.departure)} - {formatTime(leg.arrival)}
+
+                    <div className="flex flex-wrap items-center justify-between text-xs text-slate-600 bg-slate-50 p-3 rounded-lg gap-2 mb-3">
+                      <div className="flex items-center gap-2">
+                        <Clock />
+                        <span className="font-semibold text-slate-900">{formatTime(leg.departure)}</span>
+                        <span>até</span>
+                        <span className="font-semibold text-slate-900">{formatTime(leg.arrival)}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 bg-white rounded border border-slate-200 font-medium">
+                          {leg.bus_company}
                         </span>
-                        <span className="px-2 py-0.5 bg-white rounded border border-slate-200">
+                        <span className="px-2 py-0.5 bg-white rounded border border-slate-200 text-slate-500">
                           {leg.bus_type}
                         </span>
                       </div>
-                      <span className="font-medium text-slate-600">
-                        {leg.bus_company}
-                      </span>
                     </div>
-                    {leg.booking_url && (
+
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-xs text-slate-500 font-medium">
+                        Vendido por: <strong className="text-slate-700 capitalize">{leg.source || 'Empresa'}</strong>
+                      </span>
                       <a
-                        href={leg.booking_url}
+                        href={leg.booking_url || bookingUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-bold transition-colors border border-emerald-200"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:from-emerald-700 hover:to-teal-700 rounded-lg text-xs font-bold transition-all duration-200 shadow-sm hover:shadow active:scale-95"
                       >
+                        <span>Comprar {i + 1}º Trecho</span>
                         <ExternalLink />
-                        Comprar Perna {i + 1} no {leg.source || 'site'}
                       </a>
-                    )}
+                    </div>
+
+                    {/* Layover Alert between legs */}
                     {i < trip.legs.length - 1 && trip.connection && (
-                      <div className="mt-3 pt-3 border-t border-slate-200 flex items-center gap-2 text-xs text-purple-600">
-                        <span className="px-2 py-1 bg-purple-50 rounded-full font-medium">
-                          {trip.connection.hub_city}
-                        </span>
-                        <span>Escala de {trip.connection.waiting_minutes?.toFixed(0)} min</span>
+                      <div className="mt-4 pt-3 border-t border-slate-200">
+                        <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs text-purple-900">
+                            <span className="text-base">🕒</span>
+                            <div>
+                              <p className="font-bold">
+                                Escala no Terminal de {trip.connection.hub_city}
+                              </p>
+                              <p className="text-purple-700">
+                                Tempo de espera: <strong>{trip.connection.waiting_minutes?.toFixed(0)} minutos</strong>
+                              </p>
+                            </div>
+                          </div>
+                          {(trip.connection.waiting_minutes ?? 0) < 45 ? (
+                            <span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-2.5 py-1 rounded-full">
+                              ⚠️ Conexão Curta
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">
+                              ✅ Tempo Seguro
+                            </span>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -393,19 +443,34 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           )}
 
           {/* Action Buttons */}
-          <div className="flex gap-3 pt-2">
-            <a
-              href={bookingUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex-1 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl font-bold text-sm hover:from-emerald-700 hover:to-teal-700 transition-all duration-200 flex items-center justify-center gap-2 shadow-lg hover:shadow-xl active:scale-95"
-            >
-              <span>Ir para Compra</span>
-              <ExternalLink />
-            </a>
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            {!isDirect && trip.legs && trip.legs.length > 1 ? (
+              <button
+                onClick={() => {
+                  trip.legs.forEach((leg) => {
+                    const url = leg.booking_url || bookingUrl;
+                    if (url) window.open(url, '_blank');
+                  });
+                }}
+                className="flex-1 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl font-bold text-sm hover:from-indigo-700 hover:to-purple-700 transition-all duration-200 flex items-center justify-center gap-2 shadow-lg hover:shadow-xl active:scale-95"
+              >
+                <span>Comprar Todos os Trechos (Abrir {trip.legs.length} Abas)</span>
+                <ExternalLink />
+              </button>
+            ) : (
+              <a
+                href={bookingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl font-bold text-sm hover:from-emerald-700 hover:to-teal-700 transition-all duration-200 flex items-center justify-center gap-2 shadow-lg hover:shadow-xl active:scale-95"
+              >
+                <span>Ir para Compra</span>
+                <ExternalLink />
+              </a>
+            )}
             <button
               onClick={() => setOpen(false)}
-              className="px-4 py-3 bg-slate-100 text-slate-700 rounded-xl font-medium text-sm hover:bg-slate-200 transition-colors"
+              className="px-6 py-3 bg-slate-100 text-slate-700 rounded-xl font-medium text-sm hover:bg-slate-200 transition-colors"
             >
               Fechar
             </button>
