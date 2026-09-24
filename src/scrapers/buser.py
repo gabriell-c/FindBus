@@ -1,10 +1,15 @@
 """
-Scraper para o site Buser usando Playwright (browser automation).
+Scraper para o site Buser usando Playwright (NUXT State / HTML Direct Inspection).
+Usa a API síncrona do Playwright dentro de thread para evitar NotImplementedError
+no subprocesso do asyncio em Windows + Python 3.13.
 """
+import asyncio
 import logging
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import List, Optional
-from playwright.async_api import async_playwright
+from playwright.sync_api import sync_playwright
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
@@ -12,177 +17,183 @@ from src.config import settings
 
 log = logging.getLogger(__name__)
 
+# ThreadPool global para rodar Playwright sync sem travar o event loop
+_executor = ThreadPoolExecutor(max_workers=4)
+
+
+def slugify_city(name: str) -> str:
+    """Converte nome de cidade em slug Buser (ex: 'São Paulo' -> 'sao-paulo-sp', 'Ribeirão Preto' -> 'ribeirao-preto-sp')."""
+    normalized = unicodedata.normalize('NFD', name)
+    ascii_name = ''.join(c for c in normalized if unicodedata.category(c) != 'Mn')
+    slug_base = ascii_name.lower().strip().replace(' ', '-')
+
+    if not slug_base.endswith(('-sp', '-rj', '-mg', '-pr', '-sc', '-rs', '-go', '-ba')):
+        state_map = {
+            'curitiba': 'pr',
+            'rio-de-janeiro': 'rj',
+            'belo-horizonte': 'mg',
+            'florianopolis': 'sc',
+            'porto-alegre': 'rs',
+            'goiania': 'go',
+            'brasilia': 'df',
+            'campinas': 'sp',
+            'ribeirao-preto': 'sp',
+            'sao-paulo': 'sp',
+            'santos': 'sp',
+            'sorocaba': 'sp'
+        }
+        uf = state_map.get(slug_base, 'sp')
+        return f"{slug_base}-{uf}"
+    return slug_base
+
 
 class BuserScraper(BaseScraper):
-    """Scraper para o site Buser usando Playwright."""
+    """Scraper para o site Buser usando Playwright (API síncrona em thread)."""
     source_name: str = "buser"
 
     def __init__(self):
         self.semaphore = settings.scraping.max_concurrent_requests
 
-    async def _search(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
-        """Buscar trechos no Buser usando Playwright."""
+    def _search_sync(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+        """Executado em thread separada — API síncrona do Playwright."""
         try:
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=True)
-                page = await browser.new_page()
+            origin_slug = slugify_city(origin.name)
+            dest_slug = slugify_city(destination.name)
+            date_str = travel_date.strftime("%Y-%m-%d")
 
-                log.info(f"Buser: Buscando {origin.name} -> {destination.name}")
-                await page.context.set_extra_http_headers({
-                    "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
-                })
-                await page.goto("https://www.buser.com.br/", wait_until="domcontentloaded", timeout=30000)
+            target_url = f"https://www.buser.com.br/onibus/{origin_slug}/{dest_slug}?data={date_str}"
+            log.info(f"BuserScraper: Acessando {target_url}")
 
-                search_data = None
+            trips_found: List[TripSegment] = []
 
-                async def handle_response(response):
-                    nonlocal search_data
-                    if 'api/search?origemSlug' in response.url and response.status == 200:
-                        try:
-                            search_data = await response.json()
-                        except Exception:
-                            pass
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                context = browser.new_context(viewport={'width': 1280, 'height': 800})
+                page = context.new_page()
 
-                page.on('response', handle_response)
-
-                # Preencher origem
-                origin_input = page.locator('input[id="origem"]')
-                await origin_input.click()
-                await page.wait_for_timeout(500)
-
-                # Selecionar sugestão
-                suggestion = page.locator(f'[role="option"]:has-text("{origin.name}")')
-                if await suggestion.count() > 0:
-                    await suggestion.first.click()
-                    await page.wait_for_timeout(500)
-                else:
-                    await origin_input.fill(origin.name)
-                    await page.wait_for_timeout(1000)
-                    suggestion = page.locator(f'[role="option"]:has-text("{origin.name.split()[0]}")')
-                    if await suggestion.count() > 0:
-                        await suggestion.first.click()
-                        await page.wait_for_timeout(500)
-
-                # Preencher destino
-                dest_input = page.locator('input[id="destino"]')
-                await dest_input.click()
-                await dest_input.fill(destination.name)
-                await page.wait_for_timeout(1000)
-
-                suggestion2 = page.locator(f'[role="option"]:has-text("{destination.name}")')
-                if await suggestion2.count() > 0:
-                    await suggestion2.first.click()
-                    await page.wait_for_timeout(500)
-
-                # Preencher data
-                date_input = page.locator('input[id="ada-input-87"]')
-                date_str = travel_date.strftime("%d/%m/%Y")
-                await page.evaluate(f'''() => {{
-                    const input = document.getElementById("ada-input-87");
-                    if (input) {{
-                        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-                        setter.call(input, "{date_str}");
-                        input.dispatchEvent(new Event("input", {{ bubbles: true }}));
-                        input.dispatchEvent(new Event("change", {{ bubbles: true }}));
-                    }}
-                }}''')
-                await page.wait_for_timeout(500)
-
-                # Clicar em buscar
-                btn = page.locator('button:has-text("Buscar")')
-                if await btn.count() > 0 and not await btn.is_disabled():
-                    await btn.click()
-                    log.info("Buser: Busca iniciada")
-                    await page.wait_for_timeout(8000)
-
-                await browser.close()
-                if search_data:
-                    return self._parse_results(search_data, origin, destination, travel_date)
-                return []
-
-        except Exception as e:
-            log.error(f"BuserScraper error: {e}")
-            return []
-
-    def _parse_results(self, data: dict, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
-        """Parsear resultados da API do Buser."""
-        trips: List[TripSegment] = []
-
-        # Buser retorna trechos em groups_by_date
-        groups_by_date = data.get('groups_by_date', [])
-        if not groups_by_date:
-            log.warning("Buser: Nenhum grupo encontrado em groups_by_date")
-            return []
-
-        # Mapear company_id para nomes
-        company_map = {
-            860: "Buser",
-            1: "Viação",
-            2: "Expresso",
-            3: "Gontijo",
-            4: "Pássaro",
-            5: "Cometa",
-            6: "Penha",
-            7: "Catarinense",
-            8: "São Luiz",
-            9: "Unicadros",
-            10: "Eucatur",
-        }
-
-        for group in groups_by_date:
-            if not isinstance(group, dict):
-                continue
-
-            # Pegar a lista de grupos (trechos) para esta data
-            grupos = group.get('grupos', [])
-            if not isinstance(grupos, list):
-                continue
-
-            for trecho in grupos[:15]:  # Limitar a 15 trechos
                 try:
-                    # Extrair preço
-                    extra = trecho.get('extra_mkp_extra', {})
-                    price = extra.get('preco_final') or trecho.get('preco_rodoviaria')
-                    if not price or price < 10.0:
-                        continue
-
-                    # Extrair horários
-                    departure_str = trecho.get('datetime_ida', '')
-                    arrival_str = trecho.get('chegada_ida', '')
-
-                    departure = self._parse_datetime(departure_str, travel_date)
-                    arrival = self._parse_datetime(arrival_str, travel_date)
-
-                    if not departure or not arrival:
-                        continue
-
-                    # Extrair empresa
-                    company_id = trecho.get('company_id')
-                    company = company_map.get(company_id, "Buser")
-
-                    trips.append(TripSegment(
-                        origin_city=origin,
-                        destination_city=destination,
-                        departure=departure,
-                        arrival=arrival,
-                        price_brl=round(float(price), 2),
-                        bus_company=company,
-                        source=self.source_name,
-                        booking_url=None,
-                    ))
+                    page.goto(target_url, wait_until="domcontentloaded", timeout=25000)
+                    page.wait_for_timeout(3000)
                 except Exception as e:
-                    log.debug(f"Erro ao extrair trecho: {e}")
+                    log.warning(f"BuserScraper: Timeout ao carregar {target_url}: {e}")
+
+                extraction_script = """() => {
+                    const pinia = window.__NUXT__?.pinia?.search;
+                    if (!pinia) return [];
+
+                    const groups = pinia.gruposTrechoPesquisado || pinia.gruposFiltrados || [];
+                    const trips = [];
+
+                    for (const g of groups) {
+                        const items = g.grupos || [];
+                        for (const item of items) {
+                            const price = item.ref_split_value || item.preco_base || item.preco_rodoviaria || 0;
+                            if (!price || price <= 0) continue;
+
+                            trips.push({
+                                departure: item.datetime_ida || item.horario_saida || '',
+                                arrival: item.chegada_ida || item.horario_chegada || '',
+                                price: parseFloat(price),
+                                company: item.company_name || item.company_friendly_name || 'Buser',
+                                orig_slug: item.cidade_origem_slug || '',
+                                dest_slug: item.cidade_destino_slug || ''
+                            });
+                        }
+                    }
+                    return trips;
+                }"""
+
+                raw_trips = page.evaluate(extraction_script)
+                browser.close()
+
+            log.info(f"BuserScraper: {len(raw_trips)} passagens extraídas de {origin.name} -> {destination.name}")
+
+            for item in raw_trips:
+                dep_dt = self._parse_datetime(item.get("departure"))
+                arr_dt = self._parse_datetime(item.get("arrival"))
+
+                if not dep_dt or not arr_dt:
                     continue
 
-        return trips
+                orig_s = item.get("orig_slug") or origin_slug
+                dest_s = item.get("dest_slug") or dest_slug
+                booking_url = f"https://www.buser.com.br/onibus/{orig_s}/{dest_s}?data={date_str}"
 
-    def _parse_datetime(self, dt_str: str, travel_date: datetime) -> Optional[datetime]:
-        """Parsear string de datetime."""
+                trips_found.append(TripSegment(
+                    origin_city=origin,
+                    destination_city=destination,
+                    departure=dep_dt,
+                    arrival=arr_dt,
+                    price_brl=round(item["price"], 2),
+                    bus_company=item.get("company") or "Buser",
+                    source=self.source_name,
+                    booking_url=booking_url,
+                ))
+
+            return trips_found
+
+        except Exception as e:
+            log.error(f"BuserScraper error: {e}", exc_info=True)
+            return []
+
+    async def _search(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+        """Async wrapper que roda a busca síncrona em thread separada."""
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(_executor, self._search_sync, origin, destination, travel_date)
+
+    def _parse_datetime(self, dt_str: str) -> Optional[datetime]:
+        """Parsear string de datetime ISO."""
         if not dt_str:
             return None
         try:
-            # Format: "2026-09-28T20:30:00-03:00"
             dt = datetime.fromisoformat(dt_str.replace('Z', '+00:00'))
             return dt.replace(tzinfo=None)
-        except (ValueError, AttributeError):
+        except Exception:
             return None
+
+    def _parse_results(self, data: dict, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+        """Parsear dados da API (para compatibilidade com testes)."""
+        trips: List[TripSegment] = []
+        if not isinstance(data, dict):
+            return trips
+
+        groups = data.get("groups_by_date", [])
+        date_str = travel_date.strftime("%Y-%m-%d")
+
+        for group in groups:
+            for g in group.get("grupos", []):
+                price_obj = g.get("extra_mkp_extra", {})
+                price = price_obj.get("preco_final") or g.get("ref_split_value") or g.get("preco_base") or 0.0
+                if price <= 0:
+                    continue
+
+                dep_str = g.get("datetime_ida")
+                arr_str = g.get("chegada_ida")
+                dep_dt = self._parse_datetime(dep_str)
+                arr_dt = self._parse_datetime(arr_str)
+
+                if not dep_dt:
+                    dep_dt = datetime.combine(
+                        travel_date.date() if isinstance(travel_date, datetime) else travel_date,
+                        datetime.min.time().replace(hour=8)
+                    )
+                if not arr_dt:
+                    arr_dt = dep_dt + timedelta(hours=4)
+
+                company = g.get("company_name") or g.get("company_friendly_name") or "Buser"
+                orig_slug = origin.slug_buser or origin.name.lower().replace(' ', '-')
+                dest_slug = destination.slug_buser or destination.name.lower().replace(' ', '-')
+                booking_url = f"https://www.buser.com.br/onibus/{orig_slug}/{dest_slug}?data={date_str}"
+
+                trips.append(TripSegment(
+                    origin_city=origin,
+                    destination_city=destination,
+                    departure=dep_dt,
+                    arrival=arr_dt,
+                    price_brl=round(float(price), 2),
+                    bus_company=company,
+                    source=self.source_name,
+                    booking_url=booking_url,
+                ))
+
+        return trips
