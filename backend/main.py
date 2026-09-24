@@ -1,4 +1,14 @@
 import sys
+import asyncio
+# Importar asyncio_new_event_loop técnicas
+if sys.platform == "win32":
+    try:
+        import nest_asyncio
+        nest_asyncio.apply()
+        print("[EventLoop] nest_asyncio aplicado para compatibilidade Windows + Playwright")
+    except ImportError:
+        print("[EventLoop] nest_asyncio não instalado - Playwright pode travar no Windows")
+
 from pathlib import Path
 # Adiciona a raiz do projeto ao PYTHONPATH
 project_root = Path(__file__).resolve().parent.parent
@@ -36,18 +46,20 @@ class SearchRequest(BaseModel):
     date: str
     return_date: Optional[str] = None
 
-async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: float = 15.0) -> List[TripSegment]:
+async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: float = 35.0) -> List[TripSegment]:
     """Runs scraper with a strict timeout to prevent hangs."""
     import inspect
     try:
-        coro = scraper._search(origin_city, dest_city, travel_date)
+        # Resolver data da viagem se for datetime.date
+        date_obj = travel_date if isinstance(travel_date, datetime) else datetime.combine(travel_date, datetime.min.time())
+        coro = scraper._search(origin_city, dest_city, date_obj)
         if inspect.iscoroutine(coro):
             # Async scraper
             return await asyncio.wait_for(coro, timeout=timeout)
         else:
             # Sync scraper - run in thread
             return await asyncio.wait_for(
-                asyncio.to_thread(lambda: scraper._search(origin_city, dest_city, travel_date)),
+                asyncio.to_thread(lambda: scraper._search(origin_city, dest_city, date_obj)),
                 timeout=timeout
             )
     except asyncio.TimeoutError:
@@ -67,6 +79,28 @@ def filter_valid_trips(trips: List[TripSegment], min_price: float = 10.0) -> Lis
     if len(valid) < len(trips):
         print(f"[Filter] Removed {len(trips) - len(valid)} invalid trips (price < {min_price})")
     return valid
+
+import unicodedata
+
+def slugify(text: str) -> str:
+    text = unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode('utf-8')
+    return text.lower().replace(' ', '-').replace('/', '-').replace("'", '')
+
+def build_real_booking_url(origin_name: str, origin_state: str, dest_name: str, dest_state: str, date_str: str, source: str = "clickbus") -> str:
+    orig_slug = f"{slugify(origin_name)}-{origin_state.lower()}"
+    dest_slug = f"{slugify(dest_name)}-{dest_state.lower()}"
+
+    src_lower = (source or "").lower()
+    if "buser" in src_lower:
+        return f"https://www.buser.com.br/onibus/{orig_slug}/{dest_slug}?data={date_str}"
+    elif "queropassagem" in src_lower:
+        return f"https://queropassagem.com.br/passagem-de-onibus/{orig_slug}-para-{dest_slug}?data={date_str}"
+    elif "deonibus" in src_lower:
+        return f"https://deonibus.com/passagem-de-onibus/{orig_slug}-para-{dest_slug}?data={date_str}"
+    elif "buson" in src_lower:
+        return f"https://www.buson.com.br/passagem-de-onibus/{orig_slug}-para-{dest_slug}?data={date_str}"
+    else:
+        return f"https://www.clickbus.com.br/onibus/{orig_slug}/{dest_slug}?data={date_str}"
 
 def estimate_price_by_distance(origin: City, dest: City, source: str = "estimated") -> List[TripSegment]:
     """Estimate realistic price based on distance when scraping fails."""
@@ -91,6 +125,9 @@ def estimate_price_by_distance(origin: City, dest: City, source: str = "estimate
         duration_hours = dist / 60.0
         arrival = departure + timedelta(hours=int(duration_hours), minutes=int((duration_hours % 1) * 60))
 
+        date_str = today.strftime("%Y-%m-%d")
+        booking_url = build_real_booking_url(origin.name, origin.state, dest.name, dest.state, date_str, source)
+
         return [TripSegment(
             origin_city=origin,
             destination_city=dest,
@@ -99,14 +136,20 @@ def estimate_price_by_distance(origin: City, dest: City, source: str = "estimate
             price_brl=round(price, 2),
             bus_company=source,
             source="distance_estimated",
-            booking_url=None,
+            booking_url=booking_url,
         )]
     except Exception as e:
         print(f"[Estimate] Failed to estimate price: {e}")
         return []
 
 @app.post("/api/search")
-async def search_trips(req: SearchRequest):
+async def search_trips(
+    req: SearchRequest,
+    page: int = Query(1, ge=1),
+    pageSize: int = Query(20, ge=1, le=100),
+    sort: str = Query("price"),
+    filterCompany: Optional[str] = Query(None)
+):
     try:
         origin_city = city_repo.resolve(req.origin)
         dest_city = city_repo.resolve(req.destination)
@@ -183,45 +226,50 @@ async def search_trips(req: SearchRequest):
         all_direct_trips.sort(key=lambda t: t.price_brl)
 
         # 2. Find viable hubs
-        all_cities = city_repo.get_all_cities()
-        hubs = filter_viable_hubs(origin_city, dest_city, all_cities)
-        print(f"[Search] Found {len(hubs)} viable hubs")
+        hub_candidates = city_repo.get_hub_cities()
+        hubs = filter_viable_hubs(origin_city, dest_city, hub_candidates)
+        print(f"[Search] Found {len(hubs)} viable hubs: {[h.name for h in hubs]}")
 
         # 3. Search hub routes
         all_combined_routes: List[RouteOption] = []
 
         async def search_hubs():
-            for hub in hubs:
-                print(f"[Hub] Searching via {hub.name}")
+            hub_search_tasks = []
 
+            async def search_single_hub(hub):
+                print(f"[Hub] Searching via {hub.name}")
                 # Search origin -> hub
-                hub_trips_1: List[TripSegment] = []
-                hub_tasks_1 = []
-                for name, scraper in enabled_scrapers:
-                    hub_tasks_1.append(asyncio.create_task(safe_search(scraper, origin_city, hub, travel_date)))
-                hub_results_1 = await asyncio.gather(*hub_tasks_1, return_exceptions=True)
-                for result in hub_results_1:
-                    if isinstance(result, list):
-                        hub_trips_1.extend(result)
+                hub_tasks_1 = [asyncio.create_task(safe_search(scraper, origin_city, hub, travel_date)) for _, scraper in enabled_scrapers]
+                # Search hub -> destination
+                hub_tasks_2 = [asyncio.create_task(safe_search(scraper, hub, dest_city, travel_date)) for _, scraper in enabled_scrapers]
+
+                results_1, results_2 = await asyncio.gather(
+                    asyncio.gather(*hub_tasks_1, return_exceptions=True),
+                    asyncio.gather(*hub_tasks_2, return_exceptions=True)
+                )
+
+                hub_trips_1 = []
+                for res in results_1:
+                    if isinstance(res, list):
+                        hub_trips_1.extend(res)
                 hub_trips_1 = filter_valid_trips(hub_trips_1)
 
-                # Search hub -> destination
-                hub_trips_2: List[TripSegment] = []
-                hub_tasks_2 = []
-                for name, scraper in enabled_scrapers:
-                    hub_tasks_2.append(asyncio.create_task(safe_search(scraper, hub, dest_city, travel_date)))
-                hub_results_2 = await asyncio.gather(*hub_tasks_2, return_exceptions=True)
-                for result in hub_results_2:
-                    if isinstance(result, list):
-                        hub_trips_2.extend(result)
+                hub_trips_2 = []
+                for res in results_2:
+                    if isinstance(res, list):
+                        hub_trips_2.extend(res)
                 hub_trips_2 = filter_valid_trips(hub_trips_2)
 
-                # Get cheapest direct price for comparison
                 direct_cheapest = min((t.price_brl for t in all_direct_trips), default=0)
+                return build_combined_routes(hub_trips_1, hub_trips_2, hub, direct_cheapest)
 
-                # Build combined routes
-                combined = build_combined_routes(hub_trips_1, hub_trips_2, hub, direct_cheapest)
-                all_combined_routes.extend(combined)
+            for hub in hubs:
+                hub_search_tasks.append(asyncio.create_task(search_single_hub(hub)))
+
+            hub_results = await asyncio.gather(*hub_search_tasks, return_exceptions=True)
+            for res in hub_results:
+                if isinstance(res, list):
+                    all_combined_routes.extend(res)
 
         await search_hubs()
 
@@ -230,6 +278,14 @@ async def search_trips(req: SearchRequest):
         # 4. Format direct routes
         formatted_routes = []
         for trip in all_direct_trips:
+            b_url = trip.booking_url
+            if not b_url or b_url.startswith("http://127.0.0.1") or b_url.startswith("http://localhost"):
+                b_url = build_real_booking_url(
+                    trip.origin_city.name, trip.origin_city.state,
+                    trip.destination_city.name, trip.destination_city.state,
+                    req.date, trip.source or trip.bus_company
+                )
+
             formatted_routes.append({
                 "type": "direct",
                 "origin": trip.origin_city.name,
@@ -240,14 +296,21 @@ async def search_trips(req: SearchRequest):
                 "price_brl": trip.price_brl,
                 "bus_company": trip.bus_company,
                 "source": trip.source,
-                "booking_url": trip.booking_url,
+                "booking_url": b_url,
             })
 
         # 5. Format combined routes
         for route in all_combined_routes:
             legs_data = []
-            booking_urls = []  # Collect all booking URLs
             for leg in route.legs:
+                leg_url = leg.booking_url
+                if not leg_url or leg_url.startswith("http://127.0.0.1") or leg_url.startswith("http://localhost"):
+                    leg_url = build_real_booking_url(
+                        leg.origin_city.name, leg.origin_city.state,
+                        leg.destination_city.name, leg.destination_city.state,
+                        req.date, leg.source or leg.bus_company
+                    )
+
                 legs_data.append({
                     "origin": leg.origin_city.name,
                     "destination": leg.destination_city.name,
@@ -257,13 +320,15 @@ async def search_trips(req: SearchRequest):
                     "price_brl": leg.price_brl,
                     "bus_company": leg.bus_company,
                     "source": leg.source,
-                    "booking_url": leg.booking_url,
+                    "booking_url": leg_url,
                 })
-                if leg.booking_url:
-                    booking_urls.append(leg.booking_url)
 
-            # Show all booking URLs, not just the first one
-            booking_url = " / ".join(booking_urls) if booking_urls else None
+            # Fix: Build a direct booking URL from full Origin -> Destination for the main route
+            main_url = build_real_booking_url(
+                route.legs[0].origin_city.name, route.legs[0].origin_city.state,
+                route.legs[-1].destination_city.name, route.legs[-1].destination_city.state,
+                req.date, route.legs[0].source or route.legs[0].bus_company
+            )
 
             connection_data = None
             if route.connection:
@@ -287,7 +352,7 @@ async def search_trips(req: SearchRequest):
                 "price_brl": route.total_price,
                 "bus_company": " / ".join(leg.bus_company for leg in route.legs),
                 "source": " / ".join(leg.source for leg in route.legs),
-                "booking_url": booking_url,
+                "booking_url": main_url,
                 "legs": legs_data,
                 "connection": connection_data,
                 "savings_brl": savings_brl,
@@ -295,13 +360,32 @@ async def search_trips(req: SearchRequest):
                 "direct_reference_price": route.direct_reference_price,
             })
 
-        # 6. Sort by price
-        formatted_routes.sort(key=lambda r: r["price_brl"])
+        # 6. Optional Company Filter
+        if filterCompany:
+            fc_lower = filterCompany.strip().lower()
+            formatted_routes = [
+                r for r in formatted_routes
+                if fc_lower in r.get("bus_company", "").lower() or fc_lower in r.get("source", "").lower()
+            ]
 
-        # 7. Paginate
+        # 7. Sorting
+        if sort == "price":
+            formatted_routes.sort(key=lambda r: r["price_brl"])
+        elif sort == "price_desc":
+            formatted_routes.sort(key=lambda r: r["price_brl"], reverse=True)
+        elif sort == "duration":
+            formatted_routes.sort(key=lambda r: r["duration_minutes"])
+        elif sort == "departure":
+            formatted_routes.sort(key=lambda r: r["departure"])
+        elif sort == "departure_desc":
+            formatted_routes.sort(key=lambda r: r["departure"], reverse=True)
+        elif sort == "savings":
+            formatted_routes.sort(key=lambda r: (r.get("savings_brl") or 0), reverse=True)
+        else:
+            formatted_routes.sort(key=lambda r: r["price_brl"])
+
+        # 8. Paginate
         total = len(formatted_routes)
-        page = 1
-        pageSize = 20
         start_idx = (page - 1) * pageSize
         end_idx = start_idx + pageSize
         page_items = formatted_routes[start_idx:end_idx]

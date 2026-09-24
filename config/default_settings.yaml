@@ -30,17 +30,17 @@ sources:
     enabled: true
     priority: 2
   flixbus:
-    enabled: true
+    enabled: false
     priority: 3
   queropassagem:
-    enabled: true
+    enabled: false
     priority: 4
   deonibus:
-    enabled: true
+    enabled: false
     priority: 5
   buson:
-    enabled: true
+    enabled: false
     priority: 6
   blablacar:
-    enabled: true
+    enabled: false
     priority: 7

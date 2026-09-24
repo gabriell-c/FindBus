@@ -165,6 +165,12 @@ class CityRepository:
         return self.cities
 
     def get_hub_cities(self) -> List[City]:
-        if not self.hub_ids:
-            return self.cities
-        return [city for city in self.cities if city.ibge_id in self.hub_ids]
+        """Returns major hub cities or cities with scrapable slugs for route combinations."""
+        major_hubs = {
+            'São Paulo', 'Campinas', 'Ribeirão Preto', 'Rio de Janeiro', 'Curitiba',
+            'Belo Horizonte', 'São José dos Campos', 'Sorocaba', 'Londrina', 'Maringá',
+            'Santos', 'Florianópolis', 'Porto Alegre', 'Uberlândia', 'Juiz de Fora',
+            'Volta Redonda', 'Resende', 'Taubaté', 'Guarulhos', 'Barueri', 'Goiânia', 'Brasília'
+        }
+        filtered = [city for city in self.cities if city.name in major_hubs or (self.hub_ids and city.ibge_id in self.hub_ids)]
+        return filtered if filtered else self.cities

@@ -21,12 +21,17 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
   // Dates to show: today, tomorrow, +7 days, +30 days
   const datesToShow = [
     { label: 'Hoje', date: new Date(today), isToday: true },
-    { label: 'Amanhã', date: new Date(today.getTime() + 86400000), isToday: false },
-    { label: '+7 dias', date: new Date(today.getTime() + 7 * 86400000), isToday: false },
-    { label: '+30 dias', date: new Date(today.getTime() + 30 * 86400000), isToday: false },
+    { label: 'Amanhã', date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1), isToday: false },
+    { label: '+7 dias', date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 7), isToday: false },
+    { label: '+30 dias', date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30), isToday: false },
   ];
 
-  const todayISO = today.toISOString().split('T')[0];
+  const formatDateISO = (d: Date) => {
+    const year = d.getFullYear();
+    const month = (d.getMonth() + 1).toString().padStart(2, '0');
+    const day = d.getDate().toString().padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
 
   return (
     <div className="relative">
@@ -43,8 +48,8 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
             <line x1="3" y1="10" x2="21" y2="10" />
           </svg>
           {label && <span className="text-slate-500 text-sm">{label}: </span>}
-          {selectedDate && new Date(selectedDate) < new Date(today.getTime() + 90 * 86400000)
-            ? formatDate(new Date(selectedDate))
+          {selectedDate
+            ? formatDate(new Date(selectedDate + 'T00:00:00'))
             : 'Selecionar data'}
         </span>
         <svg
@@ -62,7 +67,7 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
         <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden z-50 animate-in fade-in slide-in-from-top-2">
           <div className="grid grid-cols-2 gap-2 p-3">
             {datesToShow.map(({ label, date, isToday }) => {
-              const dateISO = date.toISOString().split('T')[0];
+              const dateISO = formatDateISO(date);
               return (
                 <button
                   key={label}

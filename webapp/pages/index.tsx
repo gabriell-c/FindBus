@@ -3,21 +3,13 @@ import type { NextPage } from 'next';
 import { Input } from '../components/Input';
 import { Button } from '../components/Button';
 import { ResultCard } from '../components/ResultCard';
+import { SkeletonCard } from '../components/SkeletonCard';
 import { DateGrid } from '../components/DateGrid';
 
 const MapPin = ({ size = 18 }: { size?: number }) => (
   <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
     <path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1118 0z" />
     <circle cx="12" cy="10" r="3" />
-  </svg>
-);
-
-const Calendar = ({ size = 18 }: { size?: number }) => (
-  <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-    <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-    <line x1="16" y1="2" x2="16" y2="6" />
-    <line x1="8" y1="2" x2="8" y2="6" />
-    <line x1="3" y1="10" x2="21" y2="10" />
   </svg>
 );
 
@@ -55,7 +47,13 @@ const Swap = ({ size = 16 }: { size?: number }) => (
 export default function Home() {
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
-  const [departureDate, setDepartureDate] = useState<string>('');
+  const [departureDate, setDepartureDate] = useState<string>(() => {
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = (today.getMonth() + 1).toString().padStart(2, '0');
+    const day = today.getDate().toString().padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  });
   const [returnDate, setReturnDate] = useState<string>('');
   const [roundTrip, setRoundTrip] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -82,11 +80,19 @@ export default function Home() {
   };
 
   const fetchTrips = async (pageOverride?: number, sortOverride?: string, companyFilterOverride?: string) => {
+    const targetPage = pageOverride ?? page;
+    const targetSort = sortOverride ?? sort;
+    const targetCompany = companyFilterOverride ?? companyFilter;
+
     setLoading(true);
     setError(null);
-    setPage(pageOverride || page);
-    setSort(sortOverride || sort);
-    setCompanyFilter(companyFilterOverride || companyFilter);
+    setPage(targetPage);
+    setSort(targetSort);
+    setCompanyFilter(targetCompany);
+
+    if (pageOverride !== undefined) {
+      window.scrollTo({ top: 400, behavior: 'smooth' });
+    }
 
     try {
       const requestBody: Record<string, string | undefined> = {
@@ -99,12 +105,12 @@ export default function Home() {
         requestBody.return_date = returnDate;
       }
 
-      const url = new URL('http://localhost:8002/api/search');
-      url.searchParams.set('page', String(page));
+      const url = new URL('http://127.0.0.1:8000/api/search');
+      url.searchParams.set('page', String(targetPage));
       url.searchParams.set('pageSize', String(pageSize));
-      url.searchParams.set('sort', sort);
-      if (companyFilterOverride || companyFilter) {
-        url.searchParams.set('filterCompany', companyFilterOverride || companyFilter);
+      url.searchParams.set('sort', targetSort);
+      if (targetCompany) {
+        url.searchParams.set('filterCompany', targetCompany);
       }
 
       const res = await fetch(url.toString(), {
@@ -124,7 +130,7 @@ export default function Home() {
         setResults(data.routes || []);
         setTotal(data.total || 0);
       }
-    } catch (e) {
+    } catch (e: any) {
       setError(e.message || 'Erro de conexão com a API');
       setResults([]);
       setTotal(0);
@@ -142,16 +148,12 @@ export default function Home() {
     fetchTrips(1, sort, companyFilter);
   };
 
-  if (loading && results.length === 0) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="text-center">
-          <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mb-4"></div>
-          <p className="text-slate-600 text-lg">Buscando passagens...</p>
-        </div>
-      </div>
-    );
-  }
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSearch();
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -160,10 +162,11 @@ export default function Home() {
         <p className="text-slate-600 mb-8">Compare preços de múltiplas empresas e economize</p>
 
         <div className="bg-white rounded-2xl shadow-lg border border-slate-200 p-6 mb-8">
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-4" onKeyDown={handleKeyDown}>
             {/* Round Trip Toggle */}
             <div className="flex items-center justify-between">
               <button
+                type="button"
                 onClick={toggleRoundTrip}
                 className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-all ${
                   roundTrip ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -188,8 +191,9 @@ export default function Home() {
               </div>
 
               <button
+                type="button"
                 onClick={swapCities}
-                className="shrink-0 p-2 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
+                className="shrink-0 p-2 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors mt-6"
               >
                 <Swap size={20} />
               </button>
@@ -229,12 +233,14 @@ export default function Home() {
 
             {/* Search Button */}
             <Button
+              type="button"
               onClick={handleSearch}
               disabled={!origin || !destination || loading}
+              loading={loading}
               className="w-full py-4 text-lg font-semibold"
             >
               <span className="mr-2"><Search size={20} /></span>
-              Buscar Passagens
+              {loading ? 'Buscando Passagens...' : 'Buscar Passagens'}
             </Button>
           </div>
 
@@ -246,8 +252,22 @@ export default function Home() {
           )}
         </div>
 
+        {/* Loading Indicator inside container with Skeleton Cards */}
+        {loading && (
+          <div className="space-y-4 mb-8">
+            <div className="bg-white rounded-2xl p-6 text-center border border-slate-200 shadow-sm mb-6">
+              <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mb-2"></div>
+              <p className="text-slate-700 font-bold">Buscando passagens em tempo real...</p>
+              <p className="text-xs text-slate-500 mt-1">Comparando rotas diretas e calculando conexões mais baratas</p>
+            </div>
+            {[1, 2, 3].map((i) => (
+              <SkeletonCard key={i} />
+            ))}
+          </div>
+        )}
+
         {/* Results */}
-        {results.length > 0 && (
+        {!loading && results.length > 0 && (
           <div className="space-y-6">
             {/* Results Header */}
             <div className="flex items-center justify-between">
@@ -264,8 +284,12 @@ export default function Home() {
                   }}
                   className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 >
-                  <option value="price">Preço (menor)</option>
-                  <option value="duration">Duração (menor)</option>
+                  <option value="price">Menor preço</option>
+                  <option value="price_desc">Maior preço</option>
+                  <option value="duration">Mais rápida (duração)</option>
+                  <option value="departure">Partida mais cedo</option>
+                  <option value="departure_desc">Partida mais tarde</option>
+                  <option value="savings">Maior economia</option>
                 </select>
 
                 <select
@@ -278,8 +302,14 @@ export default function Home() {
                   className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 >
                   <option value="">Todas as empresas</option>
+                  <option value="clickbus">ClickBus</option>
+                  <option value="buser">Buser</option>
+                  <option value="flixbus">FlixBus</option>
+                  <option value="queropassagem">QueroPassagem</option>
+                  <option value="deonibus">DeÔnibus</option>
+                  <option value="buson">Buson</option>
+                  <option value="blablacar">BlaBlaCar</option>
                   <option value="Cometa">Cometa</option>
-                  <option value="Buser">Buser</option>
                 </select>
               </div>
             </div>
