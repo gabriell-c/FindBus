@@ -204,7 +204,6 @@ test_edge_cases.py
 test_massive_routes.py
 test_scrapers.py
 tmp_test_request.py
-test_*.py
 script_*.py
 debug-*.py
 
