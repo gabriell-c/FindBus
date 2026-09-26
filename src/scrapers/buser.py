@@ -117,7 +117,8 @@ class BuserScraper(BaseScraper):
 
                 orig_s = item.get("orig_slug") or origin_slug
                 dest_s = item.get("dest_slug") or dest_slug
-                booking_url = f"https://www.buser.com.br/onibus/{orig_s}/{dest_s}?data={date_str}"
+                from src.utils.booking_urls import build_buser_url
+                booking_url = build_buser_url(origin, destination, travel_date)
 
                 trips_found.append(TripSegment(
                     origin_city=origin,
@@ -183,7 +184,8 @@ class BuserScraper(BaseScraper):
                 company = g.get("company_name") or g.get("company_friendly_name") or "Buser"
                 orig_slug = origin.slug_buser or origin.name.lower().replace(' ', '-')
                 dest_slug = destination.slug_buser or destination.name.lower().replace(' ', '-')
-                booking_url = f"https://www.buser.com.br/onibus/{orig_slug}/{dest_slug}?data={date_str}"
+                from src.utils.booking_urls import build_buser_url
+                booking_url = build_buser_url(origin, destination, travel_date)
 
                 trips.append(TripSegment(
                     origin_city=origin,

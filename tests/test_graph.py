@@ -1,0 +1,83 @@
+import unittest
+from datetime import datetime, timedelta
+from src.core.models import City, TripSegment
+from src.core.graph import build_combined_routes, calculate_savings, is_connection_viable, meets_savings_threshold
+
+
+def make_city(name, state, lat=0.0, lon=0.0):
+    return City(ibge_id="0", name=name, state=state, lat=lat, lon=lon)
+
+class TestGraph(unittest.TestCase):
+    def setUp(self):
+        self.origin = make_city("Ribeirão Preto", "SP")
+        self.hub = make_city("São Paulo", "SP")
+        self.destination = make_city("Curitiba", "PR")
+        # leg1 O->H
+        self.leg1 = TripSegment(
+            origin_city=self.origin,
+            destination_city=self.hub,
+            departure=datetime(2026, 9, 20, 8, 0),
+            arrival=datetime(2026, 9, 20, 10, 30),
+            price_brl=150.0,
+            bus_company="ClickBus",
+            source="clickbus",
+        )
+        # leg2 H->D with viable connection (45 min waiting)
+        self.leg2 = TripSegment(
+            origin_city=self.hub,
+            destination_city=self.destination,
+            departure=datetime(2026, 9, 20, 11, 15),
+            arrival=datetime(2026, 9, 20, 14, 0),
+            price_brl=150.0,
+            bus_company="Buser",
+            source="buser",
+        )
+        # leg2_bad with too short waiting (10 min)
+        self.leg2_bad = TripSegment(
+            origin_city=self.hub,
+            destination_city=self.destination,
+            departure=datetime(2026, 9, 20, 10, 40),
+            arrival=datetime(2026, 9, 20, 13, 30),
+            price_brl=140.0,
+            bus_company="Buser",
+            source="buser",
+        )
+        # Direct price (cheapest) used as threshold
+        self.direct_price = 380.0
+
+    def test_is_connection_viable(self):
+        # Good connection (45 min)
+        self.assertTrue(is_connection_viable(self.leg1.arrival, self.leg2.departure))
+        # Too short (10 min)
+        self.assertFalse(is_connection_viable(self.leg1.arrival, self.leg2_bad.departure))
+
+    def test_calculate_savings(self):
+        savings_brl, savings_pct = calculate_savings(self.direct_price, 300.0)
+        self.assertAlmostEqual(savings_brl, 80.0)
+        self.assertAlmostEqual(savings_pct, 21.05, places=2)
+
+    def test_meets_savings_threshold(self):
+        # 300 vs direct 380 => 80brl, 21% -> passes (both thresholds)
+        self.assertTrue(meets_savings_threshold(self.direct_price, 300.0))
+        # 350 vs direct 380 => 30brl, 7.89% -> fails percentual, passes absolute -> passes
+        self.assertTrue(meets_savings_threshold(self.direct_price, 350.0))
+        # 371 vs direct 380 => 9brl, 2.37% -> fails both (9 < 10 and 2.37% < 5%)
+        self.assertFalse(meets_savings_threshold(self.direct_price, 371.0))
+
+    def test_build_combined_routes(self):
+        combined = build_combined_routes(
+            first_legs=[self.leg1],
+            second_legs=[self.leg2, self.leg2_bad],
+            hub_city=self.hub,
+            direct_cheapest_price=self.direct_price,
+        )
+        # Only the viable leg2 should be kept
+        self.assertEqual(len(combined), 1)
+        route = combined[0]
+        self.assertEqual(route.total_price, self.leg1.price_brl + self.leg2.price_brl)
+        self.assertTrue(route.connection is not None)
+        # Verify waiting minutes ~45
+        self.assertAlmostEqual(route.connection.waiting_minutes, 45, delta=1)
+
+if __name__ == "__main__":
+    unittest.main()

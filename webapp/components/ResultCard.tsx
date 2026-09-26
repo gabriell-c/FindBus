@@ -104,6 +104,26 @@ const formatDuration = (minutes: number) => {
   return `${hours}h ${mins}min`;
 };
 
+const generateBookingUrl = (source: string, origin: string, destination: string): string => {
+  const orig = origin.toLowerCase().replace(/'/g, '').replace(/\s+/g, '-');
+  const dest = destination.toLowerCase().replace(/'/g, '').replace(/\s+/g, '-');
+  const today = new Date();
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const dateStr = `${tomorrow.getDate().toString().padStart(2, '0')}/${(tomorrow.getMonth() + 1).toString().padStart(2, '0')}/${tomorrow.getFullYear()}`;
+
+  switch (source) {
+    case 'buser':
+      return `https://www.buser.com.br/busca?from=${orig}&to=${dest}&date=${dateStr}`;
+    case 'clickbus':
+      return `https://www.clickbus.com.br/autocarro/${orig}-para-${dest}?data=${dateStr}`;
+    case 'flixbus':
+      return `https://www.flixbus.com.br/busca?from=${orig}&to=${dest}&date=${dateStr}`;
+    default:
+      return `https://www.${source}.com.br`;
+  }
+};
+
 export const ResultCard = ({ trip }: { trip: Trip }) => {
   const [open, setOpen] = useState(false);
 
@@ -115,7 +135,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
 
   // Get the first leg's booking URL as the main link
   const mainLeg = trip.legs?.[0];
-  const bookingUrl = trip.booking_url || mainLeg?.booking_url || 'https://www.clickbus.com.br';
+  const bookingUrl = trip.booking_url || mainLeg?.booking_url || generateBookingUrl(trip.source || '', trip.origin || '', trip.destination || '');
 
   return (
     <div data-testid="result-card" className="result-card group relative bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:shadow-xl hover:border-indigo-300 transition-all duration-300 hover:-translate-y-1">

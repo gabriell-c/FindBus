@@ -1,0 +1,20 @@
+import json
+from datetime import date
+from fastapi.testclient import TestClient
+from backend.main import app
+
+client = TestClient(app)
+
+def test_search_endpoint():
+    payload = {
+        "origin": "Ribeirão Preto",
+        "destination": "Curitiba",
+        "date": str(date.today())
+    }
+    response = client.post("/api/search", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    # Expect at least a 'routes' key in response
+    assert "routes" in data
+    # Routes can be empty if no scrapers returned data, but the structure should be a list
+    assert isinstance(data["routes"], list)
