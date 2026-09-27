@@ -148,7 +148,7 @@ export function CityInput({
   };
 
   return (
-    <div className="flex flex-col gap-2 w-full" ref={containerRef}>
+    <div className="flex flex-col gap-2 w-full relative" ref={containerRef}>
       <label className="text-sm font-medium text-slate-600 ml-1">{label}</label>
       <div className="relative flex items-center">
         {icon && <div className="absolute left-3.5 text-slate-400 z-10">{icon}</div>}
@@ -169,7 +169,7 @@ export function CityInput({
 
       {/* Suggestions Dropdown */}
       {isOpen && (
-        <div className="absolute z-50 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
+        <div className="absolute z-50 top-full left-0 right-0 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
           <div className="max-h-64 overflow-y-auto">
             {suggestions.length > 0 ? (
               suggestions.map((suggestion, index) => (
