@@ -335,8 +335,9 @@ class ClickBusScraper(BaseScraper):
             return api_data  # type: ignore[return-value]
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
-        """Search wrapper: executa _search_sync em thread."""
-        return await asyncio.to_thread(self._search_sync, origin, destination, travel_date)
+        """Async wrapper que roda a busca síncrona em thread separada."""
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(_executor, self._search_sync, origin, destination, travel_date)
 
     @staticmethod
     def _raw_to_segments(
