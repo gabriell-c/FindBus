@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -48,7 +49,7 @@ def build_clickbus_url(origin: City, destination: City, travel_date: date) -> Op
 
 # ── Parser de API (fallback) ───────────────────────────────────────
 
-def parse_clickbus_api(dict) -> List[dict]:
+def parse_clickbus_api(data: dict) -> List[dict]:
     """Extrai trechos da resposta da API v6 do ClickBus.
 
     Para trips `one_stop` (com escala), combina as partes em um único trecho
@@ -173,8 +174,8 @@ def parse_clickbus_html(html: str) -> List[dict]:
                 company = company_el.get_text(strip=True) or "ClickBus"
 
         try:
-            dep = datetime.fromisoformat(dep_dt_str) - timedelta(hours=3)  # UTC → BRT
-            arr = datetime.fromisoformat(arr_dt_str) - timedelta(hours=3)  # UTC → BRT
+            dep = datetime.fromisoformat(dep_dt_str)
+            arr = datetime.fromisoformat(arr_dt_str)
             if arr <= dep:
                 arr += timedelta(days=1)
             dep = dep.replace(tzinfo=None)
