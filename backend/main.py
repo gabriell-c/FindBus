@@ -141,46 +141,6 @@ def build_real_booking_url(origin_name: str, origin_state: str, dest_name: str, 
     else:
         return f"https://www.clickbus.com.br/onibus/{orig_slug}/{dest_slug}?data={date_str}"
 
-def estimate_price_by_distance(origin: City, dest: City, source: str = "estimated") -> List[TripSegment]:
-    """Estimate realistic price based on distance when scraping fails."""
-    try:
-        dist = haversine_distance(origin, dest)
-        # Price estimation: R$0.50/km for inter-state, R$0.30/km for intra-state
-        if origin.state == dest.state:
-            price_per_km = 0.30
-        else:
-            price_per_km = 0.50
-
-        min_price = dist * price_per_km
-        # Add some variation
-        import random
-        price = min_price * random.uniform(0.8, 1.2)
-        price = max(price, 30.0)  # Minimum realistic price
-
-        # Create a synthetic trip for fallback
-        today = datetime.now()
-        departure = today.replace(hour=8, minute=0, second=0, microsecond=0)
-        # Estimate duration: ~60km/h average bus speed
-        duration_hours = dist / 60.0
-        arrival = departure + timedelta(hours=int(duration_hours), minutes=int((duration_hours % 1) * 60))
-
-        date_str = today.strftime("%Y-%m-%d")
-        booking_url = build_real_booking_url(origin.name, origin.state, dest.name, dest.state, date_str, source)
-
-        return [TripSegment(
-            origin_city=origin,
-            destination_city=dest,
-            departure=departure,
-            arrival=arrival,
-            price_brl=round(price, 2),
-            bus_company=source,
-            source="distance_estimated",
-            booking_url=booking_url,
-        )]
-    except Exception as e:
-        print(f"[Estimate] Failed to estimate price: {e}")
-        return []
-
 @app.post("/api/search")
 async def search_trips(
     req: SearchRequest,
@@ -289,12 +249,6 @@ async def search_trips(
 
         # Filter invalid trips
         all_direct_trips = filter_valid_trips(all_direct_trips)
-
-        # If no real trips, use distance-based estimation
-        if not all_direct_trips:
-            print("[Fallback] No real trips found, using distance-based estimation")
-            estimated = estimate_price_by_distance(origin_city, dest_city)
-            all_direct_trips.extend(estimated)
 
         # Group by source
         trips_by_source = {}

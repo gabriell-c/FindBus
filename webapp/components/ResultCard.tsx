@@ -192,21 +192,17 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
         <div className="flex-1">
           <div className="flex items-center gap-2 mb-2">
             <span className={`px-3 py-1 rounded-full text-xs font-bold ${
-              trip.source === 'distance_estimated'
-                ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                : isDirect
+              isDirect
                 ? 'bg-emerald-100 text-emerald-700 border border-emerald-200'
                 : 'bg-purple-100 text-purple-700 border border-purple-200'
             }`}>
-              {trip.source === 'distance_estimated'
-                ? 'ESTIMATIVA (REFERÊNCIA)'
-                : isDirect
+              {isDirect
                 ? 'DIRETO'
                 : `CONEXÃO VIA ${(trip.connection?.hub_city || trip.legs?.[0]?.destination || 'ESCALA').toUpperCase()}`}
             </span>
             {trip.source && (
               <span className="px-2 py-1 bg-slate-100 text-slate-600 rounded-full text-[10px] font-medium">
-                {trip.source === 'distance_estimated' ? 'Estimado (sem direto real)' : trip.source}
+                {trip.source}
               </span>
             )}
             {trip.is_best_price && (
@@ -321,11 +317,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           <span>Ver Detalhes e Timeline</span>
         </button>
 
-        {trip.source === 'distance_estimated' ? (
-          <div className="flex-1 py-2.5 bg-slate-100 text-slate-500 rounded-xl font-medium text-xs flex items-center justify-center text-center px-2">
-            <span>Sem ônibus direto (veja as conexões)</span>
-          </div>
-        ) : isDirect || !trip.legs || trip.legs.length <= 1 ? (
+        {isDirect || !trip.legs || trip.legs.length <= 1 ? (
           <a
             href={bookingUrl}
             target="_blank"
