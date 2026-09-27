@@ -124,11 +124,11 @@ export function CityInput({
   const getMethodLabel = (method: string) => {
     switch (method) {
       case 'substring':
-        return '精确匹配';
+        return 'Correspondência exata';
       case 'alias':
-        return '别名匹配';
+        return 'Correspondência de sinônimo';
       case 'fuzzy':
-        return '模糊匹配';
+        return 'Correspondência aproximada';
       default:
         return '';
     }
@@ -163,40 +163,41 @@ export function CityInput({
           onFocus={() => suggestions.length > 0 && setIsOpen(true)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className={`w-full border border-slate-200 rounded-xl py-3 ${icon ? 'pl-11' : 'pl-4'} pr-4 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all bg-white text-slate-900 placeholder:text-slate-400 shadow-sm`}
+          className="w-full border border-slate-200 rounded-xl py-3 pl-11 pr-4 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all bg-white text-slate-900 placeholder:text-slate-400 shadow-sm"
         />
       </div>
 
       {/* Suggestions Dropdown */}
-      {isOpen && suggestions.length > 0 && (
+      {isOpen && (
         <div className="absolute z-50 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
-          {suggestions.map((suggestion, index) => (
-            <button
-              key={suggestion.name}
-              onClick={() => handleSelect(suggestion)}
-              onMouseEnter={() => setHighlightedIndex(index)}
-              className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${
-                index === highlightedIndex
-                  ? 'bg-indigo-50'
-                  : 'hover:bg-slate-50'
-              }`}
-            >
-              <div className="flex flex-col">
-                <span className="font-medium text-slate-900">{suggestion.name}</span>
-                <span className="text-xs text-slate-500">{suggestion.state}</span>
+          <div className="max-h-64 overflow-y-auto">
+            {suggestions.length > 0 ? (
+              suggestions.map((suggestion, index) => (
+                <button
+                  key={suggestion.name}
+                  onClick={() => handleSelect(suggestion)}
+                  onMouseEnter={() => setHighlightedIndex(index)}
+                  className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${
+                    index === highlightedIndex
+                      ? 'bg-indigo-50'
+                      : 'hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex flex-col">
+                    <span className="font-medium text-slate-900">{suggestion.name}</span>
+                    <span className="text-xs text-slate-500">{suggestion.state}</span>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getMethodColor(suggestion.method)}`}>
+                    {getMethodLabel(suggestion.method)}
+                  </span>
+                </button>
+              ))
+            ) : (
+              <div className="px-4 py-3 text-sm text-slate-500">
+                Nenhuma cidade encontrada, tente outra ortografia
               </div>
-              <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getMethodColor(suggestion.method)}`}>
-                {getMethodLabel(suggestion.method)}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* No results hint */}
-      {isOpen && suggestions.length === 0 && value.trim().length >= 2 && (
-        <div className="absolute z-50 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg px-4 py-3 text-sm text-slate-500">
-          未找到匹配的城市，请尝试其他拼写
+            )}
+          </div>
         </div>
       )}
     </div>
