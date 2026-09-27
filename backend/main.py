@@ -593,8 +593,47 @@ def get_cities():
 
 @app.get("/api/cities/search")
 def search_cities(q: str = Query(..., min_length=1, description="Search query")):
-    """Fuzzy search for cities with typo tolerance. Returns top 8 matches."""
+    """Fuzzy search for cities with typo tolerance and popularity ranking.
+    Returns top 8 matches, prioritizing well-known cities."""
     import difflib
+    from typing import Dict
+
+    # Ranking de popularidade baseado em população/importância
+    POPULARITY_SCORES: Dict[str, int] = {
+        "São Paulo": 100,
+        "Rio de Janeiro": 95,
+        "Brasília": 90,
+        "Salvador": 85,
+        "Fortaleza": 80,
+        "Belo Horizonte": 75,
+        "Manaus": 70,
+        "Curitiba": 65,
+        "Recife": 60,
+        "Porto Alegre": 55,
+        "Belém": 50,
+        "Goiânia": 45,
+        "Guarulhos": 40,
+        "Campinas": 38,
+        "São Luís": 36,
+        "Maceió": 34,
+        "Duque de Caxias": 32,
+        "Natal": 30,
+        "Teresina": 28,
+        "Campo Grande": 26,
+        "Nova Iguaçu": 24,
+        "São Gonçalo": 22,
+        "João Pessoa": 20,
+        "Santo André": 18,
+        "Osasco": 16,
+        "São Bernardo do Campo": 14,
+        "Rio Branco": 12,
+        "Florianópolis": 10,
+        "Vitória": 8,
+        "Caxias do Sul": 6,
+        "Jaboatão dos Guararapes": 4,
+        "São José dos Campos": 2,
+    }
+
     query = q.strip().lower()
     results = []
     for city in city_repo.get_all_cities():
@@ -602,19 +641,23 @@ def search_cities(q: str = Query(..., min_length=1, description="Search query"))
         state = city.state
         # Direct substring match (highest priority)
         if query in name:
-            results.append((city, 100, "substring"))
+            # Add popularity bonus to break ties
+            popularity_bonus = POPULARITY_SCORES.get(city.name, 0)
+            results.append((city, 100 + popularity_bonus, "substring"))
             continue
         # Alias match
         for alias in city.aliases:
             if query in alias.lower():
-                results.append((city, 95, "alias"))
+                popularity_bonus = POPULARITY_SCORES.get(city.name, 0)
+                results.append((city, 95 + popularity_bonus, "alias"))
                 break
         else:
             # Fuzzy match with difflib (typo tolerant)
             ratio = difflib.SequenceMatcher(None, query, name).ratio()
             if ratio > 0.6:
-                results.append((city, int(ratio * 100), "fuzzy"))
-    # Sort by score descending, limit to 8
+                popularity_bonus = POPULARITY_SCORES.get(city.name, 0)
+                results.append((city, int(ratio * 100) + popularity_bonus, "fuzzy"))
+    # Sort by score descending (popularity breaks ties), limit to 8
     results.sort(key=lambda x: x[1], reverse=True)
     return [
         {"name": c.name, "state": c.state, "score": score, "method": method}
