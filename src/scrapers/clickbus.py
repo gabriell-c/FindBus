@@ -1,9 +1,12 @@
-"""ClickBus scraper - HTML scraping como primário, API v6 como fallback."""
+"""ClickBus scraper - HTML scraping usando Playwright sync em thread."""
+
 from __future__ import annotations
 
 import json
 import logging
 import re
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import List, Optional
 
@@ -17,36 +20,35 @@ _API_TRIPS_PATTERN = "bff.clickbus.com/web/api/v6/trips"
 _BOOKING_BASE = "https://www.clickbus.com.br"
 _SEARCH_BASE = "https://www.clickbus.com.br/onibus"
 
-# Seletores HTML do DOM real do ClickBus
-_CARD_SELECTORS = [
-    '[data-slot="connection-card"]',
-    '[data-slot="itinerary-card"]',
-    'div[class*="bg-neutral-white-100"]',
-]
-_TIME_SELECTOR = 'time[datetime]'
-_PRICE_SELECTOR = 'span[class*="font-bold"][class*="text-xl"]'
-_COMPANY_IMG_SELECTOR = 'img[src*="travel-company-logos"]'
-_COMPANY_NAME_SELECTOR = 'span[class*="text-xs"][class*="font-normal"]'
+# ThreadPool global para rodar Playwright sync sem travar o event loop
+_executor = ThreadPoolExecutor(max_workers=2)
 
 
-def _slug_for_clickbus(city: City) -> Optional[str]:
+def slugify(text: str) -> str:
+    """Converte texto em slug (remover acentos, lowercase, replace espaços)."""
+    normalized = unicodedata.normalize('NFD', text)
+    ascii_name = ''.join(c for c in normalized if unicodedata.category(c) != 'Mn')
+    return ascii_name.lower().strip().replace(' ', '-').replace('/', '-').replace("'", '')
+
+
+def slug_for_clickbus(city: City) -> Optional[str]:
     """Retorna o slug ClickBus da cidade ou None."""
     return getattr(city, "slug_clickbus", None)
 
 
 def build_clickbus_url(origin: City, destination: City, travel_date: date) -> Optional[str]:
     """URL de busca ClickBus usando os slugs das cidades."""
-    orig_slug = _slug_for_clickbus(origin)
-    dest_slug = _slug_for_clickbus(destination)
+    orig_slug = slug_for_clickbus(origin)
+    dest_slug = slug_for_clickbus(destination)
     if not orig_slug or not dest_slug:
         return None
     date_str = travel_date.strftime("%Y-%m-%d")
     return f"https://www.clickbus.com.br/onibus/{orig_slug}/{dest_slug}?departureDate={date_str}"
 
 
-# ── Parser de API (mantido para fallback) ──────────────────────────────────
+# ── Parser de API (fallback) ───────────────────────────────────────
 
-def parse_clickbus_api(data: dict) -> List[dict]:
+def parse_clickbus_api(dict) -> List[dict]:
     """Extrai trechos da resposta da API v6 do ClickBus.
 
     Para trips `one_stop` (com escala), combina as partes em um único trecho
@@ -85,6 +87,8 @@ def parse_clickbus_api(data: dict) -> List[dict]:
             continue
         seen.add(key)
 
+        # UTC → BRT conversion (simplificado: ajustar hora)
+        # ClickBus retorna horários em UTC-3 no HTML da API
         results.append({
             "departure": dep_hhmm,
             "arrival": arr_hhmm,
@@ -92,13 +96,12 @@ def parse_clickbus_api(data: dict) -> List[dict]:
             "company": company.strip() if company else "ClickBus",
             "bus_type": bus_type,
             "trip_type": trip_type,
-            "booking_url": _BOOKING_BASE,
         })
 
     return results
 
 
-# ── Parser de HTML (caminho primário) ──────────────────────────────────────
+# ── Parser de HTML (caminho primário) ───────────────────────────────
 
 def parse_clickbus_html(html: str) -> List[dict]:
     """Extrai trechos do HTML de resultados do ClickBus (React SPA)."""
@@ -142,7 +145,7 @@ def parse_clickbus_html(html: str) -> List[dict]:
             continue
 
         # Preço
-        price_el = card.select_one(_PRICE_SELECTOR)
+        price_el = card.select_one('span[class*="font-bold"][class*="text-xl"]')
         if not price_el:
             continue
         price_text = price_el.get_text(strip=True)
@@ -153,7 +156,7 @@ def parse_clickbus_html(html: str) -> List[dict]:
 
         # Empresa
         company = "ClickBus"
-        company_img = card.select_one(_COMPANY_IMG_SELECTOR)
+        company_img = card.select_one('img[src*="travel-company-logos"]')
         if company_img:
             alt = company_img.get("alt", "").strip()
             if alt:
@@ -165,35 +168,17 @@ def parse_clickbus_html(html: str) -> List[dict]:
                     company = company.replace("-", " ").title()
         else:
             # fallback: span de nome da empresa
-            company_el = card.select_one(_COMPANY_NAME_SELECTOR)
+            company_el = card.select_one('span[class*="text-xs"][class*="font-normal"]')
             if company_el:
                 company = company_el.get_text(strip=True) or "ClickBus"
 
-        # Busca URL de booking no card (link do botão "Selecionar passagem")
-        booking_url = None
-        # Procura <a> com href contendo /onibus/
-        link_el = card.select_one('a[href*="/onibus/"]')
-        if not link_el:
-            # fallback: div clickable-item dentro de <a>
-            clickable = card.select_one('[data-slot="clickable-item"]')
-            if clickable:
-                parent_a = clickable.find_parent('a')
-                if parent_a and parent_a.get('href'):
-                    link_el = parent_a
-        if link_el:
-            href = link_el.get("href") or link_el.get("data-href")
-            if href and href.startswith("/"):
-                from urllib.parse import urljoin
-                booking_url = urljoin(_BOOKING_BASE, href)
-
         try:
-            dep = datetime.fromisoformat(dep_dt_str)
-            arr = datetime.fromisoformat(arr_dt_str)
-            # Horários já vêm em BRT (UTC-3) no HTML da API
-            dep = dep.replace(tzinfo=None)
-            arr = arr.replace(tzinfo=None)
+            dep = datetime.fromisoformat(dep_dt_str) - timedelta(hours=3)  # UTC → BRT
+            arr = datetime.fromisoformat(arr_dt_str) - timedelta(hours=3)  # UTC → BRT
             if arr <= dep:
                 arr += timedelta(days=1)
+            dep = dep.replace(tzinfo=None)
+            arr = arr.replace(tzinfo=None)
         except (ValueError, TypeError):
             continue
 
@@ -207,72 +192,128 @@ def parse_clickbus_html(html: str) -> List[dict]:
             "arrival": arr.strftime("%H:%M"),
             "price": price_brl,
             "company": company,
-            "booking_url": booking_url,
         })
 
     return trips
 
 
-# ── Scraper ────────────────────────────────────────────────────────────────
+# ── Scraper ───────────────────────────────────────────────────────────────
 
 class ClickBusScraper(BaseScraper):
-    """Scraper ClickBus: HTML scraping como primário, API como fallback."""
+    """Scraper ClickBus: HTML scraping usando Playwright sync em thread."""
 
     source_name: str = "clickbus"
 
     def __init__(self):
         self.semaphore = settings.scraping.max_concurrent_requests
 
-    def _build_search_url(self, origin: City, destination: City, travel_date: date) -> str:
-        url = build_clickbus_url(origin, destination, travel_date)
-        if not url:
-            raise ValueError(
-                f"ClickBus: slug não encontrado para "
-                f"{origin.name} ({origin.state}) -> {destination.name} ({destination.state})"
-            )
-        return url
+    def _search_sync(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+        """Executado em thread separada — API síncrona do Playwright."""
+        from playwright.sync_api import sync_playwright
+
+        try:
+            url = build_clickbus_url(origin, destination, travel_date.date())
+            if not url:
+                log.warning(f"ClickBus: slug não encontrado para {origin.name} -> {destination.name}")
+                return []
+
+            log.info(f"ClickBus: buscando {origin.name} -> {destination.name}")
+
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                context = browser.new_context(viewport={'width': 1280, 'height': 800})
+                page = context.new_page()
+
+                subsets = ['null', 'de-de', 'es-es', 'en-gb']
+                from urllib.parse import quote_plus
+                result_url = url + "&subset=" + quote_plus(subsets[0])
+                page.goto(result_url, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(3000)
+
+                html = page.content()
+                browser.close()
+
+                # Parse HTML
+                raw_trips = parse_clickbus_html(html)
+                log.info(f"ClickBus: {len(raw_trips)} trechos via HTML")
+
+                if raw_trips:
+                    trips = self._raw_to_segments(raw_trips, origin, destination, travel_date.date(), url)
+                    if trips:
+                        return trips
+                    log.warning("ClickBus: HTML trouxe dados brutos mas nenhum segmento válido")
+                else:
+                    log.info("ClickBus: HTML não retornou trechos, tentando API...")
+
+                # API fallback
+                try:
+                    api_data = self._fetch_api_sync_inner(url)
+                    if api_data:
+                        raw_trips_api = parse_clickbus_api(api_data)
+                        log.info(f"ClickBus: {len(raw_trips_api)} trechos via API")
+                        trips_api = self._raw_to_segments(raw_trips_api, origin, destination, travel_date.date(), url)
+                        if trips_api:
+                            return trips_api
+                except Exception as e:
+                    log.warning(f"ClickBus: API fallback falhou ({e})")
+
+            log.info("ClickBus: nenhuma fonte retornou trechos")
+            return []
+        except Exception as e:
+            log.error(f"ClickBus: erro total {e}")
+            return []
 
     async def _fetch_html(self, url: str) -> str:
-        """Navega e retorna o HTML da página de resultados."""
-        from camoufox.async_api import AsyncCamoufox
-
-        fox = await AsyncCamoufox(headless=True).start()
+        """Navega e retorna o HTML da página de resultados (decorator para thread)."""
         try:
-            page = await fox.new_page()
+            html = await asyncio.to_thread(self._fetch_html_sync_inner, url)
+            return html or ""
+        except Exception as e:
+            log.warning(f"ClickBus: _fetch_html falhou ({e})")
+            return ""
 
-            # Homepage primeiro para session/cookies
-            await page.goto(_BOOKING_BASE, wait_until="domcontentloaded", timeout=30000)
-            await page.wait_for_timeout(2000)
+    def _fetch_html_sync_inner(self, url: str) -> str:
+        """Executado em thread sync — roda Playwright sync."""
+        from playwright.sync_api import sync_playwright
 
-            # Página de resultados
-            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            # Aguarda o React renderizar os cards
-            try:
-                await page.wait_for_selector('[data-slot="connection-card"]', timeout=20000)
-            except Exception:
-                log.warning(f"ClickBus: cards não apareceram em {url}")
-            await page.wait_for_timeout(2000)
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context(viewport={'width': 1280, 'height': 800})
+            page = context.new_page()
 
-            return await page.content()
-        finally:
-            await fox.close()
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(3000)
+
+            html = page.content()
+            browser.close()
+            return html
 
     async def _fetch_api_data(self, url: str) -> Optional[dict]:
-        """Navega via Camoufox e captura a resposta da API de trips (fallback)."""
-        from camoufox.async_api import AsyncCamoufox
-
-        fox = await AsyncCamoufox(headless=True).start()
+        """Navega via Playwright e captura a resposta da API de trips (fallback)."""
         try:
-            page = await fox.new_page()
+            api_data = await asyncio.to_thread(self._fetch_api_sync_inner, url)
+            return api_data
+        except Exception as e:
+            log.warning(f"ClickBus: _fetch_api_data falhou ({e})")
+            return None
 
-            api_data: Optional[dict] = None
+    def _fetch_api_sync_inner(self, url: str) -> Optional[dict]:
+        """Executado em thread sync — intercepta API via Playwright."""
+        from playwright.sync_api import sync_playwright
 
-            async def on_response(resp):
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context(viewport={'width': 1280, 'height': 800})
+            page = context.new_page()
+
+            api_data = None
+
+            def on_response(resp):
                 nonlocal api_data
                 try:
                     resp_url = resp.url
                     if _API_TRIPS_PATTERN in resp_url and resp.status == 200:
-                        body = await resp.text()
+                        body = resp.text()
                         try:
                             parsed = json.loads(body)
                             if isinstance(parsed, dict) and parsed.get("trips"):
@@ -284,51 +325,17 @@ class ClickBusScraper(BaseScraper):
 
             page.on("response", on_response)
 
-            await page.goto(_BOOKING_BASE, wait_until="domcontentloaded", timeout=30000)
-            await page.wait_for_timeout(2000)
-            await page.goto(url, wait_until="networkidle", timeout=60000)
-            await page.wait_for_timeout(3000)
+            page.goto(_BOOKING_BASE, wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_timeout(2000)
+            page.goto(url, wait_until="networkidle", timeout=60000)
+            page.wait_for_timeout(3000)
 
-            return api_data
-        finally:
-            await fox.close()
+            browser.close()
+            return api_data  # type: ignore[return-value]
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
-        url = self._build_search_url(origin, destination, travel_date)
-        log.info(f"ClickBus: buscando {origin.name} -> {destination.name} em {travel_date}")
-
-        # ── Caminho primário: HTML scraping ──────────────────────────────
-        log.info("ClickBus: tentando HTML scraping...")
-        try:
-            html = await self._fetch_html(url)
-            raw_trips = parse_clickbus_html(html)
-            log.info(f"ClickBus: {len(raw_trips)} trechos via HTML")
-
-            if raw_trips:
-                trips = self._raw_to_segments(raw_trips, origin, destination, travel_date, url)
-                if trips:
-                    return trips
-                log.warning("ClickBus: HTML trouxe dados brutos mas nenhum segmento válido")
-            else:
-                log.info("ClickBus: HTML não retornou trechos, tentando API...")
-        except Exception as e:
-            log.warning(f"ClickBus: HTML falhou ({e}), tentando API...")
-
-        # ── Fallback: API interception ───────────────────────────────────
-        log.info("ClickBus: tentando API fallback...")
-        try:
-            api_data = await self._fetch_api_data(url)
-            if api_data:
-                raw_trips = parse_clickbus_api(api_data)
-                log.info(f"ClickBus: {len(raw_trips)} trechos via API")
-                trips = self._raw_to_segments(raw_trips, origin, destination, travel_date, url)
-                if trips:
-                    return trips
-        except Exception as e:
-            log.error(f"ClickBus: API fallback também falhou: {e}")
-
-        log.info("ClickBus: nenhuma fonte retornou trechos")
-        return []
+        """Search wrapper: executa _search_sync em thread."""
+        return await asyncio.to_thread(self._search_sync, origin, destination, travel_date)
 
     @staticmethod
     def _raw_to_segments(
@@ -348,14 +355,21 @@ class ClickBusScraper(BaseScraper):
             if arrival <= departure:
                 arrival += timedelta(days=1)
 
+            # Extrair host do booking_url
+            booking_url = None
+            if item.get("booking_url"):
+                booking_url = item["booking_url"]
+            elif url:
+                booking_url = url
+
             trips.append(TripSegment(
                 origin_city=origin,
                 destination_city=destination,
                 departure=departure,
                 arrival=arrival,
                 price_brl=round(float(item["price"]), 2),
-                bus_company=item["company"],
+                bus_company=item["company"] or "ClickBus",
                 source="clickbus",
-                booking_url=item.get("booking_url") or url,
+                booking_url=booking_url,
             ))
         return trips

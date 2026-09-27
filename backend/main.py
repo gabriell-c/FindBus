@@ -232,7 +232,7 @@ async def search_trips(
                     cheapest = min(r["price_brl"] for r in all_cached_routes)
                     for r in all_cached_routes:
                         r["is_best_price"] = r["price_brl"] == cheapest
-                print(f"[Cache] Hit for {cache_key}, re-sorted {len(all_cached_routes)} routes")
+                print(f"[Cache HIT] {len(all_cached_routes)} routes re-sorted from cache (no scraping)")
                 # Paginate
                 total = len(all_cached_routes)
                 start_idx = (page - 1) * pageSize
@@ -245,6 +245,7 @@ async def search_trips(
                     "pageSize": pageSize,
                 }
 
+        print(f"[Cache MISS] No cached routes for {cache_key}, starting scrape...")
         print(f"[Search] {origin_city.name} ({origin_city.state}) -> {dest_city.name} ({dest_city.state}) on {req.date}")
 
         # Get enabled scrapers
