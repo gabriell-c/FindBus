@@ -40,6 +40,36 @@ app.add_middleware(
 
 city_repo = CityRepository()
 
+# Cache em memória: chave = (origin_slug, dest_slug, date) -> {"routes": [...], "total": int, "cached_at": timestamp}
+# Serve para evitar re-scrapar quando o usuário apenas muda sort/page/filter
+from time import time as _time
+_results_cache: dict[str, dict[str, Any]] = {}
+_CACHE_TTL_SECONDS = 300  # 5 minutos
+
+
+def _cache_key(origin_name: str, dest_name: str, travel_date: str) -> str:
+    """Gera chave canônica para cache."""
+    def slugify(name: str) -> str:
+        return name.lower().strip().replace(" ", "-")
+    return f"{slugify(origin_name)}|{slugify(dest_name)}|{travel_date}"
+
+
+def _get_cached(key: str) -> Optional[dict[str, Any]]:
+    """Retorna resultado em cache se ainda válido."""
+    entry = _results_cache.get(key)
+    if not entry:
+        return None
+    if _time() - entry["cached_at"] > _CACHE_TTL_SECONDS:
+        _results_cache.pop(key, None)
+        return None
+    return entry
+
+
+def _set_cache(key: str, data: dict[str, Any]) -> None:
+    """Armazena resultado no cache."""
+    _results_cache[key] = {**data, "cached_at": _time()}
+
+
 class SearchRequest(BaseModel):
     origin: str
     destination: str
@@ -172,6 +202,48 @@ async def search_trips(
             travel_date = datetime.strptime(req.date, "%Y-%m-%d").date()
         except ValueError:
             return {"error": f"Formato de data inválido. Use YYYY-MM-DD: {req.date}"}
+
+        cache_key = _cache_key(origin_city.name, dest_city.name, req.date)
+        cached = _get_cached(cache_key)
+        if cached:
+            # Combine cached raw routes
+            all_cached_routes = cached.get("raw_routes", []) + cached.get("combined_routes_raw", [])
+            if all_cached_routes:
+                # Re-apply filter if needed
+                if filterCompany:
+                    fc_lower = filterCompany.strip().lower()
+                    all_cached_routes = [
+                        r for r in all_cached_routes
+                        if fc_lower in r.get("bus_company", "").lower() or fc_lower in r.get("source", "").lower()
+                    ]
+                # Re-apply sort
+                if sort == "price":
+                    all_cached_routes.sort(key=lambda r: r["price_brl"])
+                elif sort == "price_desc":
+                    all_cached_routes.sort(key=lambda r: r["price_brl"], reverse=True)
+                elif sort == "duration":
+                    all_cached_routes.sort(key=lambda r: r["duration_minutes"])
+                elif sort == "departure":
+                    all_cached_routes.sort(key=lambda r: r["departure"])
+                elif sort == "savings":
+                    all_cached_routes.sort(key=lambda r: (r.get("savings_brl") or 0), reverse=True)
+                # Re-mark best price
+                if all_cached_routes:
+                    cheapest = min(r["price_brl"] for r in all_cached_routes)
+                    for r in all_cached_routes:
+                        r["is_best_price"] = r["price_brl"] == cheapest
+                print(f"[Cache] Hit for {cache_key}, re-sorted {len(all_cached_routes)} routes")
+                # Paginate
+                total = len(all_cached_routes)
+                start_idx = (page - 1) * pageSize
+                end_idx = start_idx + pageSize
+                page_items = all_cached_routes[start_idx:end_idx]
+                return {
+                    "routes": page_items,
+                    "total": total,
+                    "page": page,
+                    "pageSize": pageSize,
+                }
 
         print(f"[Search] {origin_city.name} ({origin_city.state}) -> {dest_city.name} ({dest_city.state}) on {req.date}")
 
@@ -409,13 +481,130 @@ async def search_trips(
         else:
             formatted_routes.sort(key=lambda r: r["price_brl"])
 
-        # 8. Paginate
+        # 8. Mark best price (cheapest route) - AFTER sort, before pagination
+        if formatted_routes:
+            cheapest_price = formatted_routes[0]["price_brl"]
+            for route in formatted_routes:
+                route["is_best_price"] = route["price_brl"] == cheapest_price
+
+        # 9. Paginate
         total = len(formatted_routes)
         start_idx = (page - 1) * pageSize
         end_idx = start_idx + pageSize
         page_items = formatted_routes[start_idx:end_idx]
 
         print(f"[Result] Total routes: {total}, Returning page {page} with {len(page_items)} items")
+
+        # 10. Cache raw routes for future requests (before sort/filter/pagination)
+        raw_routes_for_cache = []
+        for trip in all_direct_trips:
+            b_url = trip.booking_url
+            if (
+                not b_url
+                or b_url.startswith("http://127.0.0.1")
+                or b_url.startswith("http://localhost")
+                or "/busca?" in b_url
+                or "/autocarro/" in b_url
+            ):
+                b_url = build_real_booking_url(
+                    trip.origin_city.name, trip.origin_city.state,
+                    trip.destination_city.name, trip.destination_city.state,
+                    req.date, trip.source
+                )
+            raw_routes_for_cache.append({
+                "type": "direct",
+                "is_direct": True,
+                "origin_city": trip.origin_city.name,
+                "destination_city": trip.destination_city.name,
+                "origin": trip.origin_city.name,
+                "destination": trip.destination_city.name,
+                "departure": trip.departure.isoformat(),
+                "arrival": trip.arrival.isoformat(),
+                "duration_minutes": trip.duration_minutes,
+                "price_brl": trip.price_brl,
+                "bus_company": trip.bus_company,
+                "source": trip.source,
+                "booking_url": b_url,
+                "bus_type": getattr(trip, 'bus_type', None),
+            })
+
+        cache_entry = {
+            "raw_routes": raw_routes_for_cache,
+            "combined_routes_raw": [],
+            "cached_at": _time(),
+        }
+
+        # Mark best price on cached routes
+        all_cached = raw_routes_for_cache + cache_entry["combined_routes_raw"]
+        if all_cached:
+            cheapest = min(r["price_brl"] for r in all_cached)
+            for r in all_cached:
+                r["is_best_price"] = r["price_brl"] == cheapest
+
+        for route in all_combined_routes:
+            legs_data = []
+            for leg in route.legs:
+                leg_url = leg.booking_url
+                if (
+                    not leg_url
+                    or leg_url.startswith("http://127.0.0.1")
+                    or leg_url.startswith("http://localhost")
+                    or "/busca?" in (leg_url or "")
+                    or "/autocarro/" in (leg_url or "")
+                ):
+                    leg_url = build_real_booking_url(
+                        leg.origin_city.name, leg.origin_city.state,
+                        leg.destination_city.name, leg.destination_city.state,
+                        req.date, leg.source or leg.bus_company
+                    )
+                legs_data.append({
+                    "origin": leg.origin_city.name,
+                    "destination": leg.destination_city.name,
+                    "departure": leg.departure.isoformat(),
+                    "arrival": leg.arrival.isoformat(),
+                    "duration_minutes": leg.duration_minutes,
+                    "price_brl": leg.price_brl,
+                    "bus_company": leg.bus_company,
+                    "source": leg.source,
+                    "booking_url": leg_url,
+                })
+
+            main_url = build_real_booking_url(
+                route.legs[0].origin_city.name, route.legs[0].origin_city.state,
+                route.legs[-1].destination_city.name, route.legs[-1].destination_city.state,
+                req.date, route.legs[0].source or route.legs[0].bus_company
+            )
+
+            connection_data = None
+            if route.connection:
+                connection_data = {
+                    "hub_city": route.connection.hub_city.name,
+                    "arrival_first_leg": route.connection.arrival_first_leg.isoformat(),
+                    "departure_second_leg": route.connection.departure_second_leg.isoformat(),
+                    "waiting_minutes": route.connection.waiting_minutes,
+                }
+
+            cache_entry["combined_routes_raw"].append({
+                "type": "combined",
+                "is_direct": False,
+                "is_hub": True,
+                "origin": route.legs[0].origin_city.name,
+                "destination": route.legs[-1].destination_city.name,
+                "departure": route.legs[0].departure.isoformat(),
+                "arrival": route.legs[-1].arrival.isoformat(),
+                "duration_minutes": route.total_duration_minutes,
+                "price_brl": route.total_price,
+                "bus_company": " / ".join(leg.bus_company for leg in route.legs),
+                "source": " / ".join(leg.source for leg in route.legs),
+                "booking_url": main_url,
+                "legs": legs_data,
+                "connection": connection_data,
+                "savings_brl": route.savings_brl,
+                "savings_pct": route.savings_pct,
+                "direct_reference_price": route.direct_reference_price,
+            })
+        _set_cache(cache_key, cache_entry)
+        print(f"[Cache] Stored {len(raw_routes_for_cache)} direct routes + {len(all_combined_routes)} combined for {cache_key}")
 
         # Return honest message if no results
         if total == 0:

@@ -64,6 +64,7 @@ interface Trip {
   type?: string;
   is_direct?: boolean;
   is_hub?: boolean;
+  is_best_price?: boolean;
   bus_company: string;
   departure: string;
   arrival: string;
@@ -208,6 +209,11 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                 {trip.source === 'distance_estimated' ? 'Estimado (sem direto real)' : trip.source}
               </span>
             )}
+            {trip.is_best_price && (
+              <span className="ml-1 px-2 py-1 bg-emerald-500 text-white rounded-full text-[10px] font-black">
+                最佳价格
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-500 font-medium">{trip.bus_company}</p>
           {trip.bus_type && (
@@ -217,8 +223,13 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
 
         {/* Price - Large and Prominent */}
         <div className="text-right">
-          <div className="flex items-baseline gap-1">
-            <span className="text-xs text-slate-400">R$</span>
+          <div className="flex items-baseline gap-1 justify-end">
+            {trip.is_best_price && (
+              <span className="mr-2 px-2 py-0.5 bg-emerald-500 text-white rounded-full text-[10px] font-black animate-pulse">
+                最低价
+              </span>
+            )}
+            <span className="text-xs text-slate-400">¥</span>
             <span className="text-3xl font-black text-slate-900 tracking-tight">
               {price.toFixed(2).replace('.', ',')}
             </span>
