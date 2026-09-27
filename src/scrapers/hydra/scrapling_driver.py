@@ -2,6 +2,7 @@
 Scrapling Driver - Anti-detection web fetching with Scrapling
 Uses Scrapling's StealthyFetcher with built-in stealth mode.
 """
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Optional, Any
@@ -36,21 +37,22 @@ class ScraplingDriver:
             logger.error("Scrapling not installed. Run: pip install scrapling")
             raise
 
-    def fetch(
+    async def fetch(
         self,
         url: str,
         headers: Optional[dict] = None,
         timeout: int = 30,
         **kwargs
     ) -> ScraplingResult:
-        """Fetch a page using Scrapling's stealth fetcher (sync)."""
-        from scrapling import StealthyFetcher
-
-        if not self._fetcher:
-            self._fetcher = StealthyFetcher()
-
+        """Fetch a page using Scrapling's stealth fetcher."""
         try:
-            response = self._fetcher.fetch(
+            # Configura o fetcher uma vez
+            from scrapling import StealthyFetcher
+            if not self._fetcher:
+                self._fetcher = StealthyFetcher()
+
+            # Usa async_fetch (assíncrono nativo)
+            response = await self._fetcher.async_fetch(
                 url,
                 headers=headers or self._default_headers(),
                 **kwargs
@@ -68,9 +70,8 @@ class ScraplingDriver:
                 html=html,
                 status_code=status,
                 headers=resp_headers or {},
-                success=bool(html),
+                success=bool(html) and status == 200,
             )
-
         except Exception as e:
             logger.warning(f"Scrapling fetch error: {e}")
             return ScraplingResult(

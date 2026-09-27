@@ -1,56 +1,79 @@
 """
-Utility para gerar URLs de busca dos sites de ônibus.
+URLs de busca dos sites de ônibus.
+
+Buser só aceita /onibus/{origem-uf}/{destino-uf}?data=YYYY-MM-DD.
+/busca?from=... dá 404.
 """
-from datetime import datetime
-from typing import Optional
+import unicodedata
+from datetime import date, datetime
+from typing import Union
 from src.core.models import City
 
 
-def build_clickbus_url(origin: City, destination: City, travel_date: datetime) -> str:
-    """Gerar URL de busca do ClickBus."""
-    orig_slug = origin.slug_clickbus or origin.name.lower().replace(' ', '-').replace("'", "")
-    dest_slug = destination.slug_clickbus or destination.name.lower().replace(' ', '-').replace("'", "")
-    date_str = travel_date.strftime("%d/%m/%Y")
-
-    # Tentar padrão com autocarro
-    url = f"https://www.clickbus.com.br/autocarro/{orig_slug}-para-{dest_slug}?data={date_str}"
-    return url
+DateLike = Union[datetime, date, str]
 
 
-def build_buser_url(origin: City, destination: City, travel_date: datetime) -> str:
-    """Gerar URL de busca do Buser."""
-    orig_slug = origin.slug_buser or origin.name.lower().replace(' ', '-')
-    dest_slug = destination.slug_buser or destination.name.lower().replace(' ', '-')
-    date_str = travel_date.strftime("%d/%m/%Y")
-
-    # Padrão: /busca?from=X&to=Y&date=DD/MM/YYYY
-    url = f"https://www.buser.com.br/busca?from={orig_slug}&to={dest_slug}&date={date_str}"
-    return url
-
-
-def build_flixbus_url(origin: City, destination: City, travel_date: datetime) -> str:
-    """Gerar URL de busca do FlixBus Brasil."""
-    # FlixBus Brasil usa o mesmo domínio que o site principal
-    date_str = travel_date.strftime("%d/%m/%Y")
-
-    # Padrão testado: /busca?from={origem}&to={destino}&date={data}
-    url = f"https://www.flixbus.com.br/busca?from={origin.name.lower().replace(' ', '-')}&to={destination.name.lower().replace(' ', '-')}&date={date_str}"
-    return url
+def _date_iso(travel_date: DateLike) -> str:
+    if isinstance(travel_date, datetime):
+        return travel_date.strftime("%Y-%m-%d")
+    if isinstance(travel_date, date):
+        return travel_date.isoformat()
+    text = str(travel_date).strip()
+    if "/" in text:
+        day, month, year = text.split("/")
+        return f"{year}-{month.zfill(2)}-{day.zfill(2)}"
+    return text[:10]
 
 
-def get_booking_url(source: str, origin: City, destination: City, travel_date: datetime) -> str:
-    """
-    Gerar URL de busca baseado na fonte do scraper.
-    Retorna URL genérica se a fonte não for reconhecida.
-    """
-    source_lower = source.lower()
+def _ascii_slug(text: str) -> str:
+    normalized = unicodedata.normalize("NFKD", text)
+    ascii_text = normalized.encode("ascii", "ignore").decode("ascii")
+    return ascii_text.lower().replace("'", "").replace(" ", "-").replace("/", "-")
 
-    if 'buser' in source_lower:
+
+def _city_slug(city: City, source: str) -> str:
+    if source == "buser" and city.slug_buser:
+        return city.slug_buser
+    name = _ascii_slug(city.name)
+    state = (city.state or "").lower()
+    if state and not name.endswith(f"-{state}"):
+        return f"{name}-{state}"
+    return name
+
+
+def build_clickbus_url(origin: City, destination: City, travel_date: DateLike) -> str:
+    orig_slug = _city_slug(origin, "clickbus")
+    dest_slug = _city_slug(destination, "clickbus")
+    return (
+        f"https://www.clickbus.com.br/onibus/{orig_slug}/{dest_slug}"
+        f"?data={_date_iso(travel_date)}"
+    )
+
+
+def build_buser_url(origin: City, destination: City, travel_date: DateLike) -> str:
+    orig_slug = _city_slug(origin, "buser")
+    dest_slug = _city_slug(destination, "buser")
+    return (
+        f"https://www.buser.com.br/onibus/{orig_slug}/{dest_slug}"
+        f"?data={_date_iso(travel_date)}"
+    )
+
+
+def build_flixbus_url(origin: City, destination: City, travel_date: DateLike) -> str:
+    orig_slug = _city_slug(origin, "flixbus")
+    dest_slug = _city_slug(destination, "flixbus")
+    return (
+        f"https://www.flixbus.com.br/onibus/{orig_slug}/{dest_slug}"
+        f"?data={_date_iso(travel_date)}"
+    )
+
+
+def get_booking_url(source: str, origin: City, destination: City, travel_date: DateLike) -> str:
+    source_lower = (source or "").lower()
+    if "buser" in source_lower:
         return build_buser_url(origin, destination, travel_date)
-    elif 'clickbus' in source_lower:
+    if "clickbus" in source_lower:
         return build_clickbus_url(origin, destination, travel_date)
-    elif 'flixbus' in source_lower:
+    if "flixbus" in source_lower:
         return build_flixbus_url(origin, destination, travel_date)
-    else:
-        # Fallback para a página inicial
-        return f"https://www.{source_lower}.com.br"
+    return build_clickbus_url(origin, destination, travel_date)

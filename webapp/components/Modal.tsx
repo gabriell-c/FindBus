@@ -1,31 +1,41 @@
-import { useEffect, useRef, Fragment } from 'react';
-import { createRoot } from 'react-dom/client';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 interface ModalProps {
-  isOpen: boolean;
-  onClose: () => void;
+  open?: boolean;
+  isOpen?: boolean;
+  onClose?: () => void;
+  onOpenChange?: (open: boolean) => void;
   title?: string;
   children: React.ReactNode;
 }
 
-// Singleton container no body
-let portalEl: HTMLDivElement | null = null;
-let root: ReturnType<typeof createRoot> | null = null;
+export const Modal: React.FC<ModalProps> = ({ open: openProp, isOpen, onClose, onOpenChange, title, children }) => {
+  const isOpenState = openProp !== undefined ? openProp : isOpen;
+  const close = onClose || (() => onOpenChange?.(false));
+  const [mounted, setMounted] = useState(false);
 
-function ensureContainer() {
-  if (!portalEl) {
-    portalEl = document.createElement('div');
-    portalEl.id = 'findbus-modal-portal';
-    document.body.appendChild(portalEl);
-    root = createRoot(portalEl);
-  }
-  return { portalEl, root };
-}
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
-function ModalContent({ isOpen, onClose, title, children }: ModalProps) {
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!isOpenState) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', handleEsc);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isOpenState, close]);
 
-  return (
+  if (!mounted || !isOpenState) return null;
+
+  return createPortal(
     <div
       style={{
         position: 'fixed',
@@ -38,7 +48,6 @@ function ModalContent({ isOpen, onClose, title, children }: ModalProps) {
       }}
       onClick={onClose}
     >
-      {/* Backdrop */}
       <div
         style={{
           position: 'absolute',
@@ -48,7 +57,6 @@ function ModalContent({ isOpen, onClose, title, children }: ModalProps) {
         }}
       />
 
-      {/* Modal content */}
       <div
         style={{
           position: 'relative',
@@ -62,7 +70,6 @@ function ModalContent({ isOpen, onClose, title, children }: ModalProps) {
         }}
         onClick={e => e.stopPropagation()}
       >
-        {/* Header */}
         {title && (
           <div
             style={{
@@ -77,11 +84,13 @@ function ModalContent({ isOpen, onClose, title, children }: ModalProps) {
               zIndex: 10,
             }}
           >
-            <h2 style={{ fontSize: '1.125rem', fontWeight: '700', color: '#0f172a' }}>
+            <h2 style={{ fontSize: '1.125rem', fontWeight: 700, color: '#0f172a' }}>
               {title}
             </h2>
             <button
+              type="button"
               onClick={onClose}
+              aria-label="Fechar"
               style={{
                 padding: '0.5rem',
                 borderRadius: '0.5rem',
@@ -89,8 +98,8 @@ function ModalContent({ isOpen, onClose, title, children }: ModalProps) {
                 cursor: 'pointer',
                 backgroundColor: 'transparent',
               }}
-              onMouseEnter={e => ((e.target as HTMLElement).style.backgroundColor = '#f1f5f9')}
-              onMouseLeave={e => ((e.target as HTMLElement).style.backgroundColor = 'transparent')}
+              onMouseEnter={e => ((e.currentTarget as HTMLElement).style.backgroundColor = '#f1f5f9')}
+              onMouseLeave={e => ((e.currentTarget as HTMLElement).style.backgroundColor = 'transparent')}
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                 <line x1="18" y1="6" x2="6" y2="18" />
@@ -100,35 +109,11 @@ function ModalContent({ isOpen, onClose, title, children }: ModalProps) {
           </div>
         )}
 
-        {/* Body */}
         <div style={{ padding: '1.25rem 1.5rem' }}>
           {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
-}
-
-export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children }) => {
-  const { portalEl: _, root: initialRoot } = ensureContainer();
-
-  useEffect(() => {
-    const { root } = ensureContainer();
-    root.render(<ModalContent isOpen={isOpen} onClose={onClose} title={title} children={children} />);
-
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    if (isOpen) {
-      window.addEventListener('keydown', handleEsc);
-    }
-    return () => {
-      window.removeEventListener('keydown', handleEsc);
-      if (!isOpen) {
-        root.unmount();
-      }
-    };
-  }, [isOpen, onClose, title, children]);
-
-  return null;
 };

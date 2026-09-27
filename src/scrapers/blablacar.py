@@ -1,162 +1,166 @@
-"""BlaBlaCar scraper - anti-bot scraper powered by Hydra (Camoufox + Scrapling + Crawl4AI)."""
+"""BlaBlaCar scraper - Camoufox no DOM real, sem fallback mentiroso."""
+from __future__ import annotations
+
 import logging
-import asyncio
 import re
-from datetime import datetime, date
-from typing import List, Optional, Dict, Any
+from datetime import date, datetime, timedelta
+from typing import List, Optional
+from urllib.parse import quote, urljoin
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
-from src.config import settings
 
 log = logging.getLogger(__name__)
 
+_TRIP_SELECTOR = '[data-testid="e2e-srp-card"]'
+_BASE = "https://www.blablacar.com.br"
+
+
+def build_blablacar_url(origin: City, destination: City, travel_date: date) -> str:
+    """URL real de busca de ônibus.
+
+    https://www.blablacar.com.br/search?fn={origem}&tn={destino}&db=YYYY-MM-DD
+      &seats=1&search_origin=BUS_HOME&transport_type=BUS
+    """
+    origin_name = origin.name.strip()
+    dest_name = destination.name.strip()
+    date_str = travel_date.strftime("%Y-%m-%d")
+    return (
+        f"{_BASE}/search"
+        f"?fn={quote(origin_name)}"
+        f"&tn={quote(dest_name)}"
+        f"&db={date_str}"
+        f"&seats=1&search_origin=BUS_HOME&transport_type=BUS"
+    )
+
+
+def _parse_price(raw: Optional[str]) -> Optional[float]:
+    if raw is None:
+        return None
+    text = str(raw).replace("\xa0", " ").replace("R$", "").strip()
+    text = re.sub(r"[^\d,.-]", "", text)
+    if not text:
+        return None
+    if "," in text and "." in text:
+        text = text.replace(".", "").replace(",", ".")
+    elif "," in text:
+        text = text.replace(",", ".")
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def parse_blablacar_html(html: str) -> List[dict]:
+    """Extrai trechos reais dos cards e2e-srp-card."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    trips: List[dict] = []
+    seen: set[tuple] = set()
+
+    for card in soup.select(_TRIP_SELECTOR):
+        dep_el = card.select_one('[data-testid="e2e-itinerary-departure-time"]')
+        arr_el = card.select_one('[data-testid="e2e-itinerary-arrival-time"]')
+        price_el = card.select_one('[data-testid="e2e-tripcard-price-price-value"]')
+        if price_el is None:
+            price_el = card.select_one('[data-testid="ab-tripcard-discounted-price"]')
+        class_el = card.select_one('[data-testid="e2e-tripcard-price-class"]')
+        carrier = card.select_one('img[data-testid="e2e-carrier-data"]')
+        link = card.select_one('a[href*="/trip"]')
+
+        dep_text = dep_el.get_text(" ", strip=True) if dep_el else ""
+        arr_text = arr_el.get_text(" ", strip=True) if arr_el else ""
+        dep_match = re.search(r"(\d{1,2}:\d{2})", dep_text)
+        arr_match = re.search(r"(\d{1,2}:\d{2})", arr_text)
+        price = _parse_price(price_el.get_text(" ", strip=True) if price_el else None)
+        if not dep_match or not arr_match or price is None:
+            continue
+
+        company = (carrier.get("alt") if carrier else None) or "BlaBlaCar"
+        bus_type = class_el.get_text(" ", strip=True) if class_el else None
+        href = link.get("href") if link else None
+        booking_url = urljoin(_BASE, href) if href else None
+
+        key = (company, dep_match.group(1), arr_match.group(1), price, bus_type)
+        if key in seen:
+            continue
+        seen.add(key)
+
+        trips.append({
+            "departure": dep_match.group(1),
+            "arrival": arr_match.group(1),
+            "price": price,
+            "company": company.strip(),
+            "bus_type": bus_type or None,
+            "booking_url": booking_url,
+        })
+
+    return trips
+
 
 class BlaBlaCarScraper(BaseScraper):
-    """
-    Scraper para o BlaBlaCar (rodoviário/caronas).
-    Uses Hydra architecture for anti-detection.
-    Note: BlaBlaCar is primarily carpooling, not bus tickets.
-    This scraper looks for bus-like rides when available.
-    """
+    """Scraper BlaBlaCar: Camoufox abre a busca de ônibus e lê os cards."""
+
     source_name: str = "blablacar"
 
-    def __init__(self):
-        self.semaphore = settings.scraping.max_concurrent_requests
-        self._hydra = None
-
-    async def _get_hydra(self):
-        """Get or initialize Hydra instance."""
-        if self._hydra is None:
-            from src.scrapers.hydra import HydraBaseScraper
-
-            class _BlaBlaCarHydra(HydraBaseScraper):
-                def __init__(self):
-                    super().__init__("BlaBlaCar", headless=True)
-
-                def _register_schemas(self):
-                    from src.scrapers.hydra import ExtractorSchema
-                    # BlaBlaCar uses dynamic content with React
-                    self.register_schema("rides", ExtractorSchema(
-                        name="blablacar_rides",
-                        css_selector="[data-test*='ride'], [class*='ride'], .offer-item, .search-result",
-                        attributes=["data-test", "class", "data-price"],
-                        multiple=True,
-                    ))
-                    self.register_schema("prices", ExtractorSchema(
-                        name="blablacar_prices",
-                        css_selector="[class*='price'], .price, .amount",
-                        attributes=["data-price"],
-                        multiple=True,
-                    ))
-
-                async def search(self, origin: str, destination: str, date_str: str) -> List[Dict[str, Any]]:
-                    # BlaBlaCar search URL
-                    origin_slug = origin.lower().replace(" ", "-")
-                    dest_slug = destination.lower().replace(" ", "-")
-                    url = f"https://www.blablacar.br/rides/{origin_slug}/{dest_slug}/{date_str}"
-
-                    html = self.fetch_page(url, timeout=45)
-                    if not html:
-                        return []
-
-                    # Try CSS extraction
-                    rides = await self.extract_data(html, "rides")
-                    if rides:
-                        return rides
-
-                    # Fallback to regex
-                    return await self._extract_regex(html, date_str)
-
-                async def _extract_regex(self, html: str, date_str: str) -> List[Dict[str, Any]]:
-                    """Fallback regex extraction for BlaBlaCar."""
-                    rides = []
-
-                    # Extract prices (BlaBlaCar format: R$ XX,XX)
-                    price_pattern = r'R\$\s*([\d,]+\.?\d*)'
-                    prices = re.findall(price_pattern, html)
-
-                    # Extract times
-                    time_pattern = r'(\d{1,2}:\d{2})'
-                    times = re.findall(time_pattern, html)
-
-                    for i, price_str in enumerate(prices[:10]):
-                        try:
-                            price = float(price_str.replace(".", "").replace(",", "."))
-                            dep_time = times[i * 2] if i * 2 < len(times) else "08:00"
-                            arr_time = times[i * 2 + 1] if i * 2 + 1 < len(times) else "12:00"
-
-                            dep = datetime.strptime(f"{date_str} {dep_time}", "%Y-%m-%d %H:%M")
-                            arr = datetime.strptime(f"{date_str} {arr_time}", "%Y-%m-%d %H:%M")
-
-                            rides.append({
-                                "departure": dep,
-                                "arrival": arr,
-                                "price_brl": price,
-                                "bus_company": "BlaBlaCar",
-                                "driver_name": "Driver",
-                            })
-                        except (ValueError, IndexError):
-                            continue
-
-                    return rides
-
-            self._hydra = _BlaBlaCarHydra()
-            await self._hydra.initialize()
-        return self._hydra
-
     def _build_search_url(self, origin: City, destination: City, travel_date: date) -> str:
-        origin_slug = origin.slug_blablacar or origin.slug_clickbus or origin.name.lower().replace(" ", "-")
-        dest_slug = destination.slug_blablacar or destination.slug_clickbus or destination.name.lower().replace(" ", "-")
-        return f"https://www.blablacar.br/rides/{origin_slug}/{dest_slug}/{travel_date.isoformat()}"
+        return build_blablacar_url(origin, destination, travel_date)
 
-    async def _search_async(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
-        """Async search implementation."""
-        hydra = await self._get_hydra()
+    async def _fetch_html(self, url: str) -> str:
+        from camoufox.async_api import AsyncCamoufox
 
+        fox = await AsyncCamoufox(headless=True).start()
         try:
-            rides_data = await asyncio.wait_for(
-                hydra.search(origin.name, destination.name, travel_date.isoformat()),
-                timeout=settings.scraping.timeout_seconds
-            )
-        except asyncio.TimeoutError:
-            log.warning(f"BlaBlaCar timeout for {origin.name} -> {destination.name}")
-            return []
-        except Exception as e:
-            log.warning(f"BlaBlaCar error: {e}")
-            return []
-
-        trips = []
-        for ride in rides_data:
+            page = await fox.new_page()
+            await page.goto(url, wait_until="domcontentloaded", timeout=40000)
             try:
-                dep = ride.get("departure")
-                arr = ride.get("arrival")
-                if isinstance(dep, str):
-                    dep = datetime.fromisoformat(dep)
-                if isinstance(arr, str):
-                    arr = datetime.fromisoformat(arr)
-
-                trips.append(TripSegment(
-                    origin_city=origin,
-                    destination_city=destination,
-                    departure=dep,
-                    arrival=arr,
-                    price_brl=ride.get("price_brl", 0.0),
-                    bus_company=ride.get("bus_company", "BlaBlaCar"),
-                    source=self.source_name,
-                ))
-            except (ValueError, TypeError) as e:
-                log.debug(f"BlaBlaCar skip invalid ride: {e}")
-                continue
-
-        return trips
+                await page.wait_for_selector(_TRIP_SELECTOR, timeout=25000)
+            except Exception as e:
+                log.warning(f"BlaBlaCar: cards não apareceram em {url}: {e}")
+            await page.wait_for_timeout(1500)
+            return await page.content()
+        finally:
+            await fox.close()
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
-        """Async search implementation."""
-        return await self._search_async(origin, destination, travel_date)
+        url = self._build_search_url(origin, destination, travel_date)
+        log.info(f"BlaBlaCar: acessando {url}")
 
-    async def close(self):
-        """Cleanup resources."""
-        if self._hydra:
-            await self._hydra.close()
-            self._hydra = None
+        try:
+            html = await self._fetch_html(url)
+        except Exception as e:
+            log.error(f"BlaBlaCar: erro Camoufox: {e}")
+            return []
+
+        raw_trips = parse_blablacar_html(html)
+        log.info(
+            f"BlaBlaCar: {len(raw_trips)} trechos extraídos de {origin.name} -> {destination.name}"
+        )
+
+        trips: List[TripSegment] = []
+        for item in raw_trips:
+            dep_hour, dep_min = map(int, item["departure"].split(":"))
+            arr_hour, arr_min = map(int, item["arrival"].split(":"))
+            departure = datetime(
+                travel_date.year, travel_date.month, travel_date.day, dep_hour, dep_min
+            )
+            arrival = datetime(
+                travel_date.year, travel_date.month, travel_date.day, arr_hour, arr_min
+            )
+            if arrival <= departure:
+                arrival += timedelta(days=1)
+
+            trips.append(TripSegment(
+                origin_city=origin,
+                destination_city=destination,
+                departure=departure,
+                arrival=arrival,
+                price_brl=round(float(item["price"]), 2),
+                bus_company=item["company"],
+                source=self.source_name,
+                bus_type=item.get("bus_type"),
+                booking_url=item.get("booking_url") or url,
+            ))
+        return trips

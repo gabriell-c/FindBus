@@ -46,32 +46,41 @@ class SearchRequest(BaseModel):
     date: str
     return_date: Optional[str] = None
 
-async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: float = 35.0) -> List[TripSegment]:
-    """Runs scraper with a strict timeout to prevent hangs."""
+async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: float = 45.0, retries: int = 2) -> List[TripSegment]:
+    """Runs scraper with timeout + retries.
+    Retries avoid transient network hiccups and give Playwright a chance to load slow sites.
+    """
     import inspect
-    try:
-        # Resolver data da viagem se for datetime.date
-        date_obj = travel_date if isinstance(travel_date, datetime) else datetime.combine(travel_date, datetime.min.time())
-        coro = scraper._search(origin_city, dest_city, date_obj)
-        if inspect.iscoroutine(coro):
-            # Async scraper
-            return await asyncio.wait_for(coro, timeout=timeout)
-        else:
-            # Sync scraper - run in thread
-            return await asyncio.wait_for(
-                asyncio.to_thread(lambda: scraper._search(origin_city, dest_city, date_obj)),
-                timeout=timeout
-            )
-    except asyncio.TimeoutError:
-        print(f"[Timeout] Scraper {scraper.source_name} timed out for {origin_city.name} -> {dest_city.name}")
-        return []
-    except Exception as e:
-        err_msg = str(e)
-        if "429" in err_msg or "anti-bot" in err_msg.lower():
-            print(f"[AntiBot] Scraper {scraper.source_name} blocked for {origin_city.name} -> {dest_city.name}")
+    last_error: Optional[Exception] = None
+    for attempt in range(1, retries + 2):  # 1 initial + retries retries
+        try:
+            date_obj = travel_date if isinstance(travel_date, datetime) else datetime.combine(travel_date, datetime.min.time())
+            coro = scraper._search(origin_city, dest_city, date_obj)
+            if inspect.iscoroutine(coro):
+                return await asyncio.wait_for(coro, timeout=timeout)
+            else:
+                return await asyncio.wait_for(
+                    asyncio.to_thread(lambda: scraper._search(origin_city, dest_city, date_obj)),
+                    timeout=timeout
+                )
+        except asyncio.TimeoutError:
+            if attempt <= retries:
+                print(f"[Retry {attempt}/{retries}] {scraper.source_name} timeout for {origin_city.name} -> {dest_city.name}, retrying...")
+                continue
+            print(f"[Timeout] {scraper.source_name} exhausted retries for {origin_city.name} -> {dest_city.name}")
             return []
-        print(f"[Error] Scraper {scraper.source_name} failed for {origin_city.name} -> {dest_city.name}: {err_msg}")
-        return []
+        except Exception as e:
+            last_error = e
+            err_msg = str(e)
+            if "429" in err_msg or "anti-bot" in err_msg.lower():
+                print(f"[AntiBot] {scraper.source_name} blocked for {origin_city.name} -> {dest_city.name}")
+                return []
+            if attempt <= retries:
+                print(f"[Retry {attempt}/{retries}] {scraper.source_name} error for {origin_city.name} -> {dest_city.name}: {err_msg}")
+                continue
+            print(f"[Error] {scraper.source_name} failed for {origin_city.name} -> {dest_city.name}: {err_msg}")
+            return []
+    return []
 
 def filter_valid_trips(trips: List[TripSegment], min_price: float = 10.0) -> List[TripSegment]:
     """Filter out trips with fake/zero prices."""
@@ -279,7 +288,13 @@ async def search_trips(
         formatted_routes = []
         for trip in all_direct_trips:
             b_url = trip.booking_url
-            if not b_url or b_url.startswith("http://127.0.0.1") or b_url.startswith("http://localhost"):
+            if (
+                not b_url
+                or b_url.startswith("http://127.0.0.1")
+                or b_url.startswith("http://localhost")
+                or "/busca?" in b_url
+                or "/autocarro/" in b_url
+            ):
                 b_url = build_real_booking_url(
                     trip.origin_city.name, trip.origin_city.state,
                     trip.destination_city.name, trip.destination_city.state,
@@ -288,6 +303,8 @@ async def search_trips(
 
             formatted_routes.append({
                 "type": "direct",
+                "is_direct": True,
+                "is_hub": False,
                 "origin": trip.origin_city.name,
                 "destination": trip.destination_city.name,
                 "departure": trip.departure.isoformat(),
@@ -304,7 +321,13 @@ async def search_trips(
             legs_data = []
             for leg in route.legs:
                 leg_url = leg.booking_url
-                if not leg_url or leg_url.startswith("http://127.0.0.1") or leg_url.startswith("http://localhost"):
+                if (
+                    not leg_url
+                    or leg_url.startswith("http://127.0.0.1")
+                    or leg_url.startswith("http://localhost")
+                    or "/busca?" in (leg_url or "")
+                    or "/autocarro/" in (leg_url or "")
+                ):
                     leg_url = build_real_booking_url(
                         leg.origin_city.name, leg.origin_city.state,
                         leg.destination_city.name, leg.destination_city.state,
@@ -344,6 +367,8 @@ async def search_trips(
 
             formatted_routes.append({
                 "type": "combined",
+                "is_direct": False,
+                "is_hub": True,
                 "origin": route.legs[0].origin_city.name,
                 "destination": route.legs[-1].destination_city.name,
                 "departure": route.legs[0].departure.isoformat(),

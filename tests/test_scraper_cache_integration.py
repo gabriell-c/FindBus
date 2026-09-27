@@ -1,3 +1,4 @@
+import asyncio
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -25,7 +26,7 @@ def make_trip():
     )
 
 
-def test_cache_integration(tmp_path):
+async def async_test_cache_integration(tmp_path):
     # Use a fresh cache for the test
     test_db = tmp_path / "integration_cache.db"
     test_cache = ScraperCache(ttl_hours=1, db_path=test_db)
@@ -40,7 +41,7 @@ def test_cache_integration(tmp_path):
     # Counter to verify how many times the underlying _search is called
     call_counter = {"count": 0}
 
-    def fake_search(self, origin, destination, travel_date):
+    async def fake_search(self, origin, destination, travel_date):
         call_counter["count"] += 1
         return [make_trip()]
 
@@ -48,11 +49,11 @@ def test_cache_integration(tmp_path):
     # Patch the concrete scraper's _search method
     with patch.object(BuserScraper, "_search", fake_search):
         # First call should miss cache and invoke fake_search
-        trips1 = scraper.search(origin, destination, travel_date)
+        trips1 = await scraper.search(origin, destination, travel_date)
         assert call_counter["count"] == 1
         assert len(trips1) == 1
         # Second call should hit cache and NOT invoke fake_search again
-        trips2 = scraper.search(origin, destination, travel_date)
+        trips2 = await scraper.search(origin, destination, travel_date)
         assert call_counter["count"] == 1  # unchanged
         assert len(trips2) == 1
         # Ensure the data returned is the same object values
@@ -60,3 +61,7 @@ def test_cache_integration(tmp_path):
 
     # Clean up
     test_cache.close()
+
+
+def test_cache_integration(tmp_path):
+    return asyncio.run(async_test_cache_integration(tmp_path))

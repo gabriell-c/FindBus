@@ -48,7 +48,7 @@ class HydraBaseScraper(ABC):
             return
         self._extractor.register_schema(name, schema)
 
-    def fetch_page(
+    async def fetch_page(
         self,
         url: str,
         timeout: int = 30,
@@ -56,7 +56,7 @@ class HydraBaseScraper(ABC):
     ) -> Optional[str]:
         """Fetch a page and return HTML content."""
         try:
-            result: ScraplingResult = self._scrapling.fetch(
+            result: ScraplingResult = await self._scrapling.fetch(
                 url, timeout=timeout, **kwargs
             )
 

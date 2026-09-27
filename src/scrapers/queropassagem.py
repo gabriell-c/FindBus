@@ -18,7 +18,7 @@ class QueroPassagemScraper(BaseScraper):
     def __init__(self):
         self.semaphore = settings.scraping.max_concurrent_requests
 
-    def _search(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+    async def _search(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
         import urllib.request
         import urllib.parse
 

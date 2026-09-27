@@ -61,6 +61,7 @@ interface ConnectionInfo {
 
 interface Trip {
   id?: string;
+  type?: string;
   is_direct?: boolean;
   is_hub?: boolean;
   bus_company: string;
@@ -104,38 +105,71 @@ const formatDuration = (minutes: number) => {
   return `${hours}h ${mins}min`;
 };
 
-const generateBookingUrl = (source: string, origin: string, destination: string): string => {
-  const orig = origin.toLowerCase().replace(/'/g, '').replace(/\s+/g, '-');
-  const dest = destination.toLowerCase().replace(/'/g, '').replace(/\s+/g, '-');
-  const today = new Date();
-  const tomorrow = new Date(today);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const dateStr = `${tomorrow.getDate().toString().padStart(2, '0')}/${(tomorrow.getMonth() + 1).toString().padStart(2, '0')}/${tomorrow.getFullYear()}`;
+const slugifyCity = (value: string): string => {
+  return value
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/'/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/\/+/g, '-');
+};
 
-  switch (source) {
-    case 'buser':
-      return `https://www.buser.com.br/busca?from=${orig}&to=${dest}&date=${dateStr}`;
-    case 'clickbus':
-      return `https://www.clickbus.com.br/autocarro/${orig}-para-${dest}?data=${dateStr}`;
-    case 'flixbus':
-      return `https://www.flixbus.com.br/busca?from=${orig}&to=${dest}&date=${dateStr}`;
-    default:
-      return `https://www.${source}.com.br`;
+const generateBookingUrl = (
+  source: string,
+  origin: string,
+  destination: string,
+  travelDate?: string
+): string => {
+  const orig = slugifyCity(origin);
+  const dest = slugifyCity(destination);
+  let dateStr = '';
+  if (travelDate) {
+    dateStr = travelDate.includes('T') ? travelDate.slice(0, 10) : travelDate;
+  } else {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    dateStr = d.toISOString().slice(0, 10);
   }
+
+  const src = (source || '').toLowerCase();
+  if (src.includes('buser')) {
+    return `https://www.buser.com.br/onibus/${orig}/${dest}?data=${dateStr}`;
+  }
+  if (src.includes('flixbus')) {
+    return `https://www.flixbus.com.br/onibus/${orig}/${dest}?data=${dateStr}`;
+  }
+  return `https://www.clickbus.com.br/onibus/${orig}/${dest}?data=${dateStr}`;
 };
 
 export const ResultCard = ({ trip }: { trip: Trip }) => {
   const [open, setOpen] = useState(false);
 
   const price = trip.price_brl ?? trip.total_price ?? 0;
-  const isDirect = trip.is_direct ?? !trip.is_hub;
+  const hasConnectionLegs = (trip.legs?.length ?? 0) > 1;
+  const isDirect =
+    trip.type === 'direct' ||
+    trip.is_direct === true ||
+    (!hasConnectionLegs && trip.type !== 'combined' && !trip.is_hub && !trip.connection);
   const savings = trip.savings_brl ?? 0;
   const savingsPercent = trip.savings_pct ?? 0;
   const duration = trip.duration_minutes ?? 0;
+  const travelDate = trip.departure?.slice(0, 10);
 
-  // Get the first leg's booking URL as the main link
+  const bookingUrlFor = (source?: string, origin?: string, destination?: string, existing?: string) => {
+    if (existing && existing.includes('/onibus/') && !existing.includes('/busca?')) {
+      return existing;
+    }
+    return generateBookingUrl(source || '', origin || '', destination || '', travelDate);
+  };
+
   const mainLeg = trip.legs?.[0];
-  const bookingUrl = trip.booking_url || mainLeg?.booking_url || generateBookingUrl(trip.source || '', trip.origin || '', trip.destination || '');
+  const bookingUrl = bookingUrlFor(
+    trip.source || mainLeg?.source,
+    trip.origin || mainLeg?.origin,
+    trip.destination || mainLeg?.destination,
+    trip.booking_url
+  );
 
   return (
     <div data-testid="result-card" className="result-card group relative bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:shadow-xl hover:border-indigo-300 transition-all duration-300 hover:-translate-y-1">
@@ -167,7 +201,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                 ? 'ESTIMATIVA (REFERÊNCIA)'
                 : isDirect
                 ? 'DIRETO'
-                : `CONEXÃO VIA ${trip.connection?.hub_city?.toUpperCase() || 'ESCALA'}`}
+                : `CONEXÃO VIA ${(trip.connection?.hub_city || trip.legs?.[0]?.destination || 'ESCALA').toUpperCase()}`}
             </span>
             {trip.source && (
               <span className="px-2 py-1 bg-slate-100 text-slate-600 rounded-full text-[10px] font-medium">
@@ -295,7 +329,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
             {trip.legs.map((leg, i) => (
               <a
                 key={i}
-                href={leg.booking_url || bookingUrl}
+                href={bookingUrlFor(leg.source, leg.origin, leg.destination, leg.booking_url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex-1 py-2 px-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl font-bold text-xs hover:from-indigo-700 hover:to-purple-700 transition-all duration-200 flex items-center justify-center gap-1 shadow-sm hover:shadow-md text-center"
@@ -411,7 +445,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                         Vendido por: <strong className="text-slate-700 capitalize">{leg.source || 'Empresa'}</strong>
                       </span>
                       <a
-                        href={leg.booking_url || bookingUrl}
+                        href={bookingUrlFor(leg.source, leg.origin, leg.destination, leg.booking_url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:from-emerald-700 hover:to-teal-700 rounded-lg text-xs font-bold transition-all duration-200 shadow-sm hover:shadow active:scale-95"
@@ -468,7 +502,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               <button
                 onClick={() => {
                   trip.legs.forEach((leg) => {
-                    const url = leg.booking_url || bookingUrl;
+                    const url = bookingUrlFor(leg.source, leg.origin, leg.destination, leg.booking_url);
                     if (url) window.open(url, '_blank');
                   });
                 }}

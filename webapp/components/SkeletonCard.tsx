@@ -1,23 +1,59 @@
-import React from 'react';
+/**
+ * SkeletonCard - Componente de loading com animação shimmer
+ * Substitui o indicador de carregamento genérico por cards skeleton
+ * no formato dos ResultCards.
+ */
+import React, { useEffect, useState } from 'react'
 
-export const SkeletonCard: React.FC = () => {
+const SKELETON_STEPS = 3
+
+function SkeletonPulse() {
+  const [step, setStep] = useState(0)
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setStep(s => (s + 1) % SKELETON_STEPS)
+    }, 600)
+    return () => clearInterval(interval)
+  }, [])
+
+  const opacity = step === 0 ? 0.3 : step === 1 ? 0.6 : 0.3
+  return <span className="block rounded-md bg-zinc-200 dark:bg-zinc-700 animate-pulse" style={{ opacity }} />
+}
+
+export default function SkeletonCard() {
   return (
-    <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-100 animate-pulse">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-4 border-b border-slate-100">
-        <div className="space-y-2 flex-1">
-          <div className="h-5 bg-slate-200 rounded w-1/3"></div>
-          <div className="h-4 bg-slate-100 rounded w-1/4"></div>
+    <div className="rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white/70 dark:bg-zinc-90/70 p-5">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-3">
+          <SkeletonPulse />
+          <div className="space-y-2">
+            <SkeletonPulse />
+            <SkeletonPulse />
+          </div>
         </div>
-        <div className="h-8 bg-slate-200 rounded-xl w-28"></div>
+        <SkeletonPulse />
       </div>
-      <div className="py-4 space-y-3">
-        <div className="h-4 bg-slate-100 rounded w-full"></div>
-        <div className="h-4 bg-slate-100 rounded w-2/3"></div>
+
+      {/* Route info */}
+      <div className="space-y-3 mb-4">
+        <div className="flex items-center gap-2">
+          <SkeletonPulse />
+          <SkeletonPulse />
+          <SkeletonPulse />
+        </div>
+        <div className="flex items-center gap-2">
+          <SkeletonPulse />
+          <SkeletonPulse />
+        </div>
       </div>
-      <div className="pt-4 flex justify-between items-center border-t border-slate-100">
-        <div className="h-6 bg-slate-200 rounded w-24"></div>
-        <div className="h-10 bg-slate-200 rounded-xl w-32"></div>
+
+      {/* Price & CTA */}
+      <div className="flex items-center justify-between pt-4 border-t border-zinc-100 dark:border-zinc-800">
+        <SkeletonPulse />
+        <SkeletonPulse />
       </div>
     </div>
-  );
-};
+  )
+}

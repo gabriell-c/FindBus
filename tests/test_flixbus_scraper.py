@@ -1,13 +1,13 @@
 """
-Tests for FlixBusScraper using Playwright (browser automation).
-Nota: FlixBus redireciona para Booking.com, então o scraper retorna 0 trechos.
+Tests for FlixBusScraper using Camoufox (browser automation).
+FlixBus uses a SPA that opens results in shop.flixbus.com.br.
 """
 import asyncio
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, AsyncMock, patch
 from datetime import date, timedelta
 from src.core.models import City
-from src.scrapers.flixbus import FlixBusScraper
+from src.scrapers.flixbus import FlixBusScraper, parse_flixbus_html
 
 
 def make_city(name: str, state: str, slug: str = None) -> City:
@@ -24,154 +24,183 @@ def make_city(name: str, state: str, slug: str = None) -> City:
     )
 
 
-class _SyncContextManager:
-    """Helper to make any object behave as a sync context manager."""
-    def __init__(self, value):
-        self.value = value
+def _run_async(coro):
+    """Helper para rodar coroutine em testes síncronos."""
+    return asyncio.run(coro)
 
-    def __enter__(self):
-        return self.value
 
-    def __exit__(self, exc_type, exc, tb):
+def _create_mock_fox(html: str, current_url: str = "https://shop.flixbus.com.br/search"):
+    """Cria um mock do AsyncCamoufox para testes."""
+    mock_page = MagicMock()
+    mock_page.url = current_url
+    mock_page.content = AsyncMock(return_value=html)
+
+    async def mock_goto(url, **kwargs):
         pass
 
+    async def mock_wait_for_timeout(ms):
+        pass
 
-def _mock_playwright_sync(html: str = "<html><body></body></html>"):
-    """Build mock objects that mimic Playwright's sync API."""
-    mock_page = MagicMock()
-    mock_page.goto = MagicMock(return_value=None)
-    mock_page.wait_for_timeout = MagicMock(return_value=None)
-    mock_page.evaluate = MagicMock(return_value=[])
-    mock_page.query_selector = MagicMock(return_value=None)
-    mock_page.query_selector_all = MagicMock(return_value=[])
+    async def mock_click():
+        pass
 
-    class MockLocator:
-        def __init__(self, count=0):
-            self._count = count
-        def count(self):
-            return self._count
-        def is_disabled(self):
-            return False
-        def click(self):
-            pass
-        def fill(self, *args, **kwargs):
-            pass
-        @property
-        def first(self):
-            return self
+    async def mock_type(text):
+        pass
 
-    mock_page.locator = MagicMock(side_effect=lambda *args, **kwargs: MockLocator())
-    mock_page.on = MagicMock()
+    async def mock_fill(text):
+        pass
 
-    mock_browser = MagicMock()
-    mock_browser.new_page = MagicMock(return_value=mock_page)
-    mock_browser.close = MagicMock(return_value=None)
+    async def mock_query_selector(sel):
+        m = MagicMock()
+        m.click = mock_click
+        m.type = mock_type
+        m.fill = mock_fill
+        return m
 
-    mock_context = MagicMock()
-    mock_context.set_extra_http_headers = MagicMock(return_value=None)
-    mock_page.context = mock_context
+    mock_page.goto = mock_goto
+    mock_page.wait_for_timeout = mock_wait_for_timeout
+    mock_page.click = mock_click
+    mock_page.type = mock_type
+    mock_page.fill = mock_fill
+    mock_page.query_selector = mock_query_selector
 
-    class MockPlaywrightManager:
-        class Chromium:
-            def __init__(self, browser):
-                self._browser = browser
-            def launch(self, **kwargs):
-                return self._browser
+    mock_fox = MagicMock()
+    mock_fox.new_page = AsyncMock(return_value=mock_page)
 
-        def __init__(self, browser):
-            self._browser = browser
-            self.chromium = self.Chromium(browser)
+    async def mock_start():
+        return mock_fox
 
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            pass
+    async def mock_close():
+        pass
 
-    def sync_playwright_mock():
-        return _SyncContextManager(MockPlaywrightManager(mock_browser))
+    mock_fox.start = mock_start
+    mock_fox.close = mock_close
 
-    return sync_playwright_mock, mock_browser, mock_page
+    return mock_fox
 
 
 class TestFlixBusScraper(unittest.TestCase):
-
     def setUp(self):
-        self.origin = make_city("Ribeirao Preto", "SP", "ribeirao-preto")
-        self.destination = make_city("Curitiba", "PR", "curitiba")
-        self.travel_date = date.today() + timedelta(days=1)
         self.scraper = FlixBusScraper()
-
-    def test_fetch_and_parse_success(self):
-        """FlixBus redireciona para Booking.com, então retorna 0 trechos."""
-        sample_html = """
-        <!DOCTYPE html>
-        <html>
-        <head><title>FlixBus</title></head>
-        <body>
-            <div class='trip-item'>
-                <span class='departure-time'>06:00</span>
-                <span class='arrival-time'>10:30</span>
-                <span class='price'>R$ 150,00</span>
-            </div>
-            <div class='trip-item'>
-                <span class='departure-time'>08:15</span>
-                <span class='arrival-time'>12:45</span>
-                <span class='price'>R$ 160,00</span>
-            </div>
-        </body>
-        </html>
-        """
-        mock_sync_playwright, mock_browser, mock_page = _mock_playwright_sync(sample_html)
-
-        with patch('src.scrapers.flixbus.sync_playwright', mock_sync_playwright):
-            trips = asyncio.run(self.scraper._search(self.origin, self.destination, self.travel_date))
-
-        # FlixBus redireciona para Booking.com, não retorna dados reais
-        self.assertEqual(len(trips), 0)
-
-    def test_http_429_raises(self):
-        mock_sync_playwright, _, _ = _mock_playwright_sync("<html><body>Error 429</body></html>")
-        with patch('src.scrapers.flixbus.sync_playwright', mock_sync_playwright):
-            trips = asyncio.run(self.scraper._search(self.origin, self.destination, self.travel_date))
-        self.assertEqual(len(trips), 0)
-
-    def test_parse_price_format(self):
-        """FlixBus não retorna dados parseáveis devido ao redirecionamento."""
-        sample_html = """
-        <html><body><div class='trip-item'><span class='price'>R$ 99,90</span></div>
-        <div class='trip-item'><span class='price'>R$ 250,00</span></div>
-        </body></html>
-        """
-        mock_sync_playwright, _, _ = _mock_playwright_sync(sample_html)
-        with patch('src.scrapers.flixbus.sync_playwright', mock_sync_playwright):
-            trips = asyncio.run(self.scraper._search(self.origin, self.destination, self.travel_date))
-        # FlixBus redireciona, então retorna 0
-        self.assertEqual(len(trips), 0)
-
-    def test_404_page_returns_empty(self):
-        mock_sync_playwright, _, _ = _mock_playwright_sync("<html><body>Page not found</body></html>")
-        with patch('src.scrapers.flixbus.sync_playwright', mock_sync_playwright):
-            trips = asyncio.run(self.scraper._search(self.origin, self.destination, self.travel_date))
-        self.assertEqual(len(trips), 0)
-
-    def test_no_matching_price_returns_empty(self):
-        sample_html = "<html><body><div class='trip-item'><span>No price here</span></div></body></html>"
-        mock_sync_playwright, _, _ = _mock_playwright_sync(sample_html)
-        with patch('src.scrapers.flixbus.sync_playwright', mock_sync_playwright):
-            trips = asyncio.run(self.scraper._search(self.origin, self.destination, self.travel_date))
-        self.assertEqual(len(trips), 0)
+        self.origin = make_city("São Paulo", "SP", "sao-paulo-sp")
+        self.destination = make_city("Uberlândia", "MG", "uberlandia-mg")
+        self.travel_date = date.today() + timedelta(days=7)
 
     def test_default_company(self):
-        """FlixBus redireciona para Booking.com, não retorna dados."""
+        """FlixBus uses FlixBus as company name."""
         sample_html = """
-        <html><body><div class='trip-item'><span class='price'>R$ 200,00</span></div>
-        </body></html>
+        <html>
+        <li data-e2e="search-result-item">
+            <div data-e2e="search-result-departure-time"><time datetime="2026-10-05T06:50:00Z">06:50</time></div>
+            <div data-e2e="search-result-arrival-time"><time datetime="2026-10-05T09:20:00Z">09:20</time></div>
+            <span data-e2e="search-result-prices">R$ 144,99</span>
+        </li>
+        </html>
         """
-        mock_sync_playwright, _, _ = _mock_playwright_sync(sample_html)
-        with patch('src.scrapers.flixbus.sync_playwright', mock_sync_playwright):
-            trips = asyncio.run(self.scraper._search(self.origin, self.destination, self.travel_date))
-        # FlixBus redireciona, então retorna 0
+        trips = parse_flixbus_html(sample_html, self.origin, self.destination, self.travel_date)
+        self.assertEqual(len(trips), 1)
+        self.assertEqual(trips[0].bus_company, "FlixBus")
+
+    def test_parse_price_format(self):
+        """Test parsing price formats."""
+        sample_html = """
+        <html>
+        <li data-e2e="search-result-item">
+            <div data-e2e="search-result-departure-time"><time datetime="2026-10-05T03:50:00Z">03:50</time></div>
+            <div data-e2e="search-result-arrival-time"><time datetime="2026-10-05T06:20:00Z">06:20</time></div>
+            <span data-e2e="search-result-prices">R$&nbsp;144<sup>,99</sup></span>
+        </li>
+        </html>
+        """
+        trips = parse_flixbus_html(sample_html, self.origin, self.destination, self.travel_date)
+        self.assertEqual(len(trips), 1)
+        self.assertEqual(trips[0].price_brl, 144.99)
+
+    @patch('camoufox.async_api.AsyncCamoufox')
+    def test_http_429_raises(self, MockCamoufox):
+        """Test HTTP 429 handling returns empty."""
+        mock_fox = _create_mock_fox("<html><body>429 Too Many Requests</body></html>")
+        MockCamoufox.return_value = mock_fox
+        trips = _run_async(self.scraper._search(self.origin, self.destination, self.travel_date))
         self.assertEqual(len(trips), 0)
+
+    @patch('camoufox.async_api.AsyncCamoufox')
+    def test_404_page_returns_empty(self, MockCamoufox):
+        """Test 404 page returns empty."""
+        mock_fox = _create_mock_fox("<html><body>Error 404</body></html>")
+        MockCamoufox.return_value = mock_fox
+        trips = _run_async(self.scraper._search(self.origin, self.destination, self.travel_date))
+        self.assertEqual(len(trips), 0)
+
+    @patch('camoufox.async_api.AsyncCamoufox')
+    def test_no_matching_price_returns_empty(self, MockCamoufox):
+        sample_html = """
+        <html>
+        <li data-e2e="search-result-item">
+            <div data-e2e="search-result-departure-time"><time datetime="2026-10-05T03:50:00Z">03:50</time></div>
+            <div data-e2e="search-result-arrival-time"><time datetime="2026-10-05T06:20:00Z">06:20</time></div>
+            <span>No price here</span>
+        </li>
+        </html>
+        """
+        mock_fox = _create_mock_fox(sample_html)
+        MockCamoufox.return_value = mock_fox
+        trips = _run_async(self.scraper._search(self.origin, self.destination, self.travel_date))
+        self.assertEqual(len(trips), 0)
+
+
+class TestFlixBusParser(unittest.TestCase):
+    """Testes unitários para parse_flixbus_html."""
+
+    def _make_cities(self):
+        origin = make_city("São Paulo", "SP", "sao-paulo-sp")
+        destination = make_city("Uberlândia", "MG", "uberlandia-mg")
+        travel_date = date.today() + timedelta(days=7)
+        return origin, destination, travel_date
+
+    def test_parse_empty_html(self):
+        origin, destination, travel_date = self._make_cities()
+        trips = parse_flixbus_html("<html></html>", origin, destination, travel_date)
+        self.assertEqual(len(trips), 0)
+
+    def test_parse_multiple_trips(self):
+        origin, destination, travel_date = self._make_cities()
+        sample_html = """
+        <html>
+        <li data-e2e="search-result-item">
+            <div data-e2e="search-result-departure-time"><time datetime="2026-10-05T03:50:00Z">03:50</time></div>
+            <div data-e2e="search-result-arrival-time"><time datetime="2026-10-05T06:20:00Z">06:20</time></div>
+            <span data-e2e="search-result-prices">R$ 144,99</span>
+        </li>
+        <li data-e2e="search-result-item">
+            <div data-e2e="search-result-departure-time"><time datetime="2026-10-05T08:00:00Z">08:00</time></div>
+            <div data-e2e="search-result-arrival-time"><time datetime="2026-10-05T11:30:00Z">11:30</time></div>
+            <span data-e2e="search-result-prices">R$ 129,99</span>
+        </li>
+        </html>
+        """
+        trips = parse_flixbus_html(sample_html, origin, destination, travel_date)
+        self.assertEqual(len(trips), 2)
+        self.assertEqual(trips[0].price_brl, 144.99)
+        self.assertEqual(trips[1].price_brl, 129.99)
+
+    def test_parse_missing_data_skips(self):
+        """Cards sem preço ou horário são ignorados."""
+        origin, destination, travel_date = self._make_cities()
+        sample_html = """
+        <html>
+        <li data-e2e="search-result-item">
+            <div data-e2e="search-result-departure-time"><time datetime="2026-10-05T03:50:00Z">03:50</time></div>
+            <div data-e2e="search-result-arrival-time"><time datetime="2026-10-05T06:20:00Z">06:20</time></div>
+            <span data-e2e="search-result-prices">R$ 144,99</span>
+        </li>
+        <li data-e2e="search-result-item">
+            <div>Sem horário</div>
+        </li>
+        </html>
+        """
+        trips = parse_flixbus_html(sample_html, origin, destination, travel_date)
+        self.assertEqual(len(trips), 1)
 
 
 if __name__ == "__main__":

@@ -1,155 +1,183 @@
-"""DeOnibus scraper - browser-based with Hydra architecture."""
+"""DeOnibus scraper - Camoufox no DOM real, sem fallback mentiroso."""
+from __future__ import annotations
+
 import logging
-import asyncio
 import re
-from datetime import datetime, date
-from typing import List, Optional, Dict, Any
+from datetime import date, datetime, timedelta
+from typing import List, Optional
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
+from src.scrapers.utils.slugify import slugify_city
 from src.config import settings
 
 log = logging.getLogger(__name__)
 
+_TRIP_SELECTOR = 'li[itemtype="https://schema.org/BusTrip"], li[data-gtm-travel-price]'
+
+
+def deonibus_city_slug(city: City) -> str:
+    """Slug DeOnibus: 'sao-paulo-sp', 'ribeirao-preto-sp'."""
+    if city.slug_deonibus:
+        return city.slug_deonibus
+    base = slugify_city(city.name)
+    state = (city.state or "").lower()
+    if state and not base.endswith(f"-{state}"):
+        return f"{base}-{state}"
+    return base
+
+
+def build_deonibus_url(origin: City, destination: City, travel_date: date) -> str:
+    """https://deonibus.com/passagens-de-onibus/{origem}-{uf}-para-{destino}-{uf}?departureDate=DD/MM/YYYY"""
+    orig = deonibus_city_slug(origin)
+    dest = deonibus_city_slug(destination)
+    date_str = travel_date.strftime("%d/%m/%Y")
+    return (
+        f"https://deonibus.com/passagens-de-onibus/{orig}-para-{dest}"
+        f"?departureDate={date_str}"
+    )
+
+
+def _parse_price(raw: Optional[str]) -> Optional[float]:
+    if raw is None:
+        return None
+    text = str(raw).strip().replace("R$", "").replace(" ", "")
+    if "," in text and "." in text:
+        text = text.replace(".", "").replace(",", ".")
+    elif "," in text:
+        text = text.replace(",", ".")
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    if value <= 0:
+        return None
+    return value
+
+
+def _parse_departure(raw: Optional[str]) -> Optional[datetime]:
+    if not raw:
+        return None
+    text = raw.strip().replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _parse_arrival(departure: datetime, arrival_hhmm: Optional[str], next_day: bool) -> datetime:
+    if not arrival_hhmm:
+        return departure + timedelta(hours=4)
+    match = re.search(r"(\d{1,2}):(\d{2})", arrival_hhmm)
+    if not match:
+        return departure + timedelta(hours=4)
+    hour, minute = int(match.group(1)), int(match.group(2))
+    arrival = departure.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if next_day or arrival <= departure:
+        arrival += timedelta(days=1)
+    return arrival
+
+
+def parse_deonibus_html(html: str) -> List[dict]:
+    """Extrai trechos reais dos cards schema.org / data-gtm-* (sem inventar dado)."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    trips: List[dict] = []
+    seen_ids: set[str] = set()
+
+    for li in soup.select(_TRIP_SELECTOR):
+        trip_id = li.get("data-gtm-travel-id") or ""
+        if trip_id and trip_id in seen_ids:
+            continue
+        if trip_id:
+            seen_ids.add(trip_id)
+
+        price = _parse_price(li.get("data-gtm-travel-price"))
+        if price is None:
+            price_el = li.select_one('[itemprop="price"]')
+            price = _parse_price(price_el.get_text() if price_el else None)
+        if price is None:
+            continue
+
+        departure = _parse_departure(li.get("data-gtm-travel-date"))
+        if departure is None:
+            continue
+
+        arrival_el = li.select_one('[itemprop="arrivalTime"]')
+        arrival_text = arrival_el.get_text(" ", strip=True) if arrival_el else None
+        next_day = bool(arrival_el and arrival_el.select_one('[class*="jss95"]'))
+        if arrival_text and "+" in arrival_text:
+            next_day = True
+
+        company = (li.get("data-gtm-travel-brand") or "").strip()
+        if not company:
+            provider = li.select_one('[itemprop="Provider"]')
+            company = (provider.get("content") if provider else None) or "DeOnibus"
+
+        trips.append({
+            "departure": departure,
+            "arrival": _parse_arrival(departure, arrival_text, next_day),
+            "price": price,
+            "company": company,
+            "bus_type": (li.get("data-gtm-travel-variant") or None),
+        })
+
+    return trips
+
 
 class DeOnibusScraper(BaseScraper):
-    """Scraper para o site DeOnibus usando Hydra (Camoufox + Scrapling + Crawl4AI)."""
+    """Scraper DeOnibus: Camoufox abre a URL de resultados e lê os cards."""
+
     source_name: str = "deonibus"
 
     def __init__(self):
         self.semaphore = settings.scraping.max_concurrent_requests
-        self._hydra = None
-
-    async def _get_hydra(self):
-        """Get or initialize Hydra instance."""
-        if self._hydra is None:
-            from src.scrapers.hydra import HydraBaseScraper
-
-            class _DeOnibusHydra(HydraBaseScraper):
-                def __init__(self):
-                    super().__init__("DeOnibus", headless=True)
-
-                def _register_schemas(self):
-                    from src.scrapers.hydra import ExtractorSchema
-                    self.register_schema("trips", ExtractorSchema(
-                        name="deonibus_trips",
-                        css_selector=".bus-route, .trip-item, [class*='trip'], [class*='route']",
-                        attributes=["data-price", "data-departure", "data-arrival", "class"],
-                        multiple=True,
-                    ))
-                    self.register_schema("prices", ExtractorSchema(
-                        name="deonibus_prices",
-                        css_selector="[class*='price'], .price, [data-price]",
-                        attributes=["data-price", "class"],
-                        multiple=True,
-                    ))
-
-                async def search(self, origin: str, destination: str, date_str: str) -> List[Dict[str, Any]]:
-                    # Build DeOnibus search URL
-                    origin_slug = origin.lower().replace(" ", "-")
-                    dest_slug = destination.lower().replace(" ", "-")
-                    url = f"https://www.deonibus.com.br/bus/{origin_slug}/{dest_slug}/{date_str}"
-
-                    html = self.fetch_page(url)
-                    if not html:
-                        return []
-
-                    # Try CSS extraction
-                    trips = await self.extract_data(html, "trips")
-                    if trips:
-                        return trips
-
-                    # Fallback to regex extraction
-                    return await self._extract_regex(html, origin, destination, date_str)
-
-                async def _extract_regex(self, html: str, origin: str, destination: str, date_str: str) -> List[Dict[str, Any]]:
-                    """Fallback regex extraction."""
-                    trips = []
-                    # Try to find price patterns
-                    price_pattern = r'R\$\s*([\d,]+\.?\d*)'
-                    prices = re.findall(price_pattern, html)
-
-                    # Try to find departure/arrival times
-                    time_pattern = r'(\d{1,2}:\d{2})'
-                    times = re.findall(time_pattern, html)
-
-                    for i, price_str in enumerate(prices[:10]):
-                        price = float(price_str.replace(".", "").replace(",", "."))
-                        dep_time = times[i * 2] if i * 2 < len(times) else "06:00"
-                        arr_time = times[i * 2 + 1] if i * 2 + 1 < len(times) else "14:00"
-
-                        try:
-                            dep = datetime.strptime(f"{date_str} {dep_time}", "%Y-%m-%d %H:%M")
-                            arr = datetime.strptime(f"{date_str} {arr_time}", "%Y-%m-%d %H:%M")
-                        except ValueError:
-                            continue
-
-                        trips.append({
-                            "departure": dep,
-                            "arrival": arr,
-                            "price_brl": price,
-                            "bus_company": "DeOnibus",
-                        })
-                    return trips
-
-            self._hydra = _DeOnibusHydra()
-            await self._hydra.initialize()
-        return self._hydra
 
     def _build_search_url(self, origin: City, destination: City, travel_date: date) -> str:
-        origin_slug = origin.slug_deonibus or origin.slug_clickbus or origin.name.lower().replace(" ", "-")
-        dest_slug = destination.slug_deonibus or destination.slug_clickbus or destination.name.lower().replace(" ", "-")
-        date_str = travel_date.isoformat()
-        return f"https://www.deonibus.com.br/bus/{origin_slug}/{dest_slug}/{date_str}"
+        return build_deonibus_url(origin, destination, travel_date)
 
-    async def _search_async(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
-        """Async search implementation."""
-        hydra = await self._get_hydra()
-        url = self._build_search_url(origin, destination, travel_date)
+    async def _fetch_html(self, url: str) -> str:
+        """Chromium toma 403 no DeOnibus. Camoufox (Firefox stealth) passa."""
+        from camoufox.async_api import AsyncCamoufox
 
+        fox = await AsyncCamoufox(headless=True).start()
         try:
-            trips_data = await asyncio.wait_for(
-                hydra.search(origin.name, destination.name, travel_date.isoformat()),
-                timeout=settings.scraping.timeout_seconds
-            )
-        except asyncio.TimeoutError:
-            log.warning(f"DeOnibus timeout for {origin.name} -> {destination.name}")
-            return []
-        except Exception as e:
-            log.warning(f"DeOnibus error: {e}")
-            return []
-
-        trips = []
-        for trip in trips_data:
+            page = await fox.new_page()
+            await page.goto(url, wait_until="domcontentloaded", timeout=30000)
             try:
-                dep = trip.get("departure")
-                arr = trip.get("arrival")
-                if isinstance(dep, str):
-                    dep = datetime.fromisoformat(dep)
-                if isinstance(arr, str):
-                    arr = datetime.fromisoformat(arr)
-
-                trips.append(TripSegment(
-                    origin_city=origin,
-                    destination_city=destination,
-                    departure=dep,
-                    arrival=arr,
-                    price_brl=trip.get("price_brl", 0.0),
-                    bus_company=trip.get("bus_company", "DeOnibus"),
-                    source=self.source_name,
-                ))
-            except (ValueError, TypeError) as e:
-                log.debug(f"DeOnibus skip invalid trip: {e}")
-                continue
-
-        return trips
+                await page.wait_for_selector(_TRIP_SELECTOR, timeout=25000)
+            except Exception as e:
+                log.warning(f"DeOnibus: cards não apareceram em {url}: {e}")
+            await page.wait_for_timeout(1500)
+            return await page.content()
+        finally:
+            await fox.close()
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
-        """Async search implementation."""
-        return await self._search_async(origin, destination, travel_date)
+        url = self._build_search_url(origin, destination, travel_date)
+        log.info(f"DeOnibus: acessando {url}")
 
-    async def close(self):
-        """Cleanup resources."""
-        if self._hydra:
-            await self._hydra.close()
-            self._hydra = None
+        try:
+            html = await self._fetch_html(url)
+        except Exception as e:
+            log.error(f"DeOnibus: erro Camoufox: {e}")
+            return []
+
+        raw_trips = parse_deonibus_html(html)
+        log.info(f"DeOnibus: {len(raw_trips)} trechos extraídos de {origin.name} -> {destination.name}")
+
+        trips: List[TripSegment] = []
+        for item in raw_trips:
+            trips.append(TripSegment(
+                origin_city=origin,
+                destination_city=destination,
+                departure=item["departure"],
+                arrival=item["arrival"],
+                price_brl=round(float(item["price"]), 2),
+                bus_company=item["company"],
+                source=self.source_name,
+                bus_type=item.get("bus_type"),
+                booking_url=url,
+            ))
+        return trips

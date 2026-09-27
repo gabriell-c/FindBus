@@ -3,7 +3,7 @@ import type { NextPage } from 'next';
 import { Input } from '../components/Input';
 import { Button } from '../components/Button';
 import { ResultCard } from '../components/ResultCard';
-import { SkeletonCard } from '../components/SkeletonCard';
+import SkeletonCard from '../components/SkeletonCard';
 import { DateGrid } from '../components/DateGrid';
 
 const MapPin = ({ size = 18 }: { size?: number }) => (
@@ -84,13 +84,18 @@ export default function Home() {
     const targetSort = sortOverride ?? sort;
     const targetCompany = companyFilterOverride ?? companyFilter;
 
-    setLoading(true);
+    const isFirstPage = targetPage === 1;
+
+    if (isFirstPage) {
+      setLoading(true);
+    }
+
     setError(null);
     setPage(targetPage);
     setSort(targetSort);
     setCompanyFilter(targetCompany);
 
-    if (pageOverride !== undefined) {
+    if (isFirstPage) {
       window.scrollTo({ top: 400, behavior: 'smooth' });
     }
 
