@@ -191,6 +191,8 @@ export function CityInput({
             top: portalRect.bottom,
             width: portalRect.width,
           }}
+          // Previne que o handleClickOutside feche o dropdown ao clicar nas sugestões
+          onMouseDown={(e) => e.stopPropagation()}
         >
           <div className="max-h-64 overflow-y-auto">
             {suggestions.length > 0 ? (
