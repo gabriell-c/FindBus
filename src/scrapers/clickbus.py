@@ -47,7 +47,12 @@ def build_clickbus_url(origin: City, destination: City, travel_date: date) -> Op
 # ── Parser de API (mantido para fallback) ──────────────────────────────────
 
 def parse_clickbus_api(data: dict) -> List[dict]:
-    """Extrai trechos da resposta da API v6 do ClickBus."""
+    """Extrai trechos da resposta da API v6 do ClickBus.
+
+    Para trips `one_stop` (com escala), combina as partes em um único trecho
+    usando a saída da primeira parte e a chegada da última parte.
+    Os horários vêm em UTC e precisam ser convertidos para BRT (UTC-3).
+    """
     trips_json: List[dict] = data.get("trips", [])
     results: List[dict] = []
     seen: set[tuple] = set()
@@ -57,34 +62,38 @@ def parse_clickbus_api(data: dict) -> List[dict]:
         if trip_price is None or trip_price <= 0:
             continue
         trip_type = trip.get("type", "direct")
+        parts = trip.get("parts", [])
+        if not parts:
+            continue
 
-        for part in trip.get("parts", []):
-            dep_time = (part.get("departure") or {}).get("time", "")
-            arr_time = (part.get("arrival") or {}).get("time", "")
-            if not dep_time or not arr_time:
-                continue
+        # Pegamos dados da primeira parte (empresa e tipo de classe)
+        first = parts[0]
+        company = (first.get("travelCompany") or {}).get("name", "ClickBus")
+        bus_type = (first.get("serviceClass") or {}).get("name")
 
-            company = (part.get("travelCompany") or {}).get("name", "ClickBus")
-            bus_type = (part.get("serviceClass") or {}).get("name")
-            part_price = part.get("price") or trip_price
+        # Combina todas as partes em um único trecho
+        dep_time = (first.get("departure") or {}).get("time", "")
+        arr_time = (parts[-1].get("arrival") or {}).get("time", "")
+        if not dep_time or not arr_time:
+            continue
 
-            dep_hhmm = dep_time[:5]
-            arr_hhmm = arr_time[:5]
+        dep_hhmm = dep_time[:5]
+        arr_hhmm = arr_time[:5]
 
-            key = (company, dep_hhmm, arr_hhmm, part_price, bus_type, trip_type)
-            if key in seen:
-                continue
-            seen.add(key)
+        key = (company, dep_hhmm, arr_hhmm, trip_price, bus_type, trip_type)
+        if key in seen:
+            continue
+        seen.add(key)
 
-            results.append({
-                "departure": dep_hhmm,
-                "arrival": arr_hhmm,
-                "price": float(part_price),
-                "company": company.strip() if company else "ClickBus",
-                "bus_type": bus_type,
-                "trip_type": trip_type,
-                "booking_url": _BOOKING_BASE,
-            })
+        results.append({
+            "departure": dep_hhmm,
+            "arrival": arr_hhmm,
+            "price": float(trip_price),
+            "company": company.strip() if company else "ClickBus",
+            "bus_type": bus_type,
+            "trip_type": trip_type,
+            "booking_url": _BOOKING_BASE,
+        })
 
     return results
 
@@ -180,7 +189,7 @@ def parse_clickbus_html(html: str) -> List[dict]:
         try:
             dep = datetime.fromisoformat(dep_dt_str)
             arr = datetime.fromisoformat(arr_dt_str)
-            # ClickBus usa UTC+0 nas datetimes — converte para UTC-3 (Brasil)
+            # Horários já vêm em BRT (UTC-3) no HTML da API
             dep = dep.replace(tzinfo=None)
             arr = arr.replace(tzinfo=None)
             if arr <= dep:

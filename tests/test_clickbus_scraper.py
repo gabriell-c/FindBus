@@ -165,6 +165,7 @@ class TestClickBusHTMLParser(unittest.TestCase):
     def test_parse_html_times(self):
         trips = parse_clickbus_html(SAMPLE_HTML)
         deps = {t["departure"] for t in trips}
+        # Horários do HTML já vêm em BRT (sem conversão)
         self.assertIn("18:10", deps)
         self.assertIn("06:00", deps)
 
@@ -187,27 +188,24 @@ class TestClickBusAPIParser(unittest.TestCase):
 
     def test_parse_real_api_response(self):
         results = parse_clickbus_api(SAMPLE_API_RESPONSE)
-        self.assertEqual(len(results), 4)
+        # A nova lógica combina partes em trips únicas (one_stop) e ignora trips sem preço
+        self.assertEqual(len(results), 3)
 
-        # Cometa Convencional
+        # Cometa (parts 0+1 combinadas, preço = 168.15)
         self.assertEqual(results[0]["company"], "Cometa")
         self.assertEqual(results[0]["departure"], "17:00")
         self.assertEqual(results[0]["arrival"], "22:00")
         self.assertEqual(results[0]["price"], 168.15)
 
-        # Cometa Cama (mesmo horario, diferente class)
-        self.assertEqual(results[1]["company"], "Cometa")
-        self.assertEqual(results[1]["price"], 258.54)
-
         # Rapido Ribeirao
-        self.assertEqual(results[2]["company"], "Rapido Ribeirao")
-        self.assertEqual(results[2]["price"], 159.49)
+        self.assertEqual(results[1]["company"], "Rapido Ribeirao")
+        self.assertEqual(results[1]["price"], 159.49)
 
         # Nocturno Express (overnight)
-        self.assertEqual(results[3]["company"], "Nocturno Express")
-        self.assertEqual(results[3]["bus_type"], "Leito")
-        self.assertEqual(results[3]["departure"], "23:00")
-        self.assertEqual(results[3]["arrival"], "06:00")
+        self.assertEqual(results[2]["company"], "Nocturno Express")
+        self.assertEqual(results[2]["bus_type"], "Leito")
+        self.assertEqual(results[2]["departure"], "23:00")
+        self.assertEqual(results[2]["arrival"], "06:00")
 
     def test_parse_empty_trips(self):
         self.assertEqual(parse_clickbus_api({"trips": []}), [])
@@ -367,7 +365,7 @@ class TestClickBusScraper(unittest.TestCase):
             trips = loop.run_until_complete(
                 self.scraper._search(self.origin, self.destination, self.travel_date)
             )
-            self.assertEqual(len(trips), 4)
+            self.assertEqual(len(trips), 3)
             mock_html.assert_called_once()
             mock_api.assert_called_once()
         finally:
@@ -385,7 +383,7 @@ class TestClickBusScraper(unittest.TestCase):
             trips = loop.run_until_complete(
                 self.scraper._search(self.origin, self.destination, self.travel_date)
             )
-            self.assertEqual(len(trips), 4)
+            self.assertEqual(len(trips), 3)
             mock_html.assert_called_once()
             mock_api.assert_called_once()
         finally:
