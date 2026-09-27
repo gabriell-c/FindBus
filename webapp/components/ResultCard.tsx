@@ -211,7 +211,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
             )}
             {trip.is_best_price && (
               <span className="ml-1 px-2 py-1 bg-emerald-500 text-white rounded-full text-[10px] font-black">
-                最佳价格
+                Melhor Preço
               </span>
             )}
           </div>
@@ -226,10 +226,10 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           <div className="flex items-baseline gap-1 justify-end">
             {trip.is_best_price && (
               <span className="mr-2 px-2 py-0.5 bg-emerald-500 text-white rounded-full text-[10px] font-black animate-pulse">
-                最低价
+                Melhor Preço
               </span>
             )}
-            <span className="text-xs text-slate-400">¥</span>
+            <span className="text-xs text-slate-400">R$</span>
             <span className="text-3xl font-black text-slate-900 tracking-tight">
               {price.toFixed(2).replace('.', ',')}
             </span>
