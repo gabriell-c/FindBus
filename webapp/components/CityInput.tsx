@@ -1,0 +1,204 @@
+/**
+ * CityInput — 带自动补全的城市输入框
+ * 支持模糊匹配、错别字容错、键盘导航
+ */
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { Input } from './Input';
+
+interface CitySuggestion {
+  name: string;
+  state: string;
+  score: number;
+  method: 'substring' | 'alias' | 'fuzzy';
+}
+
+interface CityInputProps {
+  label: string;
+  value: string;
+  onChange: (value: string, city?: CitySuggestion) => void;
+  placeholder?: string;
+  icon?: React.ReactNode;
+  debounceMs?: number;
+}
+
+// Debounce helper
+function useDebounce<T>(value: T, delay: number): T {
+  const [debouncedValue, setDebouncedValue] = useState<T>(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedValue(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return debouncedValue;
+}
+
+export function CityInput({
+  label,
+  value,
+  onChange,
+  placeholder = '输入城市名...',
+  icon,
+  debounceMs = 200,
+}: CityInputProps) {
+  const [suggestions, setSuggestions] = useState<CitySuggestion[]>([]);
+  const [isOpen, setIsOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const debouncedValue = useDebounce(value, debounceMs);
+
+  // Fetch suggestions when debounced value changes
+  useEffect(() => {
+    if (!debouncedValue || debouncedValue.length < 1) {
+      setSuggestions([]);
+      setIsOpen(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    fetch(`/api/cities/search?q=${encodeURIComponent(debouncedValue)}`, {
+      signal: controller.signal,
+    })
+      .then((res) => res.json())
+      .then((data: CitySuggestion[]) => {
+        setSuggestions(data);
+        setIsOpen(data.length > 0);
+        setHighlightedIndex(-1);
+      })
+      .catch(() => {
+        setSuggestions([]);
+        setIsOpen(false);
+      });
+
+    return () => controller.abort();
+  }, [debouncedValue]);
+
+  // Close on outside click
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+        setHighlightedIndex(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleSelect = useCallback(
+    (suggestion: CitySuggestion) => {
+      onChange(suggestion.name, suggestion);
+      setIsOpen(false);
+      setHighlightedIndex(-1);
+      inputRef.current?.blur();
+    },
+    [onChange]
+  );
+
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (!isOpen) return;
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setHighlightedIndex((prev) => Math.min(prev + 1, suggestions.length - 1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setHighlightedIndex((prev) => Math.max(prev - 1, -1));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (highlightedIndex >= 0 && highlightedIndex < suggestions.length) {
+          handleSelect(suggestions[highlightedIndex]);
+        } else if (value.trim()) {
+          // If no match, allow the current value
+          setIsOpen(false);
+        }
+      } else if (e.key === 'Escape') {
+        setIsOpen(false);
+        setHighlightedIndex(-1);
+      }
+    },
+    [isOpen, suggestions, highlightedIndex, handleSelect, value]
+  );
+
+  const getMethodLabel = (method: string) => {
+    switch (method) {
+      case 'substring':
+        return '精确匹配';
+      case 'alias':
+        return '别名匹配';
+      case 'fuzzy':
+        return '模糊匹配';
+      default:
+        return '';
+    }
+  };
+
+  const getMethodColor = (method: string) => {
+    switch (method) {
+      case 'substring':
+        return 'bg-green-100 text-green-700';
+      case 'alias':
+        return 'bg-blue-100 text-blue-700';
+      case 'fuzzy':
+        return 'bg-yellow-100 text-yellow-700';
+      default:
+        return 'bg-slate-100 text-slate-600';
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2 w-full" ref={containerRef}>
+      <label className="text-sm font-medium text-slate-600 ml-1">{label}</label>
+      <div className="relative flex items-center">
+        {icon && <div className="absolute left-3.5 text-slate-400 z-10">{icon}</div>}
+        <input
+          ref={inputRef}
+          type="text"
+          value={value}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setHighlightedIndex(-1);
+          }}
+          onFocus={() => suggestions.length > 0 && setIsOpen(true)}
+          onKeyDown={handleKeyDown}
+          placeholder={placeholder}
+          className={`w-full border border-slate-200 rounded-xl py-3 ${icon ? 'pl-11' : 'pl-4'} pr-4 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all bg-white text-slate-900 placeholder:text-slate-400 shadow-sm`}
+        />
+      </div>
+
+      {/* Suggestions Dropdown */}
+      {isOpen && suggestions.length > 0 && (
+        <div className="absolute z-50 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
+          {suggestions.map((suggestion, index) => (
+            <button
+              key={suggestion.name}
+              onClick={() => handleSelect(suggestion)}
+              onMouseEnter={() => setHighlightedIndex(index)}
+              className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${
+                index === highlightedIndex
+                  ? 'bg-indigo-50'
+                  : 'hover:bg-slate-50'
+              }`}
+            >
+              <div className="flex flex-col">
+                <span className="font-medium text-slate-900">{suggestion.name}</span>
+                <span className="text-xs text-slate-500">{suggestion.state}</span>
+              </div>
+              <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getMethodColor(suggestion.method)}`}>
+                {getMethodLabel(suggestion.method)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* No results hint */}
+      {isOpen && suggestions.length === 0 && value.trim().length >= 2 && (
+        <div className="absolute z-50 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg px-4 py-3 text-sm text-slate-500">
+          未找到匹配的城市，请尝试其他拼写
+        </div>
+      )}
+    </div>
+  );
+}

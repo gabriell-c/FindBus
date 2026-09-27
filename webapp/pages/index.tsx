@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { NextPage } from 'next';
-import { Input } from '../components/Input';
+import { CityInput } from '../components/CityInput';
 import { Button } from '../components/Button';
 import { ResultCard } from '../components/ResultCard';
 import SkeletonCard from '../components/SkeletonCard';
@@ -185,11 +185,11 @@ export default function Home() {
 
             {/* City Inputs */}
             <div className="flex items-center gap-4">
-              <div className="flex-1">
-                <Input
+              <div className="flex-1 relative">
+                <CityInput
                   label="Origem"
                   value={origin}
-                  onChange={(e) => setOrigin(e.target.value)}
+                  onChange={(val) => setOrigin(val)}
                   placeholder="Ex: São Paulo"
                   icon={<MapPin />}
                 />
@@ -203,11 +203,11 @@ export default function Home() {
                 <Swap size={20} />
               </button>
 
-              <div className="flex-1">
-                <Input
+              <div className="flex-1 relative">
+                <CityInput
                   label="Destino"
                   value={destination}
-                  onChange={(e) => setDestination(e.target.value)}
+                  onChange={(val) => setDestination(val)}
                   placeholder="Ex: Curitiba"
                   icon={<MapPin />}
                 />

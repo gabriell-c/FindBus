@@ -589,3 +589,34 @@ async def search_trips(
 @app.get("/api/cities")
 def get_cities():
     return [{"name": c.name, "state": c.state, "lat": c.lat, "lon": c.lon} for c in city_repo.get_all_cities()]
+
+
+@app.get("/api/cities/search")
+def search_cities(q: str = Query(..., min_length=1, description="Search query")):
+    """Fuzzy search for cities with typo tolerance. Returns top 8 matches."""
+    import difflib
+    query = q.strip().lower()
+    results = []
+    for city in city_repo.get_all_cities():
+        name = city.name.lower()
+        state = city.state
+        # Direct substring match (highest priority)
+        if query in name:
+            results.append((city, 100, "substring"))
+            continue
+        # Alias match
+        for alias in city.aliases:
+            if query in alias.lower():
+                results.append((city, 95, "alias"))
+                break
+        else:
+            # Fuzzy match with difflib (typo tolerant)
+            ratio = difflib.SequenceMatcher(None, query, name).ratio()
+            if ratio > 0.6:
+                results.append((city, int(ratio * 100), "fuzzy"))
+    # Sort by score descending, limit to 8
+    results.sort(key=lambda x: x[1], reverse=True)
+    return [
+        {"name": c.name, "state": c.state, "score": score, "method": method}
+        for c, score, method in results[:8]
+    ]
