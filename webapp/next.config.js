@@ -1,8 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  // Disable Fast Refresh for more stable testing
-  // fastRefresh: false,
+  compress: true,
   async rewrites() {
     return [
       {

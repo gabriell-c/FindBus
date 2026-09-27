@@ -1,9 +1,10 @@
 /**
- * CityInput — 带自动补全的城市输入框
- * 支持模糊匹配、错别字容错、键盘导航
+ * CityInput — Componente de input com autocompletar de cidades
+ * Suporta correspondência exata, substring, sinônimos e fuzzy matching
+ * com tolerância a erros de digitação e navegação por teclado
  */
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Input } from './Input';
+import { createPortal } from 'react-dom';
 
 interface CitySuggestion {
   name: string;
@@ -42,6 +43,7 @@ export function CityInput({
   const [suggestions, setSuggestions] = useState<CitySuggestion[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const [portalRect, setPortalRect] = useState<DOMRect | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -84,6 +86,13 @@ export function CityInput({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  // Update portal position when input changes
+  useEffect(() => {
+    if (isOpen && inputRef.current) {
+      setPortalRect(inputRef.current.getBoundingClientRect());
+    }
+  }, [isOpen]);
 
   const handleSelect = useCallback(
     (suggestion: CitySuggestion) => {
@@ -147,8 +156,14 @@ export function CityInput({
     }
   };
 
+  const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null);
+
+  useEffect(() => {
+    setPortalRoot(document.body);
+  }, []);
+
   return (
-    <div className="flex flex-col gap-2 w-full relative" ref={containerRef}>
+    <div className="flex flex-col gap-2 w-full" ref={containerRef}>
       <label className="text-sm font-medium text-slate-600 ml-1">{label}</label>
       <div className="relative flex items-center">
         {icon && <div className="absolute left-3.5 text-slate-400 z-10">{icon}</div>}
@@ -167,9 +182,16 @@ export function CityInput({
         />
       </div>
 
-      {/* Suggestions Dropdown */}
-      {isOpen && (
-        <div className="absolute z-50 top-full left-0 right-0 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
+      {/* Suggestions Dropdown - renderizado via portal para evitar clipping */}
+      {isOpen && portalRoot && portalRect && createPortal(
+        <div
+          className="fixed z-50 mt-1 w-full max-w-sm bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden"
+          style={{
+            left: portalRect.left,
+            top: portalRect.bottom,
+            width: portalRect.width,
+          }}
+        >
           <div className="max-h-64 overflow-y-auto">
             {suggestions.length > 0 ? (
               suggestions.map((suggestion, index) => (
@@ -198,7 +220,8 @@ export function CityInput({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        portalRoot
       )}
     </div>
   );

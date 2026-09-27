@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Modal } from './Modal';
 
 // Modern UI/UX icons
@@ -145,6 +145,18 @@ const generateBookingUrl = (
 
 export const ResultCard = ({ trip }: { trip: Trip }) => {
   const [open, setOpen] = useState(false);
+
+  // Keyboard navigation - ESC to close modal
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && open) {
+        setOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open]);
 
   const price = trip.price_brl ?? trip.total_price ?? 0;
   const hasConnectionLegs = (trip.legs?.length ?? 0) > 1;
@@ -527,9 +539,15 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
             )}
             <button
               onClick={() => setOpen(false)}
-              className="px-6 py-3 bg-slate-100 text-slate-700 rounded-xl font-medium text-sm hover:bg-slate-200 transition-colors"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setOpen(false);
+                }
+              }}
+              className="px-6 py-3 bg-slate-100 text-slate-700 rounded-xl font-medium text-sm hover:bg-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
             >
-              Fechar
+              Fechar (ESC)
             </button>
           </div>
         </div>
