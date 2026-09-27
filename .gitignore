@@ -215,3 +215,4 @@ run_full_e2e_test.py
 run_python.bat
 scraper_debug.py
 scraper_debug_quick.py
+data/malhas_cache.json
