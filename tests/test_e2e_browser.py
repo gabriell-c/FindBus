@@ -157,6 +157,12 @@ def test_full_search_flow():
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={'width': 1280, 'height': 800})
 
+        # Remove Next.js FOUC prevention that hides inputs
+        page.add_init_script("""
+            document.querySelectorAll('style[data-next-hide-fouc], noscript[data-next-hide-fouc]').forEach(e => e.remove());
+            document.body.style.display = 'block';
+        """)
+
         # Navigate and wait for stability
         print("  [1.1] Navigating to frontend...")
         page.goto(FRONTEND_URL, wait_until='domcontentloaded', timeout=30000)
@@ -216,6 +222,12 @@ def test_search_short_route():
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={'width': 1280, 'height': 800})
 
+        # Remove Next.js FOUC prevention
+        page.add_init_script("""
+            document.querySelectorAll('style[data-next-hide-fouc], noscript[data-next-hide-fouc]').forEach(e => e.remove());
+            document.body.style.display = 'block';
+        """)
+
         page.goto(FRONTEND_URL, wait_until='domcontentloaded', timeout=30000)
         wait_for_page_stable(page, max_wait=15000)
 
@@ -238,6 +250,12 @@ def test_sort_and_filter():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={'width': 1280, 'height': 800})
+
+        # Remove Next.js FOUC prevention
+        page.add_init_script("""
+            document.querySelectorAll('style[data-next-hide-fouc], noscript[data-next-hide-fouc]').forEach(e => e.remove());
+            document.body.style.display = 'block';
+        """)
 
         page.goto(FRONTEND_URL, wait_until='domcontentloaded', timeout=30000)
         wait_for_page_stable(page, max_wait=15000)
@@ -274,6 +292,12 @@ def test_error_handling():
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={'width': 1280, 'height': 800})
 
+        # Remove Next.js FOUC prevention
+        page.add_init_script("""
+            document.querySelectorAll('style[data-next-hide-fouc], noscript[data-next-hide-fouc]').forEach(e => e.remove());
+            document.body.style.display = 'block';
+        """)
+
         page.goto(FRONTEND_URL, wait_until='domcontentloaded', timeout=30000)
         wait_for_page_stable(page, max_wait=15000)
 
@@ -301,6 +325,12 @@ def test_api_integration():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={'width': 1280, 'height': 800})
+
+        # Remove Next.js FOUC prevention
+        page.add_init_script("""
+            document.querySelectorAll('style[data-next-hide-fouc], noscript[data-next-hide-fouc]').forEach(e => e.remove());
+            document.body.style.display = 'block';
+        """)
 
         # Capture network requests
         console_errors = []
