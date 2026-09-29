@@ -1,10 +1,13 @@
-"""DeOnibus scraper - Camoufox no DOM real, sem fallback mentiroso."""
+"""DeOnibus scraper - Camoufox sync no DOM real."""
 from __future__ import annotations
 
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import List, Optional
+
+from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
@@ -13,115 +16,102 @@ from src.config import settings
 
 log = logging.getLogger(__name__)
 
-_TRIP_SELECTOR = 'li[itemtype="https://schema.org/BusTrip"], li[data-gtm-travel-price]'
+_TRIP_SELECTOR = 'li[itemtype="https://schema.org/BusTrip"]'
+
+# ThreadPool global para rodar Camoufox sync sem travar o event loop
+_executor = ThreadPoolExecutor(max_workers=4)
+
+
+def build_deonibus_url(origin: City, destination: City, travel_date: date) -> str:
+    """Constrói URL de busca DeOnibus com novo domínio."""
+    origin_slug = deonibus_city_slug(origin)
+    dest_slug = deonibus_city_slug(destination)
+    return f"https://deonibus.com/passagens-de-onibus/{origin_slug}-todos-para-{dest_slug}-todos"
 
 
 def deonibus_city_slug(city: City) -> str:
-    """Slug DeOnibus: 'sao-paulo-sp', 'ribeirao-preto-sp'."""
+    """Slug DeOnibus: 'sao-paulo-sp', 'curitiba-pr'."""
     if city.slug_deonibus:
         return city.slug_deonibus
     base = slugify_city(city.name)
     state = (city.state or "").lower()
-    if state and not base.endswith(f"-{state}"):
-        return f"{base}-{state}"
-    return base
+    return f"{base}-{state}"
 
 
-def build_deonibus_url(origin: City, destination: City, travel_date: date) -> str:
-    """https://deonibus.com/passagens-de-onibus/{origem}-{uf}-para-{destino}-{uf}?departureDate=DD/MM/YYYY"""
-    orig = deonibus_city_slug(origin)
-    dest = deonibus_city_slug(destination)
-    date_str = travel_date.strftime("%d/%m/%Y")
-    return (
-        f"https://deonibus.com/passagens-de-onibus/{orig}-para-{dest}"
-        f"?departureDate={date_str}"
-    )
-
-
-def _parse_price(raw: Optional[str]) -> Optional[float]:
-    if raw is None:
-        return None
-    text = str(raw).strip().replace("R$", "").replace(" ", "")
-    if "," in text and "." in text:
-        text = text.replace(".", "").replace(",", ".")
-    elif "," in text:
-        text = text.replace(",", ".")
-    try:
-        value = float(text)
-    except ValueError:
-        return None
-    if value <= 0:
-        return None
-    return value
-
-
-def _parse_departure(raw: Optional[str]) -> Optional[datetime]:
-    if not raw:
-        return None
-    text = raw.strip().replace("Z", "+00:00")
-    try:
-        return datetime.fromisoformat(text)
-    except ValueError:
-        return None
-
-
-def _parse_arrival(departure: datetime, arrival_hhmm: Optional[str], next_day: bool) -> datetime:
-    if not arrival_hhmm:
-        return departure + timedelta(hours=4)
-    match = re.search(r"(\d{1,2}):(\d{2})", arrival_hhmm)
-    if not match:
-        return departure + timedelta(hours=4)
-    hour, minute = int(match.group(1)), int(match.group(2))
-    arrival = departure.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if next_day or arrival <= departure:
-        arrival += timedelta(days=1)
-    return arrival
-
-
-def parse_deonibus_html(html: str) -> List[dict]:
-    """Extrai trechos reais dos cards schema.org / data-gtm-* (sem inventar dado)."""
+def parse_deonibus_html(html: str, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    """Extrai trechos do HTML DeOnibus."""
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
-    trips: List[dict] = []
-    seen_ids: set[str] = set()
+    trips: List[TripSegment] = []
+    seen: set[tuple] = set()
 
     for li in soup.select(_TRIP_SELECTOR):
-        trip_id = li.get("data-gtm-travel-id") or ""
-        if trip_id and trip_id in seen_ids:
-            continue
-        if trip_id:
-            seen_ids.add(trip_id)
-
-        price = _parse_price(li.get("data-gtm-travel-price"))
-        if price is None:
-            price_el = li.select_one('[itemprop="price"]')
-            price = _parse_price(price_el.get_text() if price_el else None)
-        if price is None:
+        # Extrair preço do data-gtm
+        price_attr = li.get("data-gtm-travel-price")
+        if not price_attr:
             continue
 
-        departure = _parse_departure(li.get("data-gtm-travel-date"))
-        if departure is None:
+        price_match = re.search(r"([\d]+)[.,](\d{2})", price_attr)
+        if not price_match:
+            continue
+        price = float(f"{price_match.group(1)}.{price_match.group(2)}")
+
+        # Extrair horário de saída
+        dep_attr = li.get("data-gtm-travel-date")
+        if not dep_attr:
             continue
 
-        arrival_el = li.select_one('[itemprop="arrivalTime"]')
-        arrival_text = arrival_el.get_text(" ", strip=True) if arrival_el else None
-        next_day = bool(arrival_el and arrival_el.select_one('[class*="jss95"]'))
-        if arrival_text and "+" in arrival_text:
-            next_day = True
+        try:
+            dep = datetime.fromisoformat(dep_attr)
+            dep = dep.replace(tzinfo=None)
+            dep = dep.replace(year=travel_date.year, month=travel_date.month, day=travel_date.day)
+        except (ValueError, TypeError):
+            continue
 
+        # Extrair horário de chegada
+        arr_el = li.select_one('[itemprop="arrivalTime"]')
+        if not arr_el:
+            continue
+        arrival_text = arr_el.get_text(strip=True)
+
+        # Verificar se é +1 dia
+        next_day = "+" in arrival_text
+        arrival_match = re.search(r"(\d{2}:\d{2})", arrival_text)
+        if not arrival_match:
+            continue
+
+        try:
+            arr = datetime.strptime(arrival_match.group(1), "%H:%M")
+            arr = arr.replace(year=travel_date.year, month=travel_date.month, day=travel_date.day)
+            if next_day:
+                arr += timedelta(days=1)
+        except ValueError:
+            continue
+
+        # Extrair empresa
         company = (li.get("data-gtm-travel-brand") or "").strip()
         if not company:
-            provider = li.select_one('[itemprop="Provider"]')
-            company = (provider.get("content") if provider else None) or "DeOnibus"
+            company = "DeOnibus"
 
-        trips.append({
-            "departure": departure,
-            "arrival": _parse_arrival(departure, arrival_text, next_day),
-            "price": price,
-            "company": company,
-            "bus_type": (li.get("data-gtm-travel-variant") or None),
-        })
+        # Extrair tipo de ônibus
+        bus_type = li.get("data-gtm-travel-variant")
+
+        key = (company, dep.strftime("%H:%M"), arr.strftime("%H:%M"), price)
+        if key in seen:
+            continue
+        seen.add(key)
+
+        trips.append(TripSegment(
+            origin_city=origin,
+            destination_city=destination,
+            departure=dep,
+            arrival=arr,
+            price_brl=round(price, 2),
+            bus_company=company,
+            source="deonibus",
+            bus_type=bus_type,
+        ))
 
     return trips
 
@@ -137,47 +127,41 @@ class DeOnibusScraper(BaseScraper):
     def _build_search_url(self, origin: City, destination: City, travel_date: date) -> str:
         return build_deonibus_url(origin, destination, travel_date)
 
-    async def _fetch_html(self, url: str) -> str:
-        """Chromium toma 403 no DeOnibus. Camoufox (Firefox stealth) passa."""
-        from camoufox.async_api import AsyncCamoufox
-
-        fox = await AsyncCamoufox(headless=True).start()
+    def _fetch_html(self, url: str) -> str:
+        """Camoufox sync para buscar HTML."""
+        fox = Camoufox(headless=True)
+        fox.start()
+        browser = fox.browser
+        page = browser.new_context().new_page()
         try:
-            page = await fox.new_page()
-            await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
             try:
-                await page.wait_for_selector(_TRIP_SELECTOR, timeout=25000)
+                page.wait_for_selector(_TRIP_SELECTOR, timeout=40000)
             except Exception as e:
                 log.warning(f"DeOnibus: cards não apareceram em {url}: {e}")
-            await page.wait_for_timeout(1500)
-            return await page.content()
+            page.wait_for_timeout(2000)
+            return page.content()
         finally:
-            await fox.close()
+            page.close()
+            browser.close()
 
-    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    def _search_sync(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+        """Executado em thread separada."""
         url = self._build_search_url(origin, destination, travel_date)
         log.info(f"DeOnibus: acessando {url}")
 
         try:
-            html = await self._fetch_html(url)
+            html = self._fetch_html(url)
         except Exception as e:
             log.error(f"DeOnibus: erro Camoufox: {e}")
             return []
 
-        raw_trips = parse_deonibus_html(html)
-        log.info(f"DeOnibus: {len(raw_trips)} trechos extraídos de {origin.name} -> {destination.name}")
-
-        trips: List[TripSegment] = []
-        for item in raw_trips:
-            trips.append(TripSegment(
-                origin_city=origin,
-                destination_city=destination,
-                departure=item["departure"],
-                arrival=item["arrival"],
-                price_brl=round(float(item["price"]), 2),
-                bus_company=item["company"],
-                source=self.source_name,
-                bus_type=item.get("bus_type"),
-                booking_url=url,
-            ))
+        trips = parse_deonibus_html(html, origin, destination, travel_date)
+        log.info(f"DeOnibus: {len(trips)} trechos extraídos de {origin.name} -> {destination.name}")
         return trips
+
+    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+        """Async wrapper que roda a busca síncrona em thread separada."""
+        import asyncio
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(_executor, self._search_sync, origin, destination, travel_date)

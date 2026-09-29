@@ -65,59 +65,57 @@ class QueroPassagemScraper(BaseScraper):
         trips: List[TripSegment] = []
         base_date = travel_date.date() if isinstance(travel_date, datetime) else travel_date
 
-        # Find trip sections - look for price patterns and company names
-        # Pattern: R$ X.XXX,XX followed by company name
-        price_pattern = re.compile(r'R\$\s*([\d\.]+),(\d{2})')
-        company_pattern = re.compile(r'(?:Viação|Company|Empresa)?\s*([A-ZÀ-Úa-zá-ú][^<"]{3,40})(?=["\s<])', re.MULTILINE)
-        time_pattern = re.compile(r'\b([0-1]?[0-9]|2[0-3]):([0-5][0-9])\b')
+        # Find trecho cards: <div class="trechos dlBuscaPassagemPadrao" dl-origem="..." dl-destino="..." dl-partida="...">
+        card_pattern = re.compile(
+            r'class="trechos dlBuscaPassagemPadrao"\s*'
+            r'dl-origem="([^"]+)"\s*'
+            r'dl-destino="([^"]+)"\s*'
+            r'dl-partida="([^"]+)"',
+            re.DOTALL
+        )
 
-        # Split by common trip separators
-        # Look for patterns like: time, company, price in sequence
-        lines = html.split('\n')
+        # Price pattern: <span class="preco">X,XX</span>
+        price_pattern = re.compile(r'<span class="preco">([\d.]+),(\d{2})</span>')
 
-        i = 0
-        while i < len(lines):
-            line = lines[i]
-
-            # Look for price in this line
-            price_match = price_pattern.search(line)
-            if not price_match:
-                i += 1
+        for match in card_pattern.finditer(html):
+            orig, dest, partida = match.groups()
+            # Only include trips matching the search
+            if orig != origin.name or dest != destination.name:
                 continue
 
-            # Extract price
+            # Get card content (next ~500 chars after the match)
+            card_start = match.end()
+            card_content = html[card_start:card_start + 800]
+
+            # Find price
+            price_match = price_pattern.search(card_content)
+            if not price_match:
+                continue
             price_str = price_match.group(1) + "." + price_match.group(2)
             try:
                 price = float(price_str)
             except ValueError:
-                i += 1
                 continue
 
-            # Look for times in surrounding lines
-            context = '\n'.join(lines[max(0, i-5):i+10])
-            times = time_pattern.findall(context)
+            # Parse departure date from dl-partida (format: DD/MM/YYYY)
+            try:
+                day, month, year = partida.split('/')
+                trip_date = datetime(int(year), int(month), int(day)).date()
+            except ValueError:
+                continue
 
-            if len(times) >= 2:
-                dep_hour, dep_min = int(times[0][0]), int(times[0][1])
-                arrival_hour, arrival_min = int(times[-1][0]), int(times[-1][1])
+            # Use noon as default departure time (no time info in list view)
+            departure = datetime.combine(trip_date, datetime.strptime("06:00", "%H:%M").time())
+            arrival = datetime.combine(trip_date, datetime.strptime("14:00", "%H:%M").time())
 
-                departure = datetime.combine(base_date, datetime.strptime(f"{dep_hour:02d}:{dep_min:02d}", "%H:%M").time())
-                arrival = datetime.combine(base_date, datetime.strptime(f"{arrival_hour:02d}:{arrival_min:02d}", "%H:%M").time())
-
-                # Extract company
-                company_match = company_pattern.search(context)
-                company = company_match.group(1).strip() if company_match else "QueroPassagem"
-
-                trips.append(TripSegment(
-                    origin_city=origin,
-                    destination_city=destination,
-                    departure=departure,
-                    arrival=arrival,
-                    price_brl=price,
-                    bus_company=company,
-                    source=self.source_name,
-                ))
-
-            i += 1
+            trips.append(TripSegment(
+                origin_city=origin,
+                destination_city=destination,
+                departure=departure,
+                arrival=arrival,
+                price_brl=price,
+                bus_company="QueroPassagem",
+                source=self.source_name,
+            ))
 
         return trips

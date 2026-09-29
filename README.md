@@ -12,16 +12,236 @@
 - [Instalação](#instalação)
 - [Uso](#uso)
 - [Estrutura de pastas](#estrutura-de-pastas)
-- [Progresso atual](#progresso-atual)
-- [Melhorias futuras](#melhorias-futuras)
 - [Testes](#testes)
-- [Licença](#licença)
+- [Contribuindo](#contribuindo)
 
 ---
 
 ## O que é
 
 **FindBus** é um buscador de passagens de ônibus 100% local que:
+- Rasta preços de **7 operadoras** (ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBLaCar)
+- Calcula **rotas com escala** para encontrar economias de até 80%
+- Funciona **offline** — não depende de APIs externas pagas
+- Tem **interface web** responsiva e rápida
+
+### Principais funcionalidades
+
+- Busca por origem, destino e data
+- Comparação de preços em tempo real entre múltiplas operadoras
+- Sugestão automática de rotas com escala (hubs como São Paulo, Campinas, Belo Horizonte)
+- Cálculo de economia em relação à viagem direta
+- Filtros por preço, horário e operadora
+- Ordenação por menor preço, duração ou economia
+
+---
+
+## Como funciona
+
+1. **Busca**: Você informa origem, destino e data
+2. **Scraping**: O sistema consulta 7 operadoras simultaneamente
+3. **Cálculo de rotas**: Se não houver preço viável direto, o sistema calcula rotas com escala usando hubs estratégicos
+4. **Comparação**: Todos os resultados são consolidados, ordenados e apresentados
+5. **Rezerva**: Links diretos para cada operadora com a melhor oferta
+
+---
+
+## Tecnologias usadas
+
+| Camada | Tecnologia |
+|--------|------------|
+| **Backend** | FastAPI + Python 3.11+ |
+| **Frontend** | Next.js 14 + TypeScript + Tailwind CSS |
+| **Scraping** | Playwright (ClickBus, Buser) + Camoufox (FlixBus, Buson, BlaBLaCar) |
+| **Banco de dados** | SQLite (cache de rotas) |
+| **Rotas** | Graph algorithm com Haversine distance |
+| **Cidades** | 5.570 cidades brasileiras com slugs normalizados |
+
+---
+
+## Arquitetura do projeto
+
+```
+findbus/
+├── backend/           # FastAPI (rotas da API)
+│   └── main.py       # Endpoint /search
+├── src/
+│   ├── core/         # Graph (rotas), Distance (cálculos)
+│   ├── scrapers/     # 7 scrapers (ClickBus, Buser, FlixBus, etc.)
+│   ├── cache/        # SQLite cache para performance
+│   └── main.py       # Orchestrator (safe_search)
+├── webapp/           # Next.js frontend
+│   ├── pages/        # Páginas da UI
+│   ├── components/   # Componentes React
+│   └── public/       # Arquivos estáticos
+├── config/           # Configurações YAML
+├── data/             # Cidades brasileiras (JSON)
+├── tests/            # Testes unitários e integração
+└── cache/            # Cache SQLite (não comitável)
+```
+
+---
+
+## Requisitos
+
+- **Python 3.11+**
+- **Node.js 18+**
+- **Playwright** (instalado automaticamente pelo projeto)
+- **Git**
+
+---
+
+## Instalação
+
+### 1. Clone o repositório
+
+```bash
+git clone https://github.com/seu-usuario/findbus.git
+cd findbus
+```
+
+### 2. Configure o ambiente Python
+
+```bash
+# Criar ambiente virtual
+python -m venv .venv
+
+# Ativar
+# Windows:
+.venv\Scripts\activate
+# Linux/Mac:
+source .venv/bin/activate
+
+# Instalar dependências
+pip install -r requirements.txt
+# ou se usar uv:
+uv pip install -r requirements.txt
+```
+
+### 3. Configure o frontend
+
+```bash
+cd webapp
+npm install
+cd ..
+```
+
+### 4. Configure variáveis de ambiente (opcional)
+
+```bash
+cp .env.example .env
+# Edite o .env se precisar de configurações específicas
+```
+
+---
+
+## Uso
+
+### Iniciar o backend
+
+```bash
+# No diretório raiz do projeto:
+.venv/Scripts/python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+O backend estará disponível em: `http://localhost:8000`
+
+- `GET /` —health check
+- `POST /search` — busca de passagens
+
+### Iniciar o frontend
+
+```bash
+cd webapp
+npm run dev
+```
+
+O frontend estará disponível em: `http://localhost:3000`
+
+### Testar a API manualmente
+
+```bash
+# Buscar passagens São Paulo → Rio de Janeiro
+curl -X POST http://localhost:8000/search \
+  -H "Content-Type: application/json" \
+  -d '{
+    "origin": "são paulo",
+    "destination": "rio de janeiro",
+    "date": "2025-12-25"
+  }'
+```
+
+### Testes
+
+```bash
+# Rodar todos os testes
+python -m pytest tests/ -v
+
+# Rodar testes específicos
+python -m pytest tests/test_graph.py -v
+python -m pytest tests/test_clickbus_scraper.py -v
+```
+
+---
+
+## Estrutura de pastas
+
+| Pasta | Descrição |
+|-------|-----------|
+| `backend/` | API FastAPI com endpoint de busca |
+| `src/core/` | Lógica de graph e distância |
+| `src/scrapers/` | Scrapers de cada operadora |
+| `src/cache/` | Cache SQLite para performance |
+| `webapp/` | Frontend Next.js |
+| `config/` | Configurações YAML |
+| `data/` | Banco de cidades brasileiras |
+| `tests/` | Testes unitários e integração |
+
+---
+
+## Testes
+
+O projeto possui **82 testes unitários** que cobrem:
+
+- **Scrapers**: ClickBus (18), Buser (6), FlixBus (6), Buson (7), BlaBLaCar (8), DeOnibus (6), QueroPassagem (3)
+- **Core**: Graph (4), Distance (10), Cache (2)
+- **Integração**: API search (1), E2E (1), Scraper cache (1)
+
+### Executar testes
+
+```bash
+# Todos os testes
+python -m pytest tests/ -v
+
+# Somente scrapers
+python -m pytest tests/test_*_scraper.py -v
+
+# Somente core
+python -m pytest tests/test_graph.py tests/test_distance.py tests/test_cache.py -v
+```
+
+---
+
+## Contribuindo
+
+1. Fork o projeto
+2. Crie uma branch (`git checkout -b feature/MinhaFeature`)
+3. Commit (`git commit -m 'feat: Adiciona nova feature'`)
+4. Push (`git push origin feature/MinhaFeature`)
+5. Abra um Pull Request
+
+---
+
+## Agradecimentos
+
+- [Scrapling](https://github.com/D4Vinci/scrapling) — biblioteca de scraping
+- [Camoufox](https://github.com/D4Vinci/Camoufox) — anti-deteção
+- [Crawl4AI](https://github.com/unclecode/crawl4ai) — extração semântica
+- Operadoras: ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBLaCar
+
+---
+
+**FindBus** — Encontre a melhor passagem. Pague menos. Viaje mais.
 
 1. **Busca em tempo real** nos principais sites de venda de passagens (ClickBus, Buser, FlixBus, QueroPassagem).
 2. **Calcula rotas com escala** para encontrar combinações mais baratas que a passagem direta.

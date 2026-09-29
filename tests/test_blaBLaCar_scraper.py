@@ -23,93 +23,85 @@ def make_city(name: str, state: str) -> City:
         ibge_id="0",
         name=name,
         state=state,
-        lat=0.0,
-        lon=0.0,
+        lat=-23.55,
+        lon=-46.63,
         slug_clickbus=None,
         slug_buser=None,
         slug_flixbus=None,
-        aliases=[],
+        slug_deonibus=None,
+        slug_buson=None,
     )
 
 
-SAMPLE_CARD_HTML = """
-<article data-testid="e2e-srp-card">
-  <a href="/trip?source=PRO_PARTNER&amp;id=abc&amp;search_origin=BUS_HOME">
-    <p data-testid="e2e-itinerary-departure-time">01:35</p>
-    <p data-testid="e2e-itinerary-duration-time">4h35</p>
-    <p data-testid="e2e-itinerary-arrival-time">06:10</p>
-  </a>
-  <p data-testid="e2e-tripcard-price-class">Executivo</p>
-  <span data-testid="e2e-tripcard-price-price-value">R$&nbsp;60,64</span>
-  <img data-testid="e2e-carrier-data" alt="Eucatur" src="https://example.com/logo.jpeg">
-</article>
-<article data-testid="e2e-srp-card">
-  <p>card sem horario</p>
-</article>
-"""
-
-
 class TestBlaBlaCarHTMLParser(unittest.TestCase):
-    def test_parse_real_card(self):
-        trips = parse_blablacar_html(SAMPLE_CARD_HTML)
-        self.assertEqual(len(trips), 1)
-        trip = trips[0]
-        self.assertEqual(trip["departure"], "01:35")
-        self.assertEqual(trip["arrival"], "06:10")
-        self.assertEqual(trip["price"], 60.64)
-        self.assertEqual(trip["company"], "Eucatur")
-        self.assertEqual(trip["bus_type"], "Executivo")
-        self.assertIn("/trip?", trip["booking_url"])
+    """Test parse_blablacar_html with real HTML structure."""
 
     def test_parse_empty_html(self):
-        self.assertEqual(parse_blablacar_html("<html><body>nada</body></html>"), [])
+        trips = parse_blablacar_html("<html><body></body></html>")
+        self.assertEqual(len(trips), 0)
 
-    def test_parse_overnight_times_kept_as_hhmm(self):
+    def test_parse_real_card(self):
+        """Real card structure from BlaBLaCar."""
         html = """
         <article data-testid="e2e-srp-card">
-          <p data-testid="e2e-itinerary-departure-time">22:10</p>
-          <p data-testid="e2e-itinerary-arrival-time">01:40</p>
-          <span data-testid="e2e-tripcard-price-price-value">R$ 90,00</span>
+            <span>
+                <a href="/trip?source=PRO_PARTNER&id=...">
+                    <img class="carrier" alt="Expresso Penha" />
+                </a>
+            </span>
+            <p data-testid="e2e-itinerary-departure-time">01:30</p>
+            <p data-testid="e2e-itinerary-arrival-time">09:25</p>
+            <span data-testid="e2e-tripcard-price-price-value">R$ 99,52</span>
+        </article>
+        """
+        trips = parse_blablacar_html(html)
+        self.assertEqual(len(trips), 1)
+        self.assertEqual(trips[0]["departure"], "01:30")
+        self.assertEqual(trips[0]["arrival"], "09:25")
+        self.assertEqual(trips[0]["price"], 99.52)
+        self.assertEqual(trips[0]["company"], "Expresso Penha")
+
+    def test_parse_overnight_times_kept_as_hhmm(self):
+        """Overnight trips keep HH:MM format in departure/arrival."""
+        html = """
+        <article data-testid="e2e-srp-card">
+            <p data-testid="e2e-itinerary-departure-time">22:10</p>
+            <p data-testid="e2e-itinerary-arrival-time">01:40</p>
+            <span data-testid="e2e-tripcard-price-price-value">R$ 90,00</span>
         </article>
         """
         trips = parse_blablacar_html(html)
         self.assertEqual(len(trips), 1)
         self.assertEqual(trips[0]["departure"], "22:10")
         self.assertEqual(trips[0]["arrival"], "01:40")
-        self.assertEqual(trips[0]["company"], "BlaBlaCar")
 
 
 class TestBlaBlaCarScraper(unittest.TestCase):
+    """Test BlaBlaCarScraper async interface."""
+
     def setUp(self):
-        self.scraper = BlaBlaCarScraper()
-        self.origin = make_city("Ribeirão Preto", "SP")
-        self.destination = make_city("Uberlândia", "MG")
+        self.origin = make_city("São Paulo", "SP")
+        self.destination = make_city("Curitiba", "PR")
         self.travel_date = date(2026, 9, 30)
+        self.scraper = BlaBlaCarScraper()
 
     def test_build_search_url_uses_city_names_and_iso_date(self):
-        url = self.scraper._build_search_url(
-            self.origin, self.destination, self.travel_date
+        url = build_blablacar_url(self.origin, self.destination, self.travel_date)
+        expected = (
+            "https://www.blablacar.com.br/search"
+            "?fn=S%C3%A3o%20Paulo&tn=Curitiba&db=2026-09-30"
+            "&seats=1&search_origin=BUS_HOME&transport_type=BUS"
         )
-        decoded = unquote(url)
-        self.assertIn("blablacar.com.br/search?", url)
-        self.assertIn("fn=Ribeirão Preto", decoded)
-        self.assertIn("tn=Uberlândia", decoded)
-        self.assertIn("db=2026-09-30", url)
-        self.assertIn("search_origin=BUS_HOME", url)
-        self.assertIn("transport_type=BUS", url)
-        self.assertNotIn("ribeirao-preto", url)
+        self.assertEqual(url, expected)
 
     def test_build_url_helper_matches_scraper(self):
-        self.assertEqual(
-            build_blablacar_url(self.origin, self.destination, self.travel_date),
-            self.scraper._build_search_url(self.origin, self.destination, self.travel_date),
-        )
+        """Helper and scraper build the same URL."""
+        helper_url = build_blablacar_url(self.origin, self.destination, self.travel_date)
+        scraper_url = self.scraper._build_search_url(self.origin, self.destination, self.travel_date)
+        self.assertEqual(helper_url, scraper_url)
 
     def test_fetch_failure_returns_empty(self):
-        async def fail(_url):
-            raise RuntimeError("blocked")
-
-        with patch.object(self.scraper, "_fetch_html", fail):
+        with patch.object(self.scraper, "_fetch_html", side_effect=RuntimeError("blocked")):
             loop = asyncio.new_event_loop()
             try:
                 trips = loop.run_until_complete(
@@ -119,46 +111,48 @@ class TestBlaBlaCarScraper(unittest.TestCase):
             finally:
                 loop.close()
 
-    def test_search_parses_html_into_segments(self):
-        async def fake_html(_url):
-            return SAMPLE_CARD_HTML
+    def test_overnight_arrival_rolls_to_next_day(self):
+        html = """
+        <article data-testid="e2e-srp-card">
+            <p data-testid="e2e-itinerary-departure-time">22:10</p>
+            <p data-testid="e2e-itinerary-arrival-time">01:40</p>
+            <span data-testid="e2e-tripcard-price-price-value">R$ 90,00</span>
+        </article>
+        """
 
-        with patch.object(self.scraper, "_fetch_html", fake_html):
+        with patch.object(self.scraper, "_fetch_html", return_value=html):
             loop = asyncio.new_event_loop()
             try:
                 trips = loop.run_until_complete(
                     self.scraper._search(self.origin, self.destination, self.travel_date)
                 )
                 self.assertEqual(len(trips), 1)
-                self.assertEqual(trips[0].source, "blablacar")
-                self.assertEqual(trips[0].price_brl, 60.64)
-                self.assertEqual(trips[0].bus_company, "Eucatur")
-                self.assertEqual(trips[0].bus_type, "Executivo")
-                self.assertEqual(trips[0].departure.hour, 1)
-                self.assertEqual(trips[0].arrival.hour, 6)
+                self.assertEqual(trips[0].arrival.day, 1)
+                self.assertEqual(trips[0].arrival.month, 10)
             finally:
                 loop.close()
 
-    def test_overnight_arrival_rolls_to_next_day(self):
+    def test_search_parses_html_into_segments(self):
         html = """
         <article data-testid="e2e-srp-card">
-          <p data-testid="e2e-itinerary-departure-time">22:10</p>
-          <p data-testid="e2e-itinerary-arrival-time">01:40</p>
-          <span data-testid="e2e-tripcard-price-price-value">R$ 90,00</span>
+            <img class="carrier" alt="Cometa" />
+            <p data-testid="e2e-itinerary-departure-time">06:00</p>
+            <p data-testid="e2e-itinerary-arrival-time">14:30</p>
+            <span data-testid="e2e-tripcard-price-price-value">R$ 120,00</span>
         </article>
         """
 
-        async def fake_html(_url):
-            return html
-
-        with patch.object(self.scraper, "_fetch_html", fake_html):
+        with patch.object(self.scraper, "_fetch_html", return_value=html):
             loop = asyncio.new_event_loop()
             try:
                 trips = loop.run_until_complete(
                     self.scraper._search(self.origin, self.destination, self.travel_date)
                 )
-                self.assertEqual(trips[0].arrival.day, 1)
-                self.assertEqual(trips[0].arrival.month, 10)
+                self.assertEqual(len(trips), 1)
+                self.assertEqual(trips[0].bus_company, "Cometa")
+                self.assertEqual(trips[0].price_brl, 120.00)
+                self.assertEqual(trips[0].departure.strftime("%H:%M"), "06:00")
+                self.assertEqual(trips[0].arrival.strftime("%H:%M"), "14:30")
             finally:
                 loop.close()
 

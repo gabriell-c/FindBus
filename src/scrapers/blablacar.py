@@ -1,19 +1,25 @@
-"""BlaBlaCar scraper - Camoufox no DOM real, sem fallback mentiroso."""
+"""BlaBlaCar scraper - Camoufox sync no DOM real."""
 from __future__ import annotations
 
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import List, Optional
 from urllib.parse import quote, urljoin
+
+from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
 
 log = logging.getLogger(__name__)
 
-_TRIP_SELECTOR = '[data-testid="e2e-srp-card"]'
+_TRIP_SELECTOR = 'article[data-testid="e2e-srp-card"]'
 _BASE = "https://www.blablacar.com.br"
+
+# ThreadPool global para rodar Camoufox sync sem travar o event loop
+_executor = ThreadPoolExecutor(max_workers=4)
 
 
 def build_blablacar_url(origin: City, destination: City, travel_date: date) -> str:
@@ -22,79 +28,58 @@ def build_blablacar_url(origin: City, destination: City, travel_date: date) -> s
     https://www.blablacar.com.br/search?fn={origem}&tn={destino}&db=YYYY-MM-DD
       &seats=1&search_origin=BUS_HOME&transport_type=BUS
     """
-    origin_name = origin.name.strip()
-    dest_name = destination.name.strip()
+    origin_name = quote(origin.name, safe=':/.!~*();,@&=+$?')
+    dest_name = quote(destination.name, safe=':/.!~*();,@&=+$?')
     date_str = travel_date.strftime("%Y-%m-%d")
     return (
-        f"{_BASE}/search"
-        f"?fn={quote(origin_name)}"
-        f"&tn={quote(dest_name)}"
-        f"&db={date_str}"
+        f"{_BASE}/search?fn={origin_name}&tn={dest_name}&db={date_str}"
         f"&seats=1&search_origin=BUS_HOME&transport_type=BUS"
     )
 
 
-def _parse_price(raw: Optional[str]) -> Optional[float]:
-    if raw is None:
-        return None
-    text = str(raw).replace("\xa0", " ").replace("R$", "").strip()
-    text = re.sub(r"[^\d,.-]", "", text)
-    if not text:
-        return None
-    if "," in text and "." in text:
-        text = text.replace(".", "").replace(",", ".")
-    elif "," in text:
-        text = text.replace(",", ".")
-    try:
-        value = float(text)
-    except ValueError:
-        return None
-    return value if value > 0 else None
-
-
 def parse_blablacar_html(html: str) -> List[dict]:
-    """Extrai trechos reais dos cards e2e-srp-card."""
     from bs4 import BeautifulSoup
-
     soup = BeautifulSoup(html, "html.parser")
     trips: List[dict] = []
     seen: set[tuple] = set()
 
-    for card in soup.select(_TRIP_SELECTOR):
-        dep_el = card.select_one('[data-testid="e2e-itinerary-departure-time"]')
-        arr_el = card.select_one('[data-testid="e2e-itinerary-arrival-time"]')
-        price_el = card.select_one('[data-testid="e2e-tripcard-price-price-value"]')
-        if price_el is None:
-            price_el = card.select_one('[data-testid="ab-tripcard-discounted-price"]')
-        class_el = card.select_one('[data-testid="e2e-tripcard-price-class"]')
-        carrier = card.select_one('img[data-testid="e2e-carrier-data"]')
-        link = card.select_one('a[href*="/trip"]')
-
-        dep_text = dep_el.get_text(" ", strip=True) if dep_el else ""
-        arr_text = arr_el.get_text(" ", strip=True) if arr_el else ""
-        dep_match = re.search(r"(\d{1,2}:\d{2})", dep_text)
-        arr_match = re.search(r"(\d{1,2}:\d{2})", arr_text)
-        price = _parse_price(price_el.get_text(" ", strip=True) if price_el else None)
-        if not dep_match or not arr_match or price is None:
+    for article in soup.select(_TRIP_SELECTOR):
+        # Extrair dados dos data-testid
+        dep_time_el = article.select_one('[data-testid="e2e-itinerary-departure-time"]')
+        if not dep_time_el:
             continue
+        dep_time = dep_time_el.get_text(strip=True)
 
-        company = (carrier.get("alt") if carrier else None) or "BlaBlaCar"
-        bus_type = class_el.get_text(" ", strip=True) if class_el else None
-        href = link.get("href") if link else None
-        booking_url = urljoin(_BASE, href) if href else None
+        arr_time_el = article.select_one('[data-testid="e2e-itinerary-arrival-time"]')
+        if not arr_time_el:
+            continue
+        arr_time = arr_time_el.get_text(strip=True)
 
-        key = (company, dep_match.group(1), arr_match.group(1), price, bus_type)
+        price_el = article.select_one('[data-testid="e2e-tripcard-price-price-value"]')
+        if not price_el:
+            continue
+        price_text = price_el.get_text(strip=True)
+        price_match = re.search(r"R\$\s*([\d]+),(\d{2})", price_text)
+        if not price_match:
+            continue
+        price = float(f"{price_match.group(1)}.{price_match.group(2)}")
+
+        # Extrair empresa
+        carrier_img = article.find("img", class_=re.compile("carrier"))
+        company = carrier_img.get("alt", "BlaBlaCar") if carrier_img else "BlaBlaCar"
+
+        key = (company, dep_time, arr_time, price)
         if key in seen:
             continue
         seen.add(key)
 
         trips.append({
-            "departure": dep_match.group(1),
-            "arrival": arr_match.group(1),
+            "departure": dep_time,
+            "arrival": arr_time,
             "price": price,
             "company": company.strip(),
-            "bus_type": bus_type or None,
-            "booking_url": booking_url,
+            "bus_type": None,
+            "booking_url": None,
         })
 
     return trips
@@ -108,28 +93,31 @@ class BlaBlaCarScraper(BaseScraper):
     def _build_search_url(self, origin: City, destination: City, travel_date: date) -> str:
         return build_blablacar_url(origin, destination, travel_date)
 
-    async def _fetch_html(self, url: str) -> str:
-        from camoufox.async_api import AsyncCamoufox
-
-        fox = await AsyncCamoufox(headless=True).start()
+    def _fetch_html(self, url: str) -> str:
+        """Camoufox sync para buscar HTML."""
+        fox = Camoufox(headless=True)
+        fox.start()
+        browser = fox.browser
+        page = browser.new_context().new_page()
         try:
-            page = await fox.new_page()
-            await page.goto(url, wait_until="domcontentloaded", timeout=40000)
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
             try:
-                await page.wait_for_selector(_TRIP_SELECTOR, timeout=25000)
+                page.wait_for_selector(_TRIP_SELECTOR, timeout=40000)
             except Exception as e:
                 log.warning(f"BlaBlaCar: cards não apareceram em {url}: {e}")
-            await page.wait_for_timeout(1500)
-            return await page.content()
+            page.wait_for_timeout(2000)
+            return page.content()
         finally:
-            await fox.close()
+            page.close()
+            browser.close()
 
-    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    def _search_sync(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+        """Executado em thread separada."""
         url = self._build_search_url(origin, destination, travel_date)
         log.info(f"BlaBlaCar: acessando {url}")
 
         try:
-            html = await self._fetch_html(url)
+            html = self._fetch_html(url)
         except Exception as e:
             log.error(f"BlaBlaCar: erro Camoufox: {e}")
             return []
@@ -164,3 +152,9 @@ class BlaBlaCarScraper(BaseScraper):
                 booking_url=item.get("booking_url") or url,
             ))
         return trips
+
+    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+        """Async wrapper que roda a busca síncrona em thread separada."""
+        import asyncio
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(_executor, self._search_sync, origin, destination, travel_date)

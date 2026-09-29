@@ -21,30 +21,13 @@ log = logging.getLogger(__name__)
 _executor = ThreadPoolExecutor(max_workers=4)
 
 
-def slugify_city(name: str) -> str:
-    """Converte nome de cidade em slug Buser (ex: 'São Paulo' -> 'sao-paulo-sp', 'Ribeirão Preto' -> 'ribeirao-preto-sp')."""
+def slugify_city(name: str, state: str = 'SP') -> str:
+    """Converte nome de cidade em slug Buser (ex: 'São Paulo' -> 'sao-paulo-sp', 'Recife' -> 'recife-pe')."""
     normalized = unicodedata.normalize('NFD', name)
     ascii_name = ''.join(c for c in normalized if unicodedata.category(c) != 'Mn')
     slug_base = ascii_name.lower().strip().replace(' ', '-')
-
-    if not slug_base.endswith(('-sp', '-rj', '-mg', '-pr', '-sc', '-rs', '-go', '-ba')):
-        state_map = {
-            'curitiba': 'pr',
-            'rio-de-janeiro': 'rj',
-            'belo-horizonte': 'mg',
-            'florianopolis': 'sc',
-            'porto-alegre': 'rs',
-            'goiania': 'go',
-            'brasilia': 'df',
-            'campinas': 'sp',
-            'ribeirao-preto': 'sp',
-            'sao-paulo': 'sp',
-            'santos': 'sp',
-            'sorocaba': 'sp'
-        }
-        uf = state_map.get(slug_base, 'sp')
-        return f"{slug_base}-{uf}"
-    return slug_base
+    uf = state.upper().strip()[:2] if state else 'sp'
+    return f"{slug_base}-{uf.lower()}"
 
 
 class BuserScraper(BaseScraper):
@@ -57,8 +40,8 @@ class BuserScraper(BaseScraper):
     def _search_sync(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
         """Executado em thread separada — API síncrona do Playwright."""
         try:
-            origin_slug = slugify_city(origin.name)
-            dest_slug = slugify_city(destination.name)
+            origin_slug = slugify_city(origin.name, origin.state)
+            dest_slug = slugify_city(destination.name, destination.state)
             date_str = travel_date.strftime("%Y-%m-%d")
 
             target_url = f"https://www.buser.com.br/onibus/{origin_slug}/{dest_slug}?data={date_str}"

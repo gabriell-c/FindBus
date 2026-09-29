@@ -75,11 +75,21 @@ def filter_viable_hubs(
 ) -> List[City]:
     """
     Filtra cidades-hub viáveis com base em:
-    1. População mínima
+    1. População mínima (escalada por distância para rotas longas)
     2. Distância perpendicular à linha origem-destino
     3. Distância máxima do raio
     """
     direct_dist = haversine_distance(origin, destination)
+
+    # Scale min_population for long-distance routes
+    # For routes > 500km, require larger cities as hubs
+    if direct_dist > 500:
+        scaled_min_pop = max(min_population, int(direct_dist * 100))
+    elif direct_dist > 200:
+        scaled_min_pop = max(min_population, int(direct_dist * 50))
+    else:
+        scaled_min_pop = min_population
+
     deviation_factor = settings.rules.max_route_deviation_factor
     max_allowed_dist = direct_dist * deviation_factor
 
@@ -89,8 +99,8 @@ def filter_viable_hubs(
         if city.ibge_id == origin.ibge_id or city.ibge_id == destination.ibge_id:
             continue
 
-        # Population filter
-        if city.population and city.population < min_population:
+        # Population filter (use scaled value for long routes)
+        if city.population and city.population < scaled_min_pop:
             continue
 
         # Calculate distances

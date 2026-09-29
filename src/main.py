@@ -130,81 +130,9 @@ def cli_entrypoint():
             print(f"  Economia: R$ {savings['savings_brl']:.2f} ({savings['savings_percentage']:.1f}%)")
         print(f"  Duração Total: {opt.total_duration_minutes/60:.1f}h")
         for leg in opt.legs:
-            print(f"    - {leg.origin_city.name} -> {leg.destination_city.name} | {leg.bus_company} | R$ {leg.price_brl:.2f}") 17, 30),
-            price_brl=180.0, bus_company="Catarinense", source="clickbus",
-        ),
-        TripSegment(
-            origin_city=hub_sp, destination_city=destination,
-            departure=datetime(2026, 9, 20, 13, 0),
-            arrival=datetime(2026, 9, 20, 19, 0),
-            price_brl=160.0, bus_company="Buser Express", source="buser",
-        ),
-        # Saida muito cedo (10 min apos chegada da leg1) -> deve ser rejeitada
-        TripSegment(
-            origin_city=hub_sp, destination_city=destination,
-            departure=datetime(2026, 9, 20, 10, 40),
-            arrival=datetime(2026, 9, 20, 16, 40),
-            price_brl=140.0, bus_company="FlixBus", source="flixbus",
-        ),
-    ]
-
-    combined = build_combined_routes(first_legs, second_legs, hub_sp, direct_price)
-
-    print(f"\nCombinacoes encontradas via {hub_sp.name}: {len(combined)}")
-    for i, route in enumerate(combined, 1):
-        savings_brl, savings_pct = calculate_savings(direct_price, route.total_price)
-        leg1 = route.legs[0]
-        leg2 = route.legs[1]
-        conn = route.connection
-        print(f"\n  Combinacao #{i}:")
-        print(f"    Perna 1: {leg1.origin_city.name} -> {leg1.destination_city.name} ({leg1.bus_company})")
-        print(f"             Saida: {leg1.departure.strftime('%H:%M')} | Chegada: {leg1.arrival.strftime('%H:%M')} | R$ {leg1.price_brl:.2f}")
-        print(f"    Espera:  {conn.waiting_minutes:.0f} min na rodoviaria de {conn.hub_city.name}")
-        print(f"    Perna 2: {leg2.origin_city.name} -> {leg2.destination_city.name} ({leg2.bus_company})")
-        print(f"             Saida: {leg2.departure.strftime('%H:%M')} | Chegada: {leg2.arrival.strftime('%H:%M')} | R$ {leg2.price_brl:.2f}")
-        print(f"    TOTAL:   R$ {route.total_price:.2f} (economia de R$ {savings_brl:.2f} / {savings_pct:.1f}%)")
-        print(f"    Duracao total: {route.total_duration_minutes:.0f} min ({route.total_duration_minutes/60:.1f}h)")
+            print(f"    - {leg.origin_city.name} -> {leg.destination_city.name} | {leg.bus_company} | R$ {leg.price_brl:.2f}")
 
 
 if __name__ == "__main__":
     cli_entrypoint()
-
-    # --- Fase P5: Scraper ClickBus (dados reais) ---
-    if settings.sources.clickbus.enabled:
-        print("\n--- Fase P5: Scraper ClickBus (dados reais) ---")
-        scraper = ClickBusScraper()
-        try:
-            # Busca para a data de amanhã (exemplo)
-            travel_date = date.today() + timedelta(days=1)
-            trips = scraper.search(origin, destination, travel_date)
-            if trips:
-                print(f"Encontrados {len(trips)} trechos diretos via ClickBus:")
-                for t in trips:
-                    print(
-                        f"  {t.departure.strftime('%H:%M')} → {t.arrival.strftime('%H:%M')} | "
-                        f"R$ {t.price_brl:.2f} | {t.bus_company}"
-                    )
-            else:
-                print("Nenhum trecho encontrado no ClickBus para a rota solicitada.")
-        except Exception as e:
-            print(f"Erro ao consultar ClickBus: {e}")
-
-    # --- Fase P6: Scrapers adicionais (Buser, FlixBus) ---
-    if any([settings.sources.buser.enabled, settings.sources.flixbus.enabled]):
-        print("\n--- Fase P6: Scrapers adicionais (Buser, FlixBus) ---")
-        travel_date = date.today() + timedelta(days=1)
-        for scraper_cls, name in [(BuserScraper, "Buser"), (FlixBusScraper, "FlixBus")]:
-            print(f"Attempting {name} (cache will be used)")
-            if getattr(settings.sources, name.lower()).enabled:
-                scraper = scraper_cls()
-                try:
-                    trips = scraper.search(origin, destination, travel_date)
-                    if trips:
-                        print(f"{name}: {len(trips)} trechos encontrados.")
-                        for t in trips:
-                            print(f"  {t.departure.strftime('%H:%M')} → {t.arrival.strftime('%H:%M')} | R$ {t.price_brl:.2f} | {t.bus_company}")
-                    else:
-                        print(f"{name}: Nenhum trecho encontrado.")
-                except Exception as e:
-                    print(f"{name}: Erro ao consultar: {e}")
 

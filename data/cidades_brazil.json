@@ -1895,7 +1895,8 @@
     "slug_clickbus": "manaus-am",
     "slug_buser": "manaus-am",
     "slug_flixbus": "manaus",
-    "aliases": []
+    "aliases": [],
+    "population": 2255903
   },
   {
     "ibge_id": "1302702",
@@ -8556,7 +8557,8 @@
     "aliases": [
       "fortaleza ce",
       "fortaleza/ce"
-    ]
+    ],
+    "population": 2703391
   },
   {
     "ibge_id": "2611606",
@@ -8570,7 +8572,8 @@
     "aliases": [
       "recife pe",
       "recife/pe"
-    ]
+    ],
+    "population": 1653461
   },
   {
     "ibge_id": "2800308",
@@ -8601,7 +8604,8 @@
     "aliases": [
       "salvador ba",
       "salvador/ba"
-    ]
+    ],
+    "population": 2886698
   },
   {
     "ibge_id": "3106200",
@@ -8617,7 +8621,8 @@
       "belo horizonte",
       "belo horizonte mg",
       "belo horizonte/mg"
-    ]
+    ],
+    "population": 2713198
   },
   {
     "ibge_id": "3170206",
@@ -8649,7 +8654,8 @@
       "vitoria es",
       "vitória es",
       "vitória/es"
-    ]
+    ],
+    "population": 365431
   },
   {
     "ibge_id": "3304557",
@@ -8666,7 +8672,8 @@
       "rio de janeiro",
       "rio de janeiro rj",
       "rio de janeiro/rj"
-    ]
+    ],
+    "population": 6748000
   },
   {
     "ibge_id": "3502705",
@@ -8704,7 +8711,8 @@
     "aliases": [
       "campinas sp",
       "campinas/sp"
-    ]
+    ],
+    "population": 1213792
   },
   {
     "ibge_id": "3518800",
@@ -8836,7 +8844,8 @@
       "barra funda",
       "são paulo sp",
       "sao paulo/sp"
-    ]
+    ],
+    "population": 12325232
   },
   {
     "ibge_id": "3550704",
@@ -8987,7 +8996,8 @@
       "curitiba pr",
       "ctba",
       "curitiba/pr"
-    ]
+    ],
+    "population": 1963726
   },
   {
     "ibge_id": "4113700",
@@ -9001,7 +9011,8 @@
     "aliases": [
       "londrina pr",
       "londrina/pr"
-    ]
+    ],
+    "population": 580000
   },
   {
     "ibge_id": "4115200",
@@ -9016,7 +9027,8 @@
       "maringa",
       "maringá pr",
       "maringa/pr"
-    ]
+    ],
+    "population": 430000
   },
   {
     "ibge_id": "4205407",
@@ -9032,7 +9044,8 @@
       "floripa",
       "florianópolis sc",
       "florianopolis/sc"
-    ]
+    ],
+    "population": 508826
   },
   {
     "ibge_id": "4209102",
@@ -9063,7 +9076,8 @@
       "poa",
       "porto alegre rs",
       "porto alegre/rs"
-    ]
+    ],
+    "population": 1488252
   },
   {
     "ibge_id": "5002704",
@@ -9079,7 +9093,8 @@
       "campo grande ms",
       "cg",
       "campo grande/ms"
-    ]
+    ],
+    "population": 905025
   },
   {
     "ibge_id": "5208707",
@@ -9095,7 +9110,8 @@
       "gyn",
       "goiânia go",
       "goiania/go"
-    ]
+    ],
+    "population": 1542085
   },
   {
     "ibge_id": "5300108",
@@ -9111,7 +9127,8 @@
       "bsb",
       "brasília df",
       "brasilia/df"
-    ]
+    ],
+    "population": 3094325
   },
   {
     "ibge_id": "2103000",

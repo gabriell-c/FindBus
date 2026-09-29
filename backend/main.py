@@ -1,18 +1,13 @@
 import sys
-import asyncio
-# Importar asyncio_new_event_loop técnicas
-if sys.platform == "win32":
-    try:
-        import nest_asyncio
-        nest_asyncio.apply()
-        print("[EventLoop] nest_asyncio aplicado para compatibilidade Windows + Playwright")
-    except ImportError:
-        print("[EventLoop] nest_asyncio não instalado - Playwright pode travar no Windows")
-
 from pathlib import Path
 # Adiciona a raiz do projeto ao PYTHONPATH
 project_root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(project_root))
+
+# Configurar logging para stdout
+import logging
+logging.basicConfig(level=logging.INFO, format='%(levelname)s:%(name)s:%(message)s')
+logging.getLogger().setLevel(logging.INFO)
 
 from fastapi import FastAPI, Query, HTTPException
 import uuid
@@ -28,6 +23,9 @@ from src.core.models import City, TripSegment, RouteOption, ConnectionInfo
 from src.config import settings
 
 app = FastAPI(title="FindBus API - Enhanced")
+
+# Semaphore to limit concurrent browser instances (critical on Windows with multiple Playwright/Camoufox)
+_BROWSER_SEMAPHORE = asyncio.Semaphore(2)  # Max 2 concurrent browser operations
 
 # Enable CORS
 app.add_middleware(
@@ -47,11 +45,12 @@ _results_cache: dict[str, dict[str, Any]] = {}
 _CACHE_TTL_SECONDS = 300  # 5 minutos
 
 
-def _cache_key(origin_name: str, dest_name: str, travel_date: str) -> str:
-    """Gera chave canônica para cache."""
+def _cache_key(origin_name: str, dest_name: str, travel_date: str, providers_filter=None) -> str:
+    """Gera chave canônica para cache, incluindo filtro de providers."""
     def slugify(name: str) -> str:
         return name.lower().strip().replace(" ", "-")
-    return f"{slugify(origin_name)}|{slugify(dest_name)}|{travel_date}"
+    providers_str = "|".join(sorted(providers_filter)) if providers_filter else "all"
+    return f"{slugify(origin_name)}|{slugify(dest_name)}|{travel_date}|{providers_str}"
 
 
 def _get_cached(key: str) -> Optional[dict[str, Any]]:
@@ -75,24 +74,35 @@ class SearchRequest(BaseModel):
     destination: str
     date: str
     return_date: Optional[str] = None
+    providers: Optional[List[str]] = None  # Filtro opcional de provedores
 
 async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: float = 45.0, retries: int = 2) -> List[TripSegment]:
     """Runs scraper with timeout + retries.
     Retries avoid transient network hiccups and give Playwright a chance to load slow sites.
+    Uses a semaphore to limit concurrent browser instances (critical on Windows).
     """
     import inspect
     last_error: Optional[Exception] = None
+    print(f"[DEBUG] Starting {scraper.source_name} for {origin_city.name} -> {dest_city.name}")
     for attempt in range(1, retries + 2):  # 1 initial + retries retries
         try:
             date_obj = travel_date if isinstance(travel_date, datetime) else datetime.combine(travel_date, datetime.min.time())
             coro = scraper._search(origin_city, dest_city, date_obj)
             if inspect.iscoroutine(coro):
-                return await asyncio.wait_for(coro, timeout=timeout)
+                async with _BROWSER_SEMAPHORE:
+                    print(f"[DEBUG] {scraper.source_name} acquired semaphore, running...")
+                    result = await asyncio.wait_for(coro, timeout=timeout)
+                    print(f"[DEBUG] {scraper.source_name} returned {len(result)} trips")
+                    return result
             else:
-                return await asyncio.wait_for(
-                    asyncio.to_thread(lambda: scraper._search(origin_city, dest_city, date_obj)),
-                    timeout=timeout
-                )
+                async with _BROWSER_SEMAPHORE:
+                    print(f"[DEBUG] {scraper.source_name} acquired semaphore (sync), running...")
+                    result = await asyncio.wait_for(
+                        asyncio.to_thread(lambda: scraper._search(origin_city, dest_city, date_obj)),
+                        timeout=timeout
+                    )
+                    print(f"[DEBUG] {scraper.source_name} returned {len(result)} trips (sync)")
+                    return result
         except asyncio.TimeoutError:
             if attempt <= retries:
                 print(f"[Retry {attempt}/{retries}] {scraper.source_name} timeout for {origin_city.name} -> {dest_city.name}, retrying...")
@@ -102,6 +112,7 @@ async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: flo
         except Exception as e:
             last_error = e
             err_msg = str(e)
+            print(f"[ERROR] {scraper.source_name} exception on attempt {attempt}: {type(e).__name__}: {err_msg[:200]}")
             if "429" in err_msg or "anti-bot" in err_msg.lower():
                 print(f"[AntiBot] {scraper.source_name} blocked for {origin_city.name} -> {dest_city.name}")
                 return []
@@ -163,13 +174,22 @@ async def search_trips(
         except ValueError:
             return {"error": f"Formato de data inválido. Use YYYY-MM-DD: {req.date}"}
 
-        cache_key = _cache_key(origin_city.name, dest_city.name, req.date)
+        # Aplicar filtro de providers se informado (ANTES do cache check)
+        providers_filter = req.providers if req.providers else None
+
+        cache_key = _cache_key(origin_city.name, dest_city.name, req.date, providers_filter)
         cached = _get_cached(cache_key)
         if cached:
             # Combine cached raw routes
             all_cached_routes = cached.get("raw_routes", []) + cached.get("combined_routes_raw", [])
             if all_cached_routes:
-                # Re-apply filter if needed
+                # Re-apply provider filter if needed
+                if providers_filter:
+                    all_cached_routes = [
+                        r for r in all_cached_routes
+                        if r.get("source", "").lower() in [p.lower() for p in providers_filter]
+                    ]
+                # Re-apply filterCompany if needed
                 if filterCompany:
                     fc_lower = filterCompany.strip().lower()
                     all_cached_routes = [
@@ -209,7 +229,7 @@ async def search_trips(
         print(f"[Search] {origin_city.name} ({origin_city.state}) -> {dest_city.name} ({dest_city.state}) on {req.date}")
 
         # Get enabled scrapers
-        def get_enabled_scrapers():
+        def get_enabled_scrapers(providers_filter=None):
             scrapers = [
                 ("clickbus", ClickBusScraper()),
                 ("buser", BuserScraper()),
@@ -223,32 +243,39 @@ async def search_trips(
             for name, s in scrapers:
                 src_cfg = getattr(getattr(settings, 'sources', None), name, None)
                 if src_cfg and src_cfg.enabled:
-                    enabled.append((name, s))
+                    # Se providers_filter estiver definido, só inclui os solicitados
+                    if providers_filter:
+                        if name in providers_filter:
+                            enabled.append((name, s))
+                    else:
+                        enabled.append((name, s))
             return enabled
 
-        enabled_scrapers = get_enabled_scrapers()
-        print(f"[Search] Using {len(enabled_scrapers)} enabled scrapers")
+        # Aplicar filtro de providers se informado
+        providers_filter = req.providers if req.providers else None
+        enabled_scrapers = get_enabled_scrapers(providers_filter)
+        print(f"[Search] Using {len(enabled_scrapers)} enabled scrapers (providers: {providers_filter or 'all'})")
 
         # 1. Search direct routes
         all_direct_trips: List[TripSegment] = []
         scraper_results = {}
 
         async def search_all():
-            tasks = []
+            # Sequential execution to avoid Playwright concurrency issues on Windows
             for name, scraper in enabled_scrapers:
-                tasks.append(asyncio.create_task(safe_search(scraper, origin_city, dest_city, travel_date)))
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for (name, scraper), result in zip(enabled_scrapers, results):
+                print(f"[DEBUG] Running {name}...")
+                result = await safe_search(scraper, origin_city, dest_city, travel_date)
+                print(f"[DEBUG] {name}: {len(result)} trips")
                 if isinstance(result, list):
                     scraper_results[name] = result
                     all_direct_trips.extend(result)
-                elif isinstance(result, Exception):
-                    print(f"[Error] {name} raised: {result}")
 
         await search_all()
 
         # Filter invalid trips
+        print(f"[DEBUG] Before filter: {len(all_direct_trips)} direct trips")
         all_direct_trips = filter_valid_trips(all_direct_trips)
+        print(f"[DEBUG] After filter: {len(all_direct_trips)} valid trips")
 
         # Group by source
         trips_by_source = {}
@@ -264,9 +291,13 @@ async def search_trips(
         # 2. Find viable hubs
         hub_candidates = city_repo.get_hub_cities()
         hubs = filter_viable_hubs(origin_city, dest_city, hub_candidates)
+
+        # Limit hub search if we already have enough direct routes
+        if len(all_direct_trips) >= 15:
+            hubs = hubs[:1]  # Only check top hub if we have enough direct options
         print(f"[Search] Found {len(hubs)} viable hubs: {[h.name for h in hubs]}")
 
-        # 3. Search hub routes
+        # 3. Search hub routes with global timeout
         all_combined_routes: List[RouteOption] = []
 
         async def search_hubs():
@@ -307,7 +338,11 @@ async def search_trips(
                 if isinstance(res, list):
                     all_combined_routes.extend(res)
 
-        await search_hubs()
+        try:
+            await asyncio.wait_for(search_hubs(), timeout=60.0)
+        except asyncio.TimeoutError:
+            print(f"[Search] Hub search timed out after 60s, using direct routes only")
+            all_combined_routes = []
 
         print(f"[Search] Found {len(all_combined_routes)} combined routes via hubs")
 

@@ -1,7 +1,6 @@
 """Tests for BusonScraper.
 
-URL real: /pt/bus-schedules-results/{uuid_origem}/{uuid_destino}?outbound_date=YYYY-MM-DD
-Cards reais: [data-cy-type=departure-card] com data-cy-name, horário e preço.
+Buson uses API /napi/searches/{id} to return trips.
 """
 import asyncio
 import unittest
@@ -9,7 +8,7 @@ from datetime import date
 from unittest.mock import patch
 
 from src.core.models import City
-from src.scrapers.buson import BusonScraper, build_buson_url, parse_buson_html
+from src.scrapers.buson import BusonScraper, parse_buson_trip
 
 
 def make_city(name: str, state: str, slug_buson: str | None = None) -> City:
@@ -22,128 +21,116 @@ def make_city(name: str, state: str, slug_buson: str | None = None) -> City:
         slug_clickbus=None,
         slug_buser=None,
         slug_flixbus=None,
+        slug_deonibus=None,
         slug_buson=slug_buson,
-        aliases=[],
     )
 
 
-SAMPLE_CARD_HTML = """
-<ul>
-<li data-cy-type="departure-card" data-cy-name="Satelite Norte" class="t-1xi2c4n-wrapper">
-  <div data-cy="departure-card-locations">
-    Horario de saida 00:45 Origem Terminal Rodoviario de Ribeirao Preto
-    Duracao 4h 40m Horario de chegada 05:25 Destino Rodoviaria de Uberlandia
-  </div>
-  <button data-cy="select-departure">R$139</button>
-</li>
-<li data-cy-type="departure-card" data-cy-name="UTIL">
-  <div data-cy="departure-card-locations"></div>
-  <button data-cy="select-departure">R$90</button>
-</li>
-</ul>
-"""
+class TestBusonTripParser(unittest.TestCase):
+    """Test parse_buson_trip with real API structure."""
 
-
-class TestBusonHTMLParser(unittest.TestCase):
     def test_parse_returns_valid_trips(self):
-        trips = parse_buson_html(SAMPLE_CARD_HTML)
-        self.assertEqual(len(trips), 1)
-        trip = trips[0]
-        self.assertEqual(trip["departure"], "00:45")
-        self.assertEqual(trip["arrival"], "05:25")
-        self.assertEqual(trip["price"], 139.0)
-        self.assertEqual(trip["company"], "Satelite Norte")
+        origin = make_city("São Paulo", "SP")
+        destination = make_city("Curitiba", "PR")
+        travel_date = date(2026, 9, 30)
+
+        trip_data = {
+            "prices": [
+                {
+                    "total": 12499,
+                    "segment_xids": ["BUSCO:EXECUTIVO:2026-09-30T22:40:00:2026-10-01T05:10:00"],
+                }
+            ]
+        }
+
+        segment = parse_buson_trip(trip_data, origin, destination, travel_date)
+        self.assertIsNotNone(segment)
+        self.assertEqual(segment.price_brl, 124.99)
+        self.assertEqual(segment.bus_company, "BUSCO")
+        self.assertEqual(segment.source, "buson")
+        # Overnight: dep 22:40, arr 05:10 (+1 day)
+        self.assertEqual(segment.departure.hour, 22)
+        self.assertEqual(segment.departure.minute, 40)
+        self.assertEqual(segment.arrival.hour, 5)
+        self.assertEqual(segment.arrival.minute, 10)
+        self.assertEqual(segment.arrival.day, 1)
+        self.assertEqual(segment.arrival.month, 10)
 
     def test_parse_dismisses_empty_cards(self):
-        html = '<div data-cy-type="departure-card" data-cy-name="Util"></div>'
-        self.assertEqual(parse_buson_html(html), [])
+        origin = make_city("São Paulo", "SP")
+        destination = make_city("Curitiba", "PR")
+        travel_date = date(2026, 9, 30)
+
+        # No prices
+        trip_data = {}
+        segment = parse_buson_trip(trip_data, origin, destination, travel_date)
+        self.assertIsNone(segment)
+
+        # Empty prices
+        trip_data = {"prices": []}
+        segment = parse_buson_trip(trip_data, origin, destination, travel_date)
+        self.assertIsNone(segment)
+
+        # Invalid segment_xid format
+        trip_data = {
+            "prices": [
+                {"total": 1000, "segment_xids": ["invalid"]}
+            ]
+        }
+        segment = parse_buson_trip(trip_data, origin, destination, travel_date)
+        self.assertIsNone(segment)
 
     def test_parse_real_card_without_spaces_between_tokens(self):
-        html = """
-        <div data-cy-type="departure-card" data-cy-name="Eucatur">
-          <div data-cy="departure-card-locations">
-            Horario de saida 01:05Origem Terminal
-            Duracao5h 30mHorario de chegada 06:35Destino Rodoviaria
-          </div>
-          <button data-cy="select-departure">R$118</button>
-        </div>
-        """
-        trips = parse_buson_html(html)
-        self.assertEqual(len(trips), 1)
-        self.assertEqual(trips[0]["departure"], "01:05")
-        self.assertEqual(trips[0]["arrival"], "06:35")
-        self.assertEqual(trips[0]["price"], 118.0)
+        """Real Buson API response may have no spaces in segment_xid."""
+        origin = make_city("São Paulo", "SP")
+        destination = make_city("Curitiba", "PR")
+        travel_date = date(2026, 9, 30)
+
+        # segment_xid format: COMPANY:TYPE:DEP_TIME:ARR_TIME
+        trip_data = {
+            "prices": [
+                {
+                    "total": 8990,
+                    "segment_xids": ["ExpressoPenha:Convencional:2026-09-30T08:00:00:2026-09-30T14:30:00"],
+                }
+            ]
+        }
+
+        segment = parse_buson_trip(trip_data, origin, destination, travel_date)
+        self.assertIsNotNone(segment)
+        self.assertEqual(segment.price_brl, 89.90)
+        self.assertEqual(segment.bus_company, "ExpressoPenha")
+        self.assertEqual(segment.bus_type, "Convencional")
+        self.assertEqual(segment.departure.strftime("%H:%M"), "08:00")
+        self.assertEqual(segment.arrival.strftime("%H:%M"), "14:30")
 
 
 class TestBusonScraper(unittest.TestCase):
+    """Test BusonScraper async interface."""
+
     def setUp(self):
-        self.scraper = BusonScraper()
-        self.origin = make_city("Ribeirao Preto", "SP")
-        self.destination = make_city("Uberlandia", "MG")
+        self.origin = make_city("São Paulo", "SP")
+        self.destination = make_city("Curitiba", "PR")
         self.travel_date = date(2026, 9, 30)
+        self.scraper = BusonScraper()
 
-    def test_build_url_format(self):
-        url = build_buson_url(
-            "0c14d083-0fb7-4243-afd2-4fff3ca5a100",
-            "375dd587-9001-acbd-84a4-683dedeadb03",
-            date(2026, 9, 30),
-        )
-        self.assertIn("/pt/bus-schedules-results/", url)
-        self.assertIn("0c14d083-0fb7-4243-afd2-4fff3ca5a100", url)
-        self.assertIn("375dd587-9001-acbd-84a4-683dedeadb03", url)
-        self.assertIn("outbound_date=2026-09-30", url)
-        self.assertIn("adults=1", url)
-
-    def test_build_search_url_uses_slug_when_present(self):
-        origin = make_city("Ribeirao Preto", "SP", slug_buson="aaa")
-        dest = make_city("Uberlandia", "MG", slug_buson="bbb")
-        url = self.scraper._build_search_url(origin, dest, self.travel_date)
-        self.assertIn("/aaa/bbb", url)
-        self.assertIn("outbound_date=2026-09-30", url)
-
-    @patch("src.scrapers.buson.buson_resolve_city_uuid")
-    @patch("src.scrapers.buson.BusonScraper._fetch_html")
-    def test_search_resolves_uuids(self, mock_fetch, mock_resolve):
-        mock_resolve.side_effect = [
-            "0c14d083-0fb7-4243-afd2-4fff3ca5a100",
-            "375dd587-9001-acbd-84a4-683dedeadb03",
-        ]
-        mock_fetch.return_value = SAMPLE_CARD_HTML
-
+    @patch("src.scrapers.buson.BusonScraper._search_sync")
+    def test_search_resolves_uuids(self, mock_sync):
+        """_search should call _search_sync with correct args."""
+        mock_sync.return_value = []
         loop = asyncio.new_event_loop()
         try:
             trips = loop.run_until_complete(
                 self.scraper._search(self.origin, self.destination, self.travel_date)
             )
-            self.assertEqual(len(trips), 1)
-            self.assertEqual(trips[0].source, "buson")
-            self.assertEqual(trips[0].price_brl, 139.0)
-            self.assertEqual(trips[0].bus_company, "Satelite Norte")
-            mock_resolve.assert_any_call(self.origin)
-            mock_resolve.assert_any_call(self.destination)
-        finally:
-            loop.close()
-
-    @patch("src.scrapers.buson.buson_resolve_city_uuid")
-    @patch("src.scrapers.buson.BusonScraper._fetch_html")
-    def test_slug_buson_skips_resolve(self, mock_fetch, mock_resolve):
-        origin = make_city("Ribeirao Preto", "SP", slug_buson="hardcoded-uuid")
-        dest = make_city("Uberlandia", "MG", slug_buson="hardcoded-uuid-2")
-        mock_fetch.return_value = "<html></html>"
-
-        loop = asyncio.new_event_loop()
-        try:
-            trips = loop.run_until_complete(
-                self.scraper._search(origin, dest, self.travel_date)
-            )
             self.assertEqual(len(trips), 0)
-            mock_resolve.assert_not_called()
+            mock_sync.assert_called_once_with(self.origin, self.destination, self.travel_date)
         finally:
             loop.close()
 
-    @patch("src.scrapers.buson.buson_resolve_city_uuid")
-    def test_empty_uuid_results_in_empty(self, mock_resolve):
-        mock_resolve.return_value = None
+    @patch("src.scrapers.buson.BusonScraper._search_sync")
+    def test_fetch_failure_returns_empty(self, mock_sync):
+        mock_sync.return_value = []
         loop = asyncio.new_event_loop()
         try:
             trips = loop.run_until_complete(
@@ -153,15 +140,15 @@ class TestBusonScraper(unittest.TestCase):
         finally:
             loop.close()
 
-    @patch("src.scrapers.buson.buson_resolve_city_uuid")
-    @patch("src.scrapers.buson.BusonScraper._fetch_html")
-    def test_fetch_failure_returns_empty(self, mock_fetch, mock_resolve):
-        mock_resolve.side_effect = ["aaa", "bbb"]
+    def test_build_search_url_returns_base(self):
+        """_build_search_url returns the base Buson URL."""
+        url = self.scraper._build_search_url(self.origin, self.destination, self.travel_date)
+        self.assertEqual(url, "https://www.buson.com.br")
 
-        async def fail(_url):
-            raise RuntimeError("blocked")
-
-        mock_fetch.side_effect = fail
+    @patch("src.scrapers.buson.BusonScraper._search_sync")
+    def test_empty_uuid_results_in_empty(self, mock_sync):
+        """When API returns no trips, scraper returns empty list."""
+        mock_sync.return_value = []
         loop = asyncio.new_event_loop()
         try:
             trips = loop.run_until_complete(

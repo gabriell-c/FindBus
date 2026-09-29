@@ -42,177 +42,165 @@ MANIFEST
 # ============================================
 # 3. CACHE DO PROJETO (SCRAPER E BIBLIOTECA)
 # ============================================
-cache/
-cache.db
-*.sqlite3
-*.db
-*.db-journal
-.e2e_cache/
-_scraper_cache/
+.cache/
+src/cache/scraper_cache.db
+cache/scraper_cache.db
 
 # ============================================
-# 4. TESTES E COBERTURA
+# 4. DADOS E CONFIGURAÇÕES
 # ============================================
-.pytest_cache/
-htmlcov/
-.coverage
-.coverage.*
-coverage/
-tests/.coverage
-test-results/
-junit.xml
-*.snap
-*.snap.new
-
-# ============================================
-# 5. TELAS E SCREENSHOTS DE TESTE
-# ============================================
-e2e_screenshots/
-*.png
-*.jpg
-*.jpeg
-*.gif
-*.webp
-*.mp4
-*.mov
-*.gif
-*.webm
-
-# ============================================
-# 6. BUILD DO FRONTEND
-# ============================================
-webapp/.next/
-webapp/.cache/
-webapp/node_modules/
-frontend_next/.next/
-frontend_next/node_modules/
-frontend/.cache/
-frontend/node_modules/
-node_modules/
-
-# ============================================
-# 7. AMBIENTE LOCAL / VARIAVEIS DE AMBIENTE
-# ============================================
-.env
-.env.local
-.env.*.local
-.env.production
-.env.staging
-*.secret
-secrets/
-config/secrets/
-
-# ============================================
-# 8. ARQUIVOS DO USUÁRIO / SO
-# ============================================
-.DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
-Thumbs.db
-desktop.ini
-Thumbs.db
-*.swp
-*.swo
-*~
-
-# ============================================
-# 9. ARQUIVOS TEMPORÁRIOS
-# ============================================
-tmp/
-temp/
-.tmp/
-.Temp/
-.temp/
-*.tmp
-*.temp
-backup/
-*.backup
-*.bak
-dump.rdb
-__MACOSX/
-
-# ============================================
-# 10. LOGS
-# ============================================
-*.log
-logs/
-log/
-
-# ============================================
-# 11. ARQUIVOS DE DOCUMENTAÇÃO INTERNA / DEBUG
-# ============================================
-.trae/
-.tragen/
-.claude/plans/
-docs/_drafts/
-*.md.bak
-plano-*.md
-plano_detalhado*.md
-plano_execucao_*.md
-plano_migracao*.md
-
-# ============================================
-# 12. ARQUIVOS DE PERFIL / RESULTADOS TEMPORÁRIOS
-# ============================================
-FINAL_SUMMARY.md
-INTEGRATION_RESULTS.md
-INTERESTING_TESTS.md
-TEST_SUMMARY.md
-*.txt
-*.html
-debug-*.md
-example*.py
-
-# ============================================
-# 13. SCRIPTS DE TESTE NÃO PRODUTIVOS
-# ============================================
-install_*.py
-probe_*.py
-synthetic_generator.py
-e2e_test_runner.py
-e2e_final.py
-e2e_screenshots.py
-add_cities.py
-api_results.txt
-test_search.py
-
-# ============================================
-# 14. ARQUIVOS DE DADOS CRUS (se houver)
-# ============================================
+data/nominatim_cache.json
 data/cities_raw.json
 data/*.csv
 data/*.xlsx
 data/*.jsonl
 
 # ============================================
-# 15. ARQUIVOS DE PERFIL (BROWSER)
+# 5. ARQUIVOS DE DEBUG / TEMPORÁRIOS
 # ============================================
-playwright_browsers/
-camoufox_browser/
-.chromium/
-.chrome/
-.firefox/
+*.log
+*.err
+*.out
+*.ps1
+nul
 
-# Temporary test/debug scripts
-reproduce_playwright_error.py
+# Temporary HTML files from scraping
+*.html
+debug*.html
+*_tmp*.html
+*_probe.html
+*_results*.html
+*_full.html
+*_card.html
+*_search.html
+*_home.html
+*_page.html
+*_result.html
+duck_*.html
+e2e_report.html
+scraper_debug_quick_report.html
+
+# Temporary JSON files
+debug*.json
+*_response.json
+*_results.json
+*_api.json
+buser_response.json
+temp_new_cities.json
+
+# Temporary images/screenshots
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.svg
+buser_*.png
+clickbus_*.png
+flixbus_search.png
+*_error.png
+*_modal.png
+*_results.png
+*_search.png
+*_form.png
+*_home*.png
+*_card.png
+*_sorted*.png
+*_filtered*.png
+*_timeout*.png
+*_invalid*.png
+live_*.png
+01_*.png
+02_*.png
+03_*.png
+04_*.png
+05_*.png
+06_*.png
+07_*.png
+08_*.png
+09_*.png
+10_*.png
+
+# Temporary text files
+api_results.txt
+*.md.bak
+*.md~
+
+# Temporary Python scripts (not part of the project)
+*.py.bak
+*.py~
+_add_cities.py
+add_cities.py
+reproduce_*.py
+e2e_*.py
+run_*.bat
+run_*.py
+scraper_debug*.py
 test_api.py
 test_clickbus.py
 test_edge_cases.py
 test_massive_routes.py
 test_scrapers.py
 tmp_test_request.py
+test_*.py
 script_*.py
 debug-*.py
+debug-*.md
+
+# Summary/Report files (non-essential)
+*_SUMMARY.md
+*_RESULTS.md
+*_INTERESTING*.md
+*_TEST*.md
+plano-*.md
+FINAL_SUMMARY.md
+INTEGRATION_RESULTS.md
+INTERESTING_TESTS.md
+TEST_SUMMARY.md
+
+# Skills lock file
+skills-lock.json
+
+# Browser artifacts
+.playwright/
+.chromium/
+.chrome/
+.firefox/
+
+# Temporary directories
+screenshots/
+e2e_screenshots/
+qa_simulation/
+.cache/
+.pytest_cache/
 
 # Server outputs
 server.err
 server.out
-run_all_tests.bat
-run_full_e2e_test.py
-run_python.bat
-scraper_debug.py
-scraper_debug_quick.py
+server.log
+
+# Temporary test files
+tests/e2e_screenshots.py
+tests/massive_coverage_tests.py
+tests/test_comprehensive_routes.py
+
+# Build artifacts for webapp
+webapp/.next/
+webapp/node_modules/
+webapp/out/
+
+# Backend scripts (temporary probes)
+backend/scripts/
+
+# Data files (runtime generated)
+data/*.db
+data/*.json
 data/malhas_cache.json
+
+# New requirements file
+requirements.txt
+
+# OS files
+.DS_Store
+Thumbs.db
+Thumbs.db:encryption

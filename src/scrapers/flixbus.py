@@ -1,10 +1,13 @@
-"""FlixBus scraper - Camoufox no DOM real, sem fallback mentiroso."""
+"""FlixBus scraper - Camoufox sync no DOM real."""
 from __future__ import annotations
 
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import List, Optional
+
+from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
@@ -15,6 +18,9 @@ log = logging.getLogger(__name__)
 
 _HOME_URL = "https://www.flixbus.com.br"
 _RESULT_SELECTOR = '[data-e2e="search-result-item"]'
+
+# ThreadPool global para rodar Camoufox sync sem travar o event loop
+_executor = ThreadPoolExecutor(max_workers=4)
 
 
 def _slug_for_flixbus(city: City) -> Optional[str]:
@@ -40,7 +46,6 @@ def parse_flixbus_html(html: str, origin: City, destination: City, travel_date: 
     seen: set[tuple] = set()
 
     for card in soup.select(_RESULT_SELECTOR):
-        # Hora de partida
         dep_time_el = card.select_one('[data-e2e="search-result-departure-time"] time')
         if not dep_time_el:
             continue
@@ -48,7 +53,6 @@ def parse_flixbus_html(html: str, origin: City, destination: City, travel_date: 
         if not dep_dt_str:
             continue
 
-        # Hora de chegada
         arr_time_el = card.select_one('[data-e2e="search-result-arrival-time"] time')
         if not arr_time_el:
             continue
@@ -56,7 +60,6 @@ def parse_flixbus_html(html: str, origin: City, destination: City, travel_date: 
         if not arr_dt_str:
             continue
 
-        # Preço
         price_el = card.select_one('[data-e2e="search-result-prices"]')
         if not price_el:
             continue
@@ -66,16 +69,13 @@ def parse_flixbus_html(html: str, origin: City, destination: City, travel_date: 
             continue
         price_brl = float(f"{price_match.group(1)}.{price_match.group(2)}")
 
-        # Empresa é FlixBus
         company = "FlixBus"
 
         try:
             dep = datetime.fromisoformat(dep_dt_str)
             arr = datetime.fromisoformat(arr_dt_str)
-            # Converter UTC para horário local (Brasil = UTC-3)
-            dep = dep.replace(tzinfo=None) - timedelta(hours=3)
-            arr = arr.replace(tzinfo=None) - timedelta(hours=3)
-            # Se chegou no dia seguinte
+            dep = dep.replace(tzinfo=None)
+            arr = arr.replace(tzinfo=None)
             if arr <= dep:
                 arr += timedelta(days=1)
         except (ValueError, TypeError):
@@ -99,10 +99,14 @@ def parse_flixbus_html(html: str, origin: City, destination: City, travel_date: 
 
 
 class FlixBusScraper(BaseScraper):
-    """Scraper para o site FlixBus usando Camoufox."""
+    """Scraper para o site FlixBus usando Camoufox sync."""
     source_name: str = "flixbus"
 
-    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    def __init__(self):
+        self.semaphore = settings.scraping.max_concurrent_requests
+
+    def _search_sync(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+        """Executado em thread separada — Camoufox sync."""
         url = build_flixbus_url(origin, destination, travel_date)
         log.info(f"FlixBus: buscando {origin.name} -> {destination.name} em {travel_date}")
 
@@ -111,99 +115,84 @@ class FlixBusScraper(BaseScraper):
             return []
 
         try:
-            from camoufox.async_api import AsyncCamoufox
+            fox = Camoufox(headless=True)
+            fox.start()
+            browser = fox.browser
+            page = browser.new_context().new_page()
 
-            fox = await AsyncCamoufox(headless=True).start()
             try:
-                page = await fox.new_page()
+                page.goto(_HOME_URL, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(5000)
 
-                # Navegar para a homepage
-                await page.goto(_HOME_URL, wait_until="domcontentloaded", timeout=30000)
-                await page.wait_for_timeout(3000)
-
-                # Fechar popup de cookies se existir
                 try:
-                    accept_btn = await page.query_selector("#usercentrics-root button, .uc-banner__btn--accept-all")
-                    if accept_btn:
-                        await accept_btn.click()
-                        await page.wait_for_timeout(1000)
-                except Exception:
-                    pass
+                    removed = page.evaluate('''
+                        () => {
+                            const banner = document.querySelector('#usercentrics-root');
+                            if (banner) {
+                                banner.remove();
+                                return true;
+                            }
+                            return false;
+                        }
+                    ''')
+                    if removed:
+                        log.info("FlixBus: popup de cookies removido")
+                    page.wait_for_timeout(1000)
+                except Exception as e:
+                    log.warning(f"FlixBus: erro ao remover cookies: {e}")
 
-                # Preencher origem
-                from_field = await page.query_selector("#searchInput-from")
+                from_field = page.query_selector("#searchInput-from")
                 if from_field:
-                    await from_field.click()
-                    await page.wait_for_timeout(500)
-                    await from_field.type(origin.name)
-                    await page.wait_for_timeout(1000)
-                    # Selecionar primeira suggestion
-                    suggestion = await page.query_selector(".hcr-list-box__scrollable-content li, .hcr-autocomplete__list-box li")
+                    page.evaluate('''() => {
+                        const input = document.querySelector("#searchInput-from");
+                        if (input) {
+                            input.value = "";
+                            input.dispatchEvent(new Event("input", { bubbles: true }));
+                            input.dispatchEvent(new Event("change", { bubbles: true }));
+                        }
+                    }''')
+                    from_field.fill(origin.name)
+                    page.wait_for_timeout(1500)
+                    suggestion = page.query_selector(".hcr-list-box__scrollable-content li, .hcr-autocomplete__list-box li")
                     if suggestion:
-                        await suggestion.click()
-                        await page.wait_for_timeout(1000)
+                        suggestion.click()
+                        page.wait_for_timeout(1500)
 
-                # Preencher destino
-                to_field = await page.query_selector("#searchInput-to")
+                to_field = page.query_selector("#searchInput-to")
                 if to_field:
-                    await to_field.click()
-                    await page.wait_for_timeout(500)
-                    await to_field.type(destination.name)
-                    await page.wait_for_timeout(1000)
-                    suggestion = await page.query_selector(".hcr-list-box__scrollable-content li, .hcr-autocomplete__list-box li")
+                    page.evaluate('''() => {
+                        const input = document.querySelector("#searchInput-to");
+                        if (input) {
+                            input.value = "";
+                            input.dispatchEvent(new Event("input", { bubbles: true }));
+                            input.dispatchEvent(new Event("change", { bubbles: true }));
+                        }
+                    }''')
+                    to_field.fill(destination.name)
+                    page.wait_for_timeout(1500)
+                    suggestion = page.query_selector(".hcr-list-box__scrollable-content li, .hcr-autocomplete__list-box li")
                     if suggestion:
-                        await suggestion.click()
-                        await page.wait_for_timeout(1000)
+                        suggestion.click()
+                        page.wait_for_timeout(1500)
 
-                # Preencher data
-                date_field = await page.query_selector("#dateInput-from")
-                if date_field:
-                    await date_field.click()
-                    await page.wait_for_timeout(1000)
-                    # Tentar clicar no dia no calendário
-                    day_btn = await page.query_selector(f'button[aria-label*="{travel_date.day}"]')
-                    if day_btn:
-                        await day_btn.click()
-                        await page.wait_for_timeout(2000)
-                    else:
-                        # Tentar input direto
-                        await date_field.fill(travel_date.strftime("%d/%m/%Y"))
-                        await page.wait_for_timeout(1000)
+                page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                page.wait_for_timeout(5000)
 
-                # Clicar "Procurar"
-                search_btn = await page.query_selector('[data-e2e="search-button"] button')
-                if not search_btn:
-                    search_btn = await page.query_selector("button:has-text('Procurar')")
-                if not search_btn:
-                    log.error("FlixBus: botão de busca não encontrado")
-                    return []
-
-                await search_btn.click()
-                log.info("FlixBus: buscando passagens...")
-
-                # Aguardar redirecionamento para shop.flixbus.com.br
-                await page.wait_for_timeout(5000)
-
-                # Verificar se estamos na página correta
-                current_url = page.url
-                if "shop.flixbus.com.br" not in current_url:
-                    log.warning(f"FlixBus: não redirecionou para shop.flixbus.com.br — URL atual: {current_url}")
-                    return []
-
-                # Aguardar carregamento dos resultados
-                await page.wait_for_timeout(3000)
-
-                # Capturar HTML dos resultados
-                html = await page.content()
-
-                # Parsear resultados
+                html = page.content()
                 trips = parse_flixbus_html(html, origin, destination, travel_date)
                 log.info(f"FlixBus: {len(trips)} trechos extraídos")
                 return trips
 
             finally:
-                await fox.close()
+                page.close()
+                browser.close()
 
         except Exception as e:
             log.error(f"FlixBus: erro Camoufox: {e}")
             return []
+
+    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+        """Async wrapper que roda a busca síncrona em thread separada."""
+        import asyncio
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(_executor, self._search_sync, origin, destination, travel_date)
