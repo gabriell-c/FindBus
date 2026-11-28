@@ -1,0 +1,298 @@
+"""EXIT MANAGER — pool de saídas de IP 100% grátis, construído do zero.
+
+Pipeline: colheita de listas públicas -> validação contra o alvo real
+(200 + latência) -> pontuação -> rotação ponderada. O baixo volume do
+projeto (teto de buscas/hora) é o que torna saída grátis viável: cada IP
+carrega ~1 request/10min, impossível de flaggar isoladamente.
+
+Estado persistido em ``data/stealth_state/pool.json``.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from src.config import BASE_DIR, settings
+
+log = logging.getLogger(__name__)
+
+_POOL_DIR = BASE_DIR / "data" / "stealth_state"
+_POOL_FILE = _POOL_DIR / "pool.json"
+
+_DIRECT_KEY = "direct"
+
+
+@dataclass
+class ExitRecord:
+    key: str            # "ip:port" ou "direct"
+    proxy: Optional[str] = None  # "http://ip:port"; None = IP direto
+    successes: int = 0
+    failures: int = 0
+    last_used: float = 0.0
+    last_validated: float = 0.0
+    cooldown_until: float = 0.0
+    blacklist_until: float = 0.0
+    suspicion_strikes: int = 0
+    last_latency_s: float = 0.0   # média das tentativas válidas (0 = desconhecido)
+
+    @property
+    def score(self) -> float:
+        total = self.successes + self.failures
+        if total == 0:
+            return 0.5  # ainda não validado: neutro
+        return self.successes / total
+
+    def is_available(self, now: float) -> bool:
+        return now >= self.cooldown_until and now >= self.blacklist_until
+
+
+@dataclass
+class PoolState:
+    exits: Dict[str, ExitRecord] = field(default_factory=dict)
+    last_harvest: float = 0.0
+    last_refresh: float = 0.0
+
+
+class ExitPool:
+    """Gerencia a vida útil do pool: coleta, valida, pontua, escolhe, pune."""
+
+    def __init__(self, state_file: Path = _POOL_FILE) -> None:
+        self.state_file = Path(state_file)
+        self.state = self._load()
+
+    # ── persistência ─────────────────────────────────────────────────
+
+    def _load(self) -> PoolState:
+        if not self.state_file.exists():
+            return PoolState()
+        raw = json.loads(self.state_file.read_text(encoding="utf-8"))
+        exits = {k: ExitRecord(**v) for k, v in raw.get("exits", {}).items()}
+        return PoolState(exits=exits, last_harvest=raw.get("last_harvest", 0.0),
+                         last_refresh=raw.get("last_refresh", 0.0))
+
+    def _save(self) -> None:
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(
+            {"exits": {k: self._dump_exit(v) for k, v in self.state.exits.items()},
+             "last_harvest": self.state.last_harvest,
+             "last_refresh": self.state.last_refresh},
+            ensure_ascii=False, indent=2,
+        )
+        tmp = self.state_file.with_suffix(".tmp")
+        tmp.write_text(payload, encoding="utf-8")
+        os.replace(tmp, self.state_file)
+
+    @staticmethod
+    def _dump_exit(rec: ExitRecord) -> dict:
+        return rec.__dict__
+
+    # ── colheita ─────────────────────────────────────────────────────
+
+    def _parse_candidates(self, source) -> List[str]:
+        """Extrai 'ip:port' de uma resposta (JSON ou texto puro) e prefixa o scheme da fonte."""
+        from curl_cffi import requests
+
+        resp = requests.get(source.url, impersonate="chrome", timeout=25)
+        if resp.status_code != 200 or not resp.content:
+            log.warning(f"ExitPool: fonte {source.scheme} respondeu {resp.status_code}")
+            return []
+        raw = resp.content.decode("utf-8", "ignore")
+        items: list = []
+        try:
+            data = json.loads(raw)
+            if isinstance(data, list):
+                items = data
+            elif isinstance(data, dict):
+                items = data.get("proxy_list", data.get("items", []))
+        except json.JSONDecodeError:
+            items = []
+        if not items:
+            items = [ln.strip() for ln in raw.splitlines()]  # texto puro: 1 proxy por linha
+        out: List[str] = []
+        for item in items:
+            s = str(item).strip()
+            host, _, port = s.partition(":")
+            if not host or not port or host in ("0.0.0.0", "127.0.0.1"):
+                continue
+            out.append(f"{source.scheme}://{host}:{port}")
+        return out
+
+    def harvest(self) -> List[str]:
+        """Colhe candidatos das fontes configuradas. Retorna URLs de saída ('scheme://ip:port') únicas."""
+        seen: set = set()
+        candidates: List[str] = []
+        for source in settings.stealth.harvester_sources:
+            try:
+                for key in self._parse_candidates(source):
+                    if key not in seen and key not in self.state.exits:
+                        seen.add(key)
+                        candidates.append(key)
+            except Exception as e:
+                log.warning(f"ExitPool: falha na fonte {source.scheme}: {e}")
+        self.state.last_harvest = time.time()
+        self._save()
+        log.info(f"ExitPool: {len(candidates)} candidatos novos colhidos")
+        return candidates
+
+    # ── validação ────────────────────────────────────────────────────
+
+    def _validate_one(self, key: str) -> Optional[ExitRecord]:
+        """Testa 2 tentativas contra o alvo. Retorna record só se passar."""
+        from curl_cffi import requests
+
+        cfg = settings.stealth
+        proxies = {"http": key, "https": key}
+        passed = 0
+        latencies: List[float] = []
+        for _ in range(2):
+            t0 = time.time()
+            try:
+                r = requests.get(
+                    cfg.validator_url,
+                    impersonate="chrome",
+                    proxies=proxies,
+                    timeout=cfg.validator_timeout_s,
+                )
+                if r.status_code == 200:
+                    passed += 1
+                    latencies.append(time.time() - t0)
+            except Exception:
+                continue
+        if passed == 0:
+            return None
+        rec = self.state.exits.get(key)
+        if rec is None:
+            rec = ExitRecord(key=key, proxy=key)
+            self.state.exits[key] = rec
+        rec.last_validated = time.time()
+        rec.last_latency_s = (sum(latencies) / len(latencies)) if latencies else rec.last_latency_s
+        # score: 2/2 perfeito, 1/2 meia-confiança (mantém se já tinha histórico bom)
+        if rec.successes + rec.failures == 0:
+            rec.successes, rec.failures = passed, 2 - passed
+        return rec
+
+    def validate(self, candidates: List[str], limit: int) -> int:
+        """Valida até ``limit`` candidatos em paralelo. Retorna quantos entraram no pool."""
+        taken = candidates[:limit]
+        if not taken:
+            return 0
+        workers = min(8, len(taken))
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futures = {ex.submit(self._validate_one, k): k for k in taken}
+            ok = 0
+            for fut in as_completed(futures):
+                if fut.result() is not None:
+                    ok += 1
+        self._save()
+        log.info(f"ExitPool: validação -> {ok}/{len(taken)} candidatos aprovados")
+        return ok
+
+    def _available(self) -> List[ExitRecord]:
+        now = time.time()
+        return [e for e in self.state.exits.values() if e.is_available(now) and e.score >= 0.5]
+
+    def ensure_pool(self, min_valid: Optional[int] = None) -> int:
+        """Garante que o pool tenha pelo menos ``min_valid`` saídas válidas.
+
+        Colhe e valida em lotes de 50 até atingir o mínimo, com teto de
+        candidatos (200) e de tempo (90s) por passada — proxies grátis têm
+        taxa de aprovação baixa, então vale testar bastante. Retorna o
+        total de saídas disponíveis.
+        """
+        cfg = settings.stealth
+        min_valid = min_valid if min_valid is not None else cfg.min_valid_pool
+        now = time.time()
+        # tentativa recente: não revalidar toda busca (pool pode ser pequeno por tempo)
+        if now - self.state.last_refresh < cfg.pool_refresh_minutes * 60:
+            return len(self._available())
+
+        self.gc(cfg.max_pool_age_hours)  # limpa mortos antes de colhar de novo
+        candidates = self.harvest()
+        tested = 0
+        t0 = time.time()
+        while True:
+            if len(self._available()) >= min_valid:
+                break
+            if not candidates or tested >= 200 or time.time() - t0 > 90:
+                break
+            batch, candidates = candidates[:50], candidates[50:]
+            self.validate(batch, 50)
+            tested += len(batch)
+        # sem candidatos novos (ou já atingiu o mínimo): revalida parte do pool
+        # existente para não confiar em proxy que morreu depois da última checagem
+        pool_now = [e.key for e in self._available()]
+        if len(pool_now) <= 10 or (not candidates and len(self._available()) < min_valid):
+            self.validate(pool_now[:10], 10)
+        self.state.last_refresh = time.time()
+        self._save()
+        return len(self._available())
+
+    # ── rotação / punição ────────────────────────────────────────────
+
+    def pick(self) -> Optional[ExitRecord]:
+        """Menor uso primeiro (nunca-usado tem prioridade), depois score, depois
+        latência. Só saídas disponíveis (sem cooldown/blacklist) e score >= 0.5."""
+        now = time.time()
+        eligible = [
+            e for e in self.state.exits.values()
+            if e.is_available(now) and e.score >= 0.5
+        ]
+        if not eligible:
+            return None
+        # desempate: o que foi menos usado, então o mais confiável, então o mais rápido
+        eligible.sort(key=lambda e: (e.last_used, -e.score, e.last_latency_s))
+        chosen = eligible[0]
+        chosen.last_used = now
+        self._save()
+        return chosen
+
+    def gc(self, max_age_hours: int) -> int:
+        """Remove saídas mortas antigas (sem sucesso recente e com escore baixo).
+
+        Proxies grátis morrem rápido; segurar centenas de mortos no estado
+        só atrasa a colheita. Retorna quantas foram removidas.
+        """
+        now = time.time()
+        cutoff = now - max_age_hours * 3600
+        dead = [
+            k for k, e in self.state.exits.items()
+            if e.score < 0.5 and max(e.last_used, e.last_validated) < cutoff
+        ]
+        for k in dead:
+            del self.state.exits[k]
+        if dead:
+            self._save()
+            log.info(f"ExitPool: GC removeu {len(dead)} saídas mortas antigas")
+        return len(dead)
+
+    def record_success(self, key: str) -> None:
+        rec = self.state.exits.get(key) or (
+            self.state.exits.setdefault(key, ExitRecord(key=key))
+        )
+        rec.successes += 1
+        rec.last_used = time.time()
+        # recuperação: sucesso decai a suspeita
+        rec.suspicion_strikes = max(0, rec.suspicion_strikes - 1)
+        self._save()
+
+    def record_failure(self, key: str, *, cooldown: bool) -> None:
+        """Falha com sinal de bloqueio: strike + cooldown (ou blacklist em 2 strikes)."""
+        cfg = settings.stealth
+        rec = self.state.exits.get(key) or self.state.exits.setdefault(key, ExitRecord(key=key))
+        rec.failures += 1
+        rec.last_used = time.time()
+        rec.suspicion_strikes += 1
+        now = time.time()
+        if rec.suspicion_strikes >= 2:
+            rec.blacklist_until = now + cfg.blacklist_minutes * 60
+            log.warning(f"ExitPool: {key} na blacklist por {cfg.blacklist_minutes}min (2 strikes)")
+        else:
+            rec.cooldown_until = now + cfg.cooldown_minutes * 60
+            log.warning(f"ExitPool: {key} em cooldown {cfg.cooldown_minutes}min (suspeita)")
+        self._save()

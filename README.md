@@ -8,27 +8,31 @@
 - [Como funciona](#como-funciona)
 - [Tecnologias usadas](#tecnologias-usadas)
 - [Arquitetura do projeto](#arquitetura-do-projeto)
+- [Sistema anti-detecção](#sistema-anti-detecção-100-grátis-construído-do-zero)
 - [Requisitos](#requisitos)
 - [Instalação](#instalação)
 - [Uso](#uso)
-- [Estrutura de pastas](#estrutura-de-pastas)
 - [Testes](#testes)
+- [Progresso atual](#progresso-atual)
+- [Melhorias futuras](#melhorias-futuras)
 - [Contribuindo](#contribuindo)
 
 ---
 
 ## O que é
 
-**FindBus** é um buscador de passagens de ônibus 100% local que:
-- Rasta preços de **7 operadoras** (ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBLaCar)
+**FindBus** é um buscador de passagens de ônibus local-first que:
+
+- Raspa preços de **7 operadoras** (ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBlaCar)
 - Calcula **rotas com escala** para encontrar economias de até 80%
-- Funciona **offline** — não depende de APIs externas pagas
-- Tem **interface web** responsiva e rápida
+- Tem **sistema anti-detecção 100% grátis** construído do zero — nenhum proxy pago, VPN ou API de scraping
+- Funciona **offline** para o cálculo de rotas — só consulta as operadoras quando precisa de dados novos
+- Tem **interface web** (Next.js) e **API** (FastAPI)
 
 ### Principais funcionalidades
 
 - Busca por origem, destino e data
-- Comparação de preços em tempo real entre múltiplas operadoras
+- Comparação de preços entre múltiplas operadoras
 - Sugestão automática de rotas com escala (hubs como São Paulo, Campinas, Belo Horizonte)
 - Cálculo de economia em relação à viagem direta
 - Filtros por preço, horário e operadora
@@ -38,11 +42,27 @@
 
 ## Como funciona
 
-1. **Busca**: Você informa origem, destino e data
-2. **Scraping**: O sistema consulta 7 operadoras simultaneamente
-3. **Cálculo de rotas**: Se não houver preço viável direto, o sistema calcula rotas com escala usando hubs estratégicos
-4. **Comparação**: Todos os resultados são consolidados, ordenados e apresentados
-5. **Rezerva**: Links diretos para cada operadora com a melhor oferta
+```
+Usuário digita: Ribeirão Preto → Curitiba, 25/12/2026
+         ↓
+[1] Resolve as cidades (nome + estado)
+         ↓
+[2] Verifica o cache local (buscas repetidas não saem pra rede)
+         ↓
+[3] Calcula a distância direta (Haversine) e hubs possíveis
+         ↓
+[4] Dispara os scrapers em paralelo — cada um através do
+    sistema anti-detecção (par IP + identidade + ritmo humano)
+         ↓
+[5] Combina trechos (A→Hub + Hub→B) e calcula a economia
+         ↓
+[6] Ordena por preço e exibe os resultados
+```
+
+| Rota | Direto | Com escala | Economia |
+|------|--------|------------|----------|
+| Ribeirão Preto → Curitiba | R$ 180,00 | R$ 142,00 (via São Paulo) | **-R$ 38,00 (21%)** |
+| São Paulo → Belo Horizonte | R$ 95,00 | R$ 78,00 (via Barreiro) | **-R$ 17,00 (18%)** |
 
 ---
 
@@ -51,11 +71,12 @@
 | Camada | Tecnologia |
 |--------|------------|
 | **Backend** | FastAPI + Python 3.11+ |
-| **Frontend** | Next.js 14 + TypeScript + Tailwind CSS |
-| **Scraping** | Playwright (ClickBus, Buser) + Camoufox (FlixBus, Buson, BlaBLaCar) |
-| **Banco de dados** | SQLite (cache de rotas) |
-| **Rotas** | Graph algorithm com Haversine distance |
-| **Cidades** | 5.570 cidades brasileiras com slugs normalizados |
+| **Frontend** | Next.js + TypeScript + Tailwind CSS |
+| **Scraping** | Patchright (Chromium stealth — ClickBus, Buser) + Camoufox (Firefox stealth — FlixBus) |
+| **HTTP com fingerprint** | curl_cffi (TLS de navegador, usado na BFF direta do ClickBus) |
+| **Banco de dados** | SQLite (cache de resultados, TTL configurável) |
+| **Rotas** | NetworkX (grafo de hubs) + distância Haversine |
+| **Cidades** | `data/cidades_brazil.json` com slugs normalizados por operadora |
 
 ---
 
@@ -63,22 +84,114 @@
 
 ```
 findbus/
-├── backend/           # FastAPI (rotas da API)
-│   └── main.py       # Endpoint /search
+├── backend/                  # API FastAPI (rotas da API)
+│   └── main.py               # Endpoints /search
 ├── src/
-│   ├── core/         # Graph (rotas), Distance (cálculos)
-│   ├── scrapers/     # 7 scrapers (ClickBus, Buser, FlixBus, etc.)
-│   ├── cache/        # SQLite cache para performance
-│   └── main.py       # Orchestrator (safe_search)
-├── webapp/           # Next.js frontend
-│   ├── pages/        # Páginas da UI
-│   ├── components/   # Componentes React
-│   └── public/       # Arquivos estáticos
-├── config/           # Configurações YAML
-├── data/             # Cidades brasileiras (JSON)
-├── tests/            # Testes unitários e integração
-└── cache/            # Cache SQLite (não comitável)
+│   ├── main.py               # CLI + orquestração (safe_search)
+│   ├── config.py             # Settings (YAML + env)
+│   ├── core/
+│   │   ├── models.py         # City, TripSegment, RouteOption
+│   │   ├── distance.py       # Haversine, hubs, BBOX
+│   │   └── graph.py          # Cálculo de rotas (combinação de trechos)
+│   ├── scrapers/
+│   │   ├── base.py           # Cache-first + contrato dos scrapers
+│   │   ├── clickbus.py       # BFF direta (curl_cffi) + browser stealth
+│   │   ├── buser.py          # NUXT/DOM via browser stealth
+│   │   ├── flixbus.py        # Camoufox + formulário
+│   │   ├── queropassagem.py / deonibus.py / buson.py / blablacar.py
+│   │   ├── stealth/          # ★ Sistema anti-detecção
+│   │   │   ├── exit_pool.py       # pool de saídas IP grátis (colhe/valida/pune)
+│   │   │   ├── identity.py        # identidades sintéticas coerentes
+│   │   │   ├── block_detector.py  # sinais de bloqueio + score EWMA por IP
+│   │   │   ├── orchestrator.py    # pares IP↔identidade, cooldown, fallback
+│   │   │   └── captcha.py         # resolução opcional (2captcha via env)
+│   │   └── utils/
+│   │       ├── stealth.py            # pacer (ritmo/ciclo diário) + BFF + comportamento
+│   │       └── slugify.py
+│   └── cache/
+│       └── sqlite_cache.py   # cache SQLite com TTL
+├── webapp/                   # Frontend Next.js
+├── config/
+│   └── default_settings.yaml # seção scraping: + stealth: + sources:
+├── data/
+│   ├── cidades_brazil.json   # base de cidades com slugs
+│   ├── stealth_state/        # estado do stealth (gerado, não versionado)
+│   └── browser_profile/      # perfis por identidade (gerado, não versionado)
+└── tests/                    # 103 testes (unit + integração)
 ```
+
+---
+
+## Sistema anti-detecção (100% grátis, construído do zero)
+
+Cada busca sai por um **par (IP de saída, identidade sintética)** que o orquestrador
+monta a cada vez, rotaciona automaticamente e pune quem falha. Nenhum componente
+pago: o pool de IP é colhido de listas públicas, validado contra o alvo real e
+pontuado; as "pessoas" são fingerprints sintéticos coerentes.
+
+| Camada | Arquivo | O que faz |
+|---|---|---|
+| **ExitManager** | `stealth/exit_pool.py` | Colhe proxies grátis (HTTP+SOCKS), valida contra o alvo, pontua, rotaciona, pune (cooldown/blacklist), GC de mortos, latência no desempate |
+| **IdentityManager** | `stealth/identity.py` | Gera "pessoas" com UA/viewport/WebGL/locale/`sec-ch-ua`/hardware coerentes; retira a que queima |
+| **BlockDetector** | `stealth/block_detector.py` | Sinais (4xx, challenge, 0 trechos, timeout) → score de suspeita EWMA por IP |
+| **RotationPolicy** | `stealth/orchestrator.py` | Pares IP↔identidade, teto aleatório por par, cooldown, retry por IP direto |
+| **Pacer** | `utils/stealth.py` | Intervalo 3–8s, teto/hora, **horas mudas** (01–06h) e **pausa de café** |
+| **Comportamento** | `utils/stealth.py` | Chega **pela home** (`warm_up_home`), mouse + scroll (`simulate_human_activity`) |
+| **Captcha** | `stealth/captcha.py` | Opcional: resolve reCAPTCHA/Turnstile via 2captcha (chave na env) |
+
+**Fluxo de uma busca:** pacer (ritmo + ciclo diário) → escolher saída (proxy válido
+ou IP direto) → identidade pareada → `SearchSession` (mesmo IP no browser e no HTTP,
+mesma "cara") → home + deep-link + interação → ler sinais → sucesso decai suspeita /
+falha cooldownia o IP / challenge em N IPs queima a identidade.
+
+**Regra de ouro:** a identidade só volta a existir com o mesmo IP. Se o IP muda, a
+"pessoa" muda — o padrão "mesmo cookie em IP novo" é o que denuncia VPN.
+
+**Detalhes que fecham os vazamentos mais comuns:**
+
+- **`sec-ch-ua` casado com o UA** — o header client-hints bate com a versão e a
+  plataforma do User-Agent (divergência é um dos sinais mais fáceis de bot).
+- **Coerência de hardware** — `deviceMemory`/`hardwareConcurrency`/`WebGL`
+  combinam entre si e com o SO declarado.
+- **Cara determinística na BFF** — `fp-cb`/`st-cb-px` derivam do seed da
+  identidade: a mesma "pessoa" apresenta o mesmo fingerprint em toda busca dela.
+- **Teto aleatório por par** — cada par esgota em 3–7 usos aleatórios
+  (número fixo também é fingerprint de robô).
+- **GC do pool** — saídas mortas há mais de `max_pool_age_hours` são varridas;
+  latência desempata a rotação (saída mais rápida primeiro).
+
+### Forçar um refresh do pool de saídas
+
+```python
+from src.scrapers.stealth.orchestrator import orchestrator
+orchestrator.refresh_pool(force=True)   # colhe + valida saídas grátis
+```
+
+### Configuração — seção `stealth:` (config/default_settings.yaml)
+
+| Chave | Padrão | Efeito |
+|---|---|---|
+| `pool_size` | 40 | alvo de saídas válidas no pool |
+| `min_valid_pool` | 4 | mínimo antes de colhar de novo |
+| `pair_max_uses` | 5 | centro do teto aleatório (3–7) por par |
+| `cooldown_minutes` | 10 | punição da 1ª falha de uma saída |
+| `blacklist_minutes` | 60 | punição da 2ª falha consecutiva |
+| `suspicious_threshold` | 0.6 | score EWMA que marca saída como suspeita |
+| `identity_retire_challenges` | 3 | challenges em saídas diferentes que queimam a identidade |
+| `max_pool_age_hours` | 48 | idade máxima de saída morta antes do GC |
+| `direct_ip_fallback` | true | usar o IP da máquina quando o pool não tem saída limpa |
+| `headed` | false | `true` = browser com janela visível (mais difícil de detectar) |
+| `captcha_solver` | `""` | `"2captcha"` + env `CAPTCHA_API_KEY` = resolve challenge; vazio = só detecta e rotaciona |
+
+### Ritmo e ciclo diário — seção `scraping:`
+
+| Chave | Padrão | Efeito |
+|---|---|---|
+| `human_delay_min/max_seconds` | 3 / 8 | intervalo mínimo entre buscas da mesma fonte |
+| `max_searches_per_hour` | 30 | teto por fonte |
+| `quiet_hours_start/end` | 1 / 6 | janela muda (iguale os dois para desligar) |
+| `coffee_break_every` | 8 | buscas por rajada antes da pausa |
+| `coffee_break_min/max_minutes` | 2 / 5 | duração aleatória da pausa de café |
 
 ---
 
@@ -86,8 +199,8 @@ findbus/
 
 - **Python 3.11+**
 - **Node.js 18+**
-- **Playwright** (instalado automaticamente pelo projeto)
 - **Git**
+- Browsers stealth: Patchright (Chromium) e Camoufox (Firefox) — instalados com as dependências
 
 ---
 
@@ -96,323 +209,34 @@ findbus/
 ### 1. Clone o repositório
 
 ```bash
-git clone https://github.com/seu-usuario/findbus.git
-cd findbus
-```
-
-### 2. Configure o ambiente Python
-
-```bash
-# Criar ambiente virtual
-python -m venv .venv
-
-# Ativar
-# Windows:
-.venv\Scripts\activate
-# Linux/Mac:
-source .venv/bin/activate
-
-# Instalar dependências
-pip install -r requirements.txt
-# ou se usar uv:
-uv pip install -r requirements.txt
-```
-
-### 3. Configure o frontend
-
-```bash
-cd webapp
-npm install
-cd ..
-```
-
-### 4. Configure variáveis de ambiente (opcional)
-
-```bash
-cp .env.example .env
-# Edite o .env se precisar de configurações específicas
-```
-
----
-
-## Uso
-
-### Iniciar o backend
-
-```bash
-# No diretório raiz do projeto:
-.venv/Scripts/python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
-```
-
-O backend estará disponível em: `http://localhost:8000`
-
-- `GET /` —health check
-- `POST /search` — busca de passagens
-
-### Iniciar o frontend
-
-```bash
-cd webapp
-npm run dev
-```
-
-O frontend estará disponível em: `http://localhost:3000`
-
-### Testar a API manualmente
-
-```bash
-# Buscar passagens São Paulo → Rio de Janeiro
-curl -X POST http://localhost:8000/search \
-  -H "Content-Type: application/json" \
-  -d '{
-    "origin": "são paulo",
-    "destination": "rio de janeiro",
-    "date": "2025-12-25"
-  }'
-```
-
-### Testes
-
-```bash
-# Rodar todos os testes
-python -m pytest tests/ -v
-
-# Rodar testes específicos
-python -m pytest tests/test_graph.py -v
-python -m pytest tests/test_clickbus_scraper.py -v
-```
-
----
-
-## Estrutura de pastas
-
-| Pasta | Descrição |
-|-------|-----------|
-| `backend/` | API FastAPI com endpoint de busca |
-| `src/core/` | Lógica de graph e distância |
-| `src/scrapers/` | Scrapers de cada operadora |
-| `src/cache/` | Cache SQLite para performance |
-| `webapp/` | Frontend Next.js |
-| `config/` | Configurações YAML |
-| `data/` | Banco de cidades brasileiras |
-| `tests/` | Testes unitários e integração |
-
----
-
-## Testes
-
-O projeto possui **82 testes unitários** que cobrem:
-
-- **Scrapers**: ClickBus (18), Buser (6), FlixBus (6), Buson (7), BlaBLaCar (8), DeOnibus (6), QueroPassagem (3)
-- **Core**: Graph (4), Distance (10), Cache (2)
-- **Integração**: API search (1), E2E (1), Scraper cache (1)
-
-### Executar testes
-
-```bash
-# Todos os testes
-python -m pytest tests/ -v
-
-# Somente scrapers
-python -m pytest tests/test_*_scraper.py -v
-
-# Somente core
-python -m pytest tests/test_graph.py tests/test_distance.py tests/test_cache.py -v
-```
-
----
-
-## Contribuindo
-
-1. Fork o projeto
-2. Crie uma branch (`git checkout -b feature/MinhaFeature`)
-3. Commit (`git commit -m 'feat: Adiciona nova feature'`)
-4. Push (`git push origin feature/MinhaFeature`)
-5. Abra um Pull Request
-
----
-
-## Agradecimentos
-
-- [Scrapling](https://github.com/D4Vinci/scrapling) — biblioteca de scraping
-- [Camoufox](https://github.com/D4Vinci/Camoufox) — anti-deteção
-- [Crawl4AI](https://github.com/unclecode/crawl4ai) — extração semântica
-- Operadoras: ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBLaCar
-
----
-
-**FindBus** — Encontre a melhor passagem. Pague menos. Viaje mais.
-
-1. **Busca em tempo real** nos principais sites de venda de passagens (ClickBus, Buser, FlixBus, QueroPassagem).
-2. **Calcula rotas com escala** para encontrar combinações mais baratas que a passagem direta.
-3. **Mostra economia** em tempo real — "Ganhe R$ 85,00 viajando de Ribeirão Preto → São Paulo → Curitiba".
-
-### Diferenciais
-
-- ✅ **Dados reais** — usa scraping autêntico, sem dados sintéticos.
-- ✅ **Rotas com escala** — calcula hubs intermediários para economizar dinheiro.
-- ✅ **100% local** — nenhum dado de viagem é enviado para servidores externos (exceto os sites de ônibus que você já acessa).
-- ✅ **Anti-deteção** — usa Camoufox e técnicas avançadas para evitar bloqueios.
-- ✅ **Cache inteligente** — resultados são cacheados para evitar requisições repetidas.
-
----
-
-## Como funciona
-
-### Fluxo de busca
-
-```
-Usuário digita: Ribeirão Preto → Curitiba, 25/12/2026
-         ↓
-[1] Sistema resolve as cidades (busca por nome + estado)
-         ↓
-[2] Calcula distância direta entre as cidades
-         ↓
-[3] Identifica cidades-hub possíveis (Ribeirão Preto → SP → Curitiba)
-         ↓
-[4] Dispara scrapers em paralelo (ClickBus, Buser, FlixBus, QueroPassagem)
-         ↓
-[5] Combina trechos (A→Hub + Hub→B) e calcula economia
-         ↓
-[6] Ordena por preço e exibe resultados
-```
-
-### Exemplo prático
-
-| Rota | Preço direto | Preço com escala | Economia |
-|------|-------------|-----------------|----------|
-| Ribeirão Preto → Curitiba | R$ 180,00 | R$ 142,00 (via São Paulo) | **-R$ 38,00 (21%)** |
-| São Paulo → Belo Horizonte | R$ 95,00 | R$ 78,00 (via Barreiro) | **-R$ 17,00 (18%)** |
-
----
-
-## Tecnologias usadas
-
-### Backend (Python)
-
-| Tecnologia | Versão | Uso |
-|-----------|--------|-----|
-| **Playwright** | >=1.40.0 | Automação de navegador para scraping |
-| **Scrapling** | >=0.2.0 | Benchmark de scraping async |
-| **Camoufox** | v0.5.6 | Anti-deteção (camouflages o Chrome como humano) |
-| **Crawl4AI** | latest | Extração semântica avançada (planejado) |
-| **Pydantic** | >=2.6.0 | Validação de dados |
-| **NetworkX** | >=3.2.1 | Cálculo de rotas e grafos |
-| **FastAPI** | — | API REST (backend) |
-| **SQLite** | nativo | Cache de resultados |
-| **PyYAML** | >=6.0.1 | Configuração |
-
-### Frontend (React + Next.js)
-
-| Tecnologia | Versão | Uso |
-|-----------|--------|-----|
-| **Next.js** | 13.5.6 | Framework React |
-| **React** | 18.2.0 | UI |
-| **Tailwind CSS** | 3.3.3 | Estilização |
-| **TypeScript** | — | Tipagem |
-
----
-
-## Arquitetura do projeto
-
-```
-findbus/
-├── src/                        # Backend Python
-│   ├── main.py                 # Entry point CLI
-│   ├── config.py               # Configuração e settings
-│   ├── core/
-│   │   ├── models.py           # Modelos de dados (City, TripSegment, RouteOption)
-│   │   ├── distance.py         # Cálculos geográficos (haversine, hubs)
-│   │   └── graph.py            # Álgebra de rotas (combinação de trechos)
-│   ├── scrapers/
-│   │   ├── base.py             # Classe base para scrapers
-│   │   ├── clickbus.py         # Scraper ClickBus
-│   │   ├── buser.py            # Scraper Buser
-│   │   ├── flixbus.py          # Scraper FlixBus
-│   │   └── queropassagem.py    # Scraper QueroPassagem
-│   └── cache/
-│       └── sqlite_cache.py     # Cache SQLite
-├── backend/
-│   ├── main.py                 # API FastAPI
-│   └── scripts/
-│       └── fetch_cities.py     # Atualiza base de cidades
-├── webapp/                     # Frontend Next.js
-│   ├── pages/
-│   │   └── index.tsx           # Página principal
-│   └── components/
-│       ├── Input.tsx           # Input com autocompletar
-│       ├── Button.tsx          # Botão estilizado
-│       ├── ResultCard.tsx      # Card de resultado
-│       ├── DateGrid.tsx        # Seletor de datas
-│       └── Modal.tsx           # Modal de detalhes
-├── tests/                      # Testes
-│   ├── test_distance.py
-│   ├── test_graph.py
-│   ├── test_cache.py
-│   └── test_e2e*.py
-├── config/
-│   └── default_settings.yaml   # Configurações YAML
-├── data/
-│   └── cidades_brazil.json     # Base de cidades (118 cidades hub)
-├── cache/
-│   └── scraper_cache.db        # Cache SQLite (gerado)
-├── docs/
-│   └── expansion-plan.md       # Plano de expansão
-├── pyproject.toml              # Dependências Python
-├── webapp/package.json         # Dependências Node.js
-└── README.md                   # Este arquivo
-```
-
----
-
-## Requisitos
-
-- **Python 3.11+**
-- **Node.js 18+**
-- **Playwright browsers** (instalados automaticamente)
-- **Git**
-
----
-
-## Instalação
-
-### 1. Clonar o repositório
-
-```bash
 git clone https://github.com/gabriell-c/FindBus.git
-cd findbus
+cd FindBus
 ```
 
-### 2. Configurar ambiente Python
+### 2. Ambiente Python
 
 ```bash
-# Criar ambiente virtual
 python -m venv .venv
-
-# Ativar
 # Windows:
 .venv\Scripts\activate
 # Linux/Mac:
 source .venv/bin/activate
 
-# Instalar dependências
+# dependências (pyproject.toml é a fonte da verdade; uv.lock trava as versões)
+uv sync                      # recomendado
+# ou:
 pip install -e ".[dev]"
 ```
 
-### 3. Instalar browsers do Playwright
+### 3. Browsers
 
 ```bash
-playwright install
+playwright install chromium
+python -m patchright install chromium   # build patcheado (inde detectável)
+python -m camoufox fetch               # Firefox stealth
 ```
 
-### 4. Configurar variáveis de ambiente
-
-```bash
-cp .env.example .env
-# Edite .env conforme necessário
-```
-
-### 5. Instalar frontend
+### 4. Frontend (opcional)
 
 ```bash
 cd webapp
@@ -420,78 +244,65 @@ npm install
 cd ..
 ```
 
+### 5. Variáveis de ambiente (opcional)
+
+```bash
+# Para resolver captcha (free tier do 2captcha)
+export CAPTCHA_API_KEY="sua-chave"
+# E no config/default_settings.yaml: stealth.captcha_solver: "2captcha"
+```
+
 ---
 
 ## Uso
 
-### Modo CLI (terminal)
+### CLI
 
 ```bash
-# Executar busca
 python -m src.main
-
-# Digite:
-# 1. Cidade de origem (ex: Ribeirão Preto)
-# 2. Cidade de destino (ex: Curitiba)
-# 3. Data (YYYY-MM-DD)
+# 1. Cidade de origem (ex.: Ribeirão Preto)
+# 2. Cidade de destino (ex.: Curitiba)
+# 3. Data (AAAA-MM-DD)
 ```
 
-### Modo API (backend)
+### API (backend)
 
 ```bash
-# Iniciar servidor
 python -m uvicorn backend.main:app --reload --port 8000
 ```
 
-Testar endpoint:
 ```bash
 curl -X POST http://localhost:8000/api/search \
   -H "Content-Type: application/json" \
   -d '{"origin": "São Paulo", "destination": "Curitiba", "date": "2026-12-25"}'
 ```
 
-### Modo Web (frontend)
+### Web (frontend)
 
 ```bash
-# Iniciar backend em um terminal
-python -m uvicorn backend.main:app --reload --port 8000
-
-# Iniciar frontend em outro terminal
-cd webapp
-npm run dev
+python -m uvicorn backend.main:app --port 8000   # terminal 1
+cd webapp && npm run dev                          # terminal 2
+# abrir http://localhost:3000
 ```
-
-Abrir: http://localhost:3000
 
 ---
 
-## Estrutura de pastas
+## Testes
 
-### `src/` — Backend principal
-- `main.py`: Interface CLI com o usuário
-- `config.py`: Carrega configurações do YAML
-- `core/`: Lógica de negócios (distâncias, rotas, grafos)
-- `scrapers/`: Scrapers para cada operadora
-- `cache/`: Sistema de cache SQLite
+O projeto possui **103 testes** (unitários + integração, exceto E2E):
 
-### `backend/` — API FastAPI
-- `main.py`: Servidor HTTP com endpoints REST
-- `scripts/`: Scripts utilitários (busca de cidades, probes)
+- **Scrapers**: ClickBus, Buser, FlixBus, Buson, BlaBlaCar, DeOnibus, QueroPassagem
+- **Stealth**: pool de saídas, identidades, block detector, orquestrador, pacer diário, comportamento humano, captcha (`tests/test_stealth_system.py`)
+- **Core**: Graph, Distance, Cache
+- **Integração**: API search, scraper + cache
 
-### `webapp/` — Frontend Next.js
-- `pages/`: Páginas da aplicação
-- `components/`: Componentes React reutilizáveis
+```bash
+python -m pytest tests/ -v
+# ou só o anti-detecção:
+python -m pytest tests/test_stealth_system.py -v
+```
 
-### `tests/` — Testes
-- Testes unitários para.distance e graph
-- Testes E2E com Playwright
-- Testes de integração com cache
-
-### `config/` — Configurações
-- `default_settings.yaml`: Parâmetros ajustáveis (timeout, radius, pop)
-
-### `data/` — Dados
-- `cidades_brazil.json`: Base de cidades com coordenadas e slugs
+> E2E (`tests/test_e2e*.py`) abre navegador real — rode à parte.
 
 ---
 
@@ -499,89 +310,42 @@ Abrir: http://localhost:3000
 
 | Módulo | Status | Observações |
 |--------|--------|-------------|
-| Base de cidades | ✅ Concluído | 118 cidades hub com slugs para scrapers |
-| Scraper ClickBus | ✅ Funcional | Busca direta e combinações |
-| Scraper Buser | ✅ Funcional | Versão corrigida e estável |
-| Scraper FlixBus | ✅ Funcional | Com fallback |
-| Scraper QueroPassagem | 🔄 Em desenvolvimento | Probes iniciais realizados |
+| Base de cidades | ✅ Concluído | slugs normalizados por operadora |
+| Scraper ClickBus | ✅ Funcional | BFF direta + browser stealth + fallbacks |
+| Scraper Buser | ✅ Funcional | NUXT/DOM via browser stealth |
+| Scraper FlixBus | ✅ Funcional | Camoufox + formulário |
+| Scrapers restantes | 🔄 Em desenvolvimento | QueroPassagem, DeOnibus, Buson, BlaBlaCar |
 | Cálculo de rotas | ✅ Concluído | Haversine + graph + hubs |
-| API REST | ✅ Funcional | FastAPI com endpoints completos |
-| Frontend | ✅ Funcional | Next.js + Tailwind, busca e exibição |
-| Cache | ✅ Funcional | SQLite, TTL configurável |
-| Tests | 🔄 Parcial | Unitários OK, E2E em ajuste |
-
-### Melhorias implementadas
-
-- ✅ Remoção de dados sintéticos (agora usa apenas dados reais)
-- ✅ Sistema de cache com TTL
-- ✅ Hubs inteligentes com BBOX filtering
-- ✅ Anti-deteção com Camoufox
-- ✅ Timeout e resiliência nos scrapers
+| **Anti-detecção** | ✅ Concluído | pool IP + identidades + rotação + ritmo + captcha opcional |
+| Cache | ✅ Funcional | SQLite, TTL 6h, cache-first |
+| API REST / Frontend | ✅ Funcionais | FastAPI + Next.js |
 
 ---
 
 ## Melhorias futuras
 
-### Fase 1 — Expansão de fontes
-- [ ] Finalizar scraper QueroPassagem
-- [ ] Adicionar Buson e DeOnibus
-- [ ] Suporte a BlaBlaCar (rodoviário)
+### Stealth (avanço)
 
-### Fase 2 — Inteligência
+- [ ] Proxy residencial de baixo custo (plano free do Mysterium) para reforçar o pool
+- [ ] Simulação de digitação no formulário (hoje: home + deep-link + interação)
+- [ ] Dashboard de status do stealth (pool, identidades, suspeitas) no terminal
+
+### Produto
+
 - [ ] Machine learning para prever preço
 - [ ] Alertas de preço por e-mail/Telegram
-- [ ] Recomendação de melhores horários
-
-### Fase 3 — Escala
-- [ ] Expansão para todas as 5.571 cidades brasileiras
-- [ ] Docker para deploy simplificado
-- [ ] CI/CD com GitHub Actions
-
-### Fase 4 — UX
+- [ ] Expansão para as 5.571 cidades brasileiras
+- [ ] Docker + CI/CD com GitHub Actions
 - [ ] App mobile (React Native)
-- [ ] Mapa interativo de rotas
-- [ ] Comparador lado a lado
-
----
-
-## Testes
-
-### Rodar testes unitários
-
-```bash
-pytest tests/ -v
-```
-
-### Rodar testes E2E
-
-```bash
-# Iniciar servidor primeiro
-python -m uvicorn backend.main:app --port 8000
-
-# Em outro terminal
-pytest tests/test_e2e_browser.py -v --headed
-```
-
-### Cobertura
-
-```bash
-pytest --cov=src --cov-report=html tests/
-```
-
----
-
-## Licença
-
-MIT License — veja [LICENSE](LICENSE) para detalhes.
 
 ---
 
 ## Contribuindo
 
 1. Fork o projeto
-2. Crie uma branch (`git checkout -b feature/MinhaFeature`)
-3. Commit (`git commit -m 'feat: Adiciona nova feature'`)
-4. Push (`git push origin feature/MinhaFeature`)
+2. Crie uma branch (`git checkout -b feature/minha-feature`)
+3. Commits pequenos no padrão Conventional (`feat:`, `fix:`, `refactor:`)
+4. Rode `python -m pytest tests/ -v` antes de enviar
 5. Abra um Pull Request
 
 ---
@@ -589,9 +353,11 @@ MIT License — veja [LICENSE](LICENSE) para detalhes.
 ## Agradecimentos
 
 - [Scrapling](https://github.com/D4Vinci/scrapling) — biblioteca de scraping
-- [Camoufox](https://github.com/D4Vinci/Camoufox) — anti-deteção
-- [Crawl4AI](https://github.com/unclecode/crawl4ai) — extração semântica
-- Operadoras: ClickBus, Buser, FlixBus, QueroPassagem
+- [Camoufox](https://github.com/D4Vinci/Camoufox) — Firefox anti-deteção
+- [Patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python) — Chromium inde detectável
+- [curl_cffi](https://github.com/lexiforest/curl_cffi) — TLS de navegador em Python
+- [2captcha](https://2captcha.com/) — resolução de captcha (opcional, free tier)
+- Operadoras: ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBlaCar
 
 ---
 

@@ -12,6 +12,10 @@ from camoufox.sync_api import Camoufox
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
 from src.scrapers.utils.slugify import slugify_city
+from src.scrapers.utils.stealth import human_delay_ms, simulate_human_activity
+from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
+from src.scrapers.stealth.block_detector import detect_challenge
+from src.scrapers.stealth.captcha import try_solve_challenge
 from src.config import settings
 
 log = logging.getLogger(__name__)
@@ -106,7 +110,7 @@ class FlixBusScraper(BaseScraper):
         self.semaphore = settings.scraping.max_concurrent_requests
 
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
-        """Executado em thread separada — Camoufox sync."""
+        """Executado em thread separada — Camoufox sync + par (saída, identidade)."""
         url = build_flixbus_url(origin, destination, travel_date)
         log.info(f"FlixBus: buscando {origin.name} -> {destination.name} em {travel_date}")
 
@@ -114,82 +118,127 @@ class FlixBusScraper(BaseScraper):
             log.warning(f"FlixBus: cidade sem slug_flixbus — {origin.name} ou {destination.name}")
             return []
 
+        session = orchestrator.begin_search(self.source_name)
         try:
-            fox = Camoufox(headless=True)
-            fox.start()
-            browser = fox.browser
-            page = browser.new_context().new_page()
-
-            try:
-                page.goto(_HOME_URL, wait_until="domcontentloaded", timeout=60000)
-                page.wait_for_timeout(5000)
-
-                try:
-                    removed = page.evaluate('''
-                        () => {
-                            const banner = document.querySelector('#usercentrics-root');
-                            if (banner) {
-                                banner.remove();
-                                return true;
-                            }
-                            return false;
-                        }
-                    ''')
-                    if removed:
-                        log.info("FlixBus: popup de cookies removido")
-                    page.wait_for_timeout(1000)
-                except Exception as e:
-                    log.warning(f"FlixBus: erro ao remover cookies: {e}")
-
-                from_field = page.query_selector("#searchInput-from")
-                if from_field:
-                    page.evaluate('''() => {
-                        const input = document.querySelector("#searchInput-from");
-                        if (input) {
-                            input.value = "";
-                            input.dispatchEvent(new Event("input", { bubbles: true }));
-                            input.dispatchEvent(new Event("change", { bubbles: true }));
-                        }
-                    }''')
-                    from_field.fill(origin.name)
-                    page.wait_for_timeout(1500)
-                    suggestion = page.query_selector(".hcr-list-box__scrollable-content li, .hcr-autocomplete__list-box li")
-                    if suggestion:
-                        suggestion.click()
-                        page.wait_for_timeout(1500)
-
-                to_field = page.query_selector("#searchInput-to")
-                if to_field:
-                    page.evaluate('''() => {
-                        const input = document.querySelector("#searchInput-to");
-                        if (input) {
-                            input.value = "";
-                            input.dispatchEvent(new Event("input", { bubbles: true }));
-                            input.dispatchEvent(new Event("change", { bubbles: true }));
-                        }
-                    }''')
-                    to_field.fill(destination.name)
-                    page.wait_for_timeout(1500)
-                    suggestion = page.query_selector(".hcr-list-box__scrollable-content li, .hcr-autocomplete__list-box li")
-                    if suggestion:
-                        suggestion.click()
-                        page.wait_for_timeout(1500)
-
-                page.goto(url, wait_until="domcontentloaded", timeout=90000)
-                page.wait_for_timeout(5000)
-
-                html = page.content()
-                trips = parse_flixbus_html(html, origin, destination, travel_date)
-                log.info(f"FlixBus: {len(trips)} trechos extraídos")
+            trips, signals = self._scrape_camoufox(session, origin, destination, travel_date, url)
+            if trips:
+                session.report(**signals)
                 return trips
 
-            finally:
-                page.close()
-                browser.close()
+            # Saída do par falhou (proxy grátis é instável): retry por IP direto
+            if session.exit_key != "direct":
+                retry = orchestrator.retry_direct(self.source_name)
+                if retry is not None:
+                    retry_trips, retry_signals = self._scrape_camoufox(retry, origin, destination, travel_date, url)
+                    if retry_trips:
+                        retry.report(**retry_signals)
+                        return retry_trips
+                    retry.report(**retry_signals)
 
+            session.report(**signals)
+            return trips
         except Exception as e:
             log.error(f"FlixBus: erro Camoufox: {e}")
+            session.report(timeout=True, zero_results=True)
             return []
+
+    def _scrape_camoufox(self, session: SearchSession, origin: City, destination: City,
+                        travel_date: date, url: str) -> tuple:
+        """Fluxo completo Camoufox (home -> form -> resultados). Retorna (trechos, sinais)."""
+        signals = {"http_error": False, "challenge": False, "timeout": False, "zero_results": True}
+        launch_opts: dict = {"headless": not settings.stealth.headed}
+        if session.proxy_url:
+            launch_opts["proxy"] = {"server": session.proxy_url}
+        fox = Camoufox(**launch_opts)
+        fox.start()
+        browser = fox.browser
+        page = browser.new_context().new_page()
+
+        try:
+            try:
+                resp = page.goto(_HOME_URL, wait_until="domcontentloaded", timeout=60000)
+                signals["http_error"] = resp is not None and resp.status >= 400
+            except Exception:
+                signals["timeout"] = True
+            page.wait_for_timeout(human_delay_ms())
+
+            try:
+                removed = page.evaluate('''
+                    () => {
+                        const banner = document.querySelector('#usercentrics-root');
+                        if (banner) {
+                            banner.remove();
+                            return true;
+                        }
+                        return false;
+                    }
+                ''')
+                if removed:
+                    log.info("FlixBus: popup de cookies removido")
+                page.wait_for_timeout(1000)
+            except Exception as e:
+                log.warning(f"FlixBus: erro ao remover cookies: {e}")
+
+            from_field = page.query_selector("#searchInput-from")
+            if from_field:
+                page.evaluate('''() => {
+                    const input = document.querySelector("#searchInput-from");
+                    if (input) {
+                        input.value = "";
+                        input.dispatchEvent(new Event("input", { bubbles: true }));
+                        input.dispatchEvent(new Event("change", { bubbles: true }));
+                    }
+                }''')
+                from_field.fill(origin.name)
+                page.wait_for_timeout(1500)
+                suggestion = page.query_selector(".hcr-list-box__scrollable-content li, .hcr-autocomplete__list-box li")
+                if suggestion:
+                    suggestion.click()
+                    page.wait_for_timeout(1500)
+
+            to_field = page.query_selector("#searchInput-to")
+            if to_field:
+                page.evaluate('''() => {
+                    const input = document.querySelector("#searchInput-to");
+                    if (input) {
+                        input.value = "";
+                        input.dispatchEvent(new Event("input", { bubbles: true }));
+                        input.dispatchEvent(new Event("change", { bubbles: true }));
+                    }
+                }''')
+                to_field.fill(destination.name)
+                page.wait_for_timeout(1500)
+                suggestion = page.query_selector(".hcr-list-box__scrollable-content li, .hcr-autocomplete__list-box li")
+                if suggestion:
+                    suggestion.click()
+                    page.wait_for_timeout(1500)
+
+            try:
+                resp = page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                signals["http_error"] = signals["http_error"] or (resp is not None and resp.status >= 400)
+            except Exception:
+                signals["timeout"] = True
+            page.wait_for_timeout(human_delay_ms())
+            simulate_human_activity(page)
+
+            html = page.content()
+            signals["challenge"] = detect_challenge(html)
+
+            # Challenge: tenta resolver (só se provider+chave configurados), senão rotaciona
+            if signals["challenge"] and try_solve_challenge(page, self.source_name):
+                page.wait_for_timeout(human_delay_ms())
+                html = page.content()
+                signals["challenge"] = detect_challenge(html)
+
+            trips = parse_flixbus_html(html, origin, destination, travel_date)
+            log.info(f"FlixBus: {len(trips)} trechos extraídos via {session.exit_key}")
+            if trips:
+                signals["zero_results"] = False
+            return trips, signals
+
+        finally:
+            page.close()
+            browser.close()
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""

@@ -11,6 +11,50 @@ scraping:
   backoff_factor: 2.0
   cache_ttl_hours: 6
   scrapling_default_level: "stealth"
+  # Camada anti-detecção: perfis persistentes do browser por fonte
+  browser_profile_dir: "data/browser_profile"
+  # Ritmo humano entre buscas da mesma fonte (segundos)
+  human_delay_min_seconds: 3.0
+  human_delay_max_seconds: 8.0
+  # Teto de buscas por hora por fonte (janela deslizante)
+  max_searches_per_hour: 30
+  # Ciclo diário: janela "muda" (horas) em que humanos não buscam passagem
+  quiet_hours_start: 1
+  quiet_hours_end: 6
+  # Pausa de "café" a cada N buscas da mesma fonte (rajada -> descanso)
+  coffee_break_every: 8
+  coffee_break_min_minutes: 2.0
+  coffee_break_max_minutes: 5.0
+
+# Sistema anti-detecção: saídas IP grátis + identidades sintéticas + rotação
+stealth:
+  enabled: true
+  pool_size: 40
+  min_valid_pool: 4
+  pool_refresh_minutes: 30
+  pair_max_uses: 5
+  cooldown_minutes: 10
+  blacklist_minutes: 60
+  suspicious_threshold: 0.6
+  # quantos challenges (em saídas diferentes) queimam uma identidade
+  identity_retire_challenges: 3
+  # idade máxima de uma saída morta antes do GC do pool
+  max_pool_age_hours: 48
+  direct_ip_fallback: true
+  # headed=true abre o browser com janela visível (interativo, na sua máquina)
+  headed: false
+  # captcha solver opcional (free tier). "" = só detecta e rotaciona.
+  # Preencha com "2captcha" e coloque a chave na env CAPTCHA_API_KEY.
+  captcha_solver: ""
+  captcha_api_key_env: "CAPTCHA_API_KEY"
+  validator_url: "https://www.clickbus.com.br/onibus"
+  validator_timeout_s: 8.0
+  # Fontes de proxies grátis (texto puro ou JSON; scheme vira a URL da saída)
+  harvester_sources:
+    - url: "https://api.proxyscrape.com/v3/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=4&limit=300"
+      scheme: "http"
+    - url: "https://api.proxyscrape.com/v3/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=5&limit=300"
+      scheme: "socks5"
 
 rules:
   min_connection_minutes: 45

@@ -1,4 +1,4 @@
-"""ClickBus scraper - API sync com Playwright."""
+"""ClickBus scraper - browser stealth (patchright) com perfil persistente."""
 
 from __future__ import annotations
 
@@ -11,19 +11,25 @@ from datetime import date, datetime, timedelta
 from typing import List, Optional
 from urllib.parse import quote_plus
 
-from playwright.sync_api import sync_playwright
-
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
 from src.config import settings
+from src.scrapers.utils.stealth import (
+    fetch_clickbus_bff,
+    human_delay_ms,
+    simulate_human_activity,
+    warm_up_home,
+)
+from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
+from src.scrapers.stealth.block_detector import detect_challenge
+from src.scrapers.stealth.captcha import try_solve_challenge
 
 log = logging.getLogger(__name__)
 
 _API_TRIPS_PATTERN = "bff.clickbus.com/web/api/v6/trips"
-_BOOKING_BASE = "https://www.clickbus.com.br"
-_SEARCH_BASE = "https://www.clickbus.com.br/onibus"
+_CLICKBUS_HOME = "https://www.clickbus.com.br/onibus"
 
-# ThreadPool global para rodar Playwright sync sem travar o event loop
+# ThreadPool global para rodar browser sync sem travar o event loop
 _executor = ThreadPoolExecutor(max_workers=4)
 
 
@@ -183,7 +189,7 @@ def parse_clickbus_html(html: str) -> List[dict]:
 # ── Scraper ───────────────────────────────────────────────────────────────
 
 class ClickBusScraper(BaseScraper):
-    """Scraper ClickBus: HTML scraping usando Playwright sync."""
+    """Scraper ClickBus: BFF direta (curl_cffi) + browser stealth com perfil persistente."""
 
     source_name: str = "clickbus"
 
@@ -191,7 +197,7 @@ class ClickBusScraper(BaseScraper):
         self.semaphore = settings.scraping.max_concurrent_requests
 
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
-        """Executado em thread separada — API síncrona do Playwright."""
+        """Executado em thread separada — par (saída IP, identidade) via orquestrador."""
         try:
             url = build_clickbus_url(origin, destination, travel_date)
             if not url:
@@ -199,83 +205,108 @@ class ClickBusScraper(BaseScraper):
                 return []
 
             log.info(f"ClickBus: buscando {origin.name} -> {destination.name}")
+            session = orchestrator.begin_search(self.source_name)
 
-            with sync_playwright() as p:
-                browser = p.chromium.launch(headless=True)
-                context = browser.new_context(viewport={'width': 1280, 'height': 800})
-                page = context.new_page()
-
-                subsets = ['null', 'de-de', 'es-es', 'en-gb']
-                result_url = url + "&subset=" + quote_plus(subsets[0])
-                page.goto(result_url, wait_until="domcontentloaded", timeout=60000)
-                page.wait_for_timeout(3000)
-
-                html = page.content()
-                browser.close()
-
-                # Parse HTML
-                raw_trips = parse_clickbus_html(html)
-                log.info(f"ClickBus: {len(raw_trips)} trechos via HTML")
-
-                if raw_trips:
-                    trips = self._raw_to_segments(raw_trips, origin, destination, travel_date, url)
-                    if trips:
-                        return trips
-                    log.warning("ClickBus: HTML trouxe dados brutos mas nenhum segmento válido")
+            # 1) Tentativa barata: BFF direta via curl_cffi (mesma saída do par)
+            from_slug = slug_for_clickbus(origin)
+            to_slug = slug_for_clickbus(destination)
+            if from_slug and to_slug:
+                api_data = fetch_clickbus_bff(
+                    from_slug, to_slug, travel_date,
+                    proxies=session.proxies,
+                    identity_seed=session.identity.seed if session.identity else None,
+                )
+                if api_data:
+                    raw_trips_api = parse_clickbus_api(api_data)
+                    log.info(f"ClickBus: {len(raw_trips_api)} trechos via BFF direta")
+                    trips_api = self._raw_to_segments(raw_trips_api, origin, destination, travel_date, url)
+                    if trips_api:
+                        session.report()
+                        return trips_api
+                    log.warning("ClickBus: BFF direta trouxe dados mas nenhum segmento válido")
                 else:
-                    log.info("ClickBus: HTML não retornou trechos, tentando API...")
+                    log.info("ClickBus: BFF direta indisponível (204/fingerprint), usando browser")
 
-                # API fallback via nova instância
-                try:
-                    api_data = self._fetch_api_sync(url)
-                    if api_data:
-                        raw_trips_api = parse_clickbus_api(api_data)
-                        log.info(f"ClickBus: {len(raw_trips_api)} trechos via API")
-                        trips_api = self._raw_to_segments(raw_trips_api, origin, destination, travel_date, url)
-                        if trips_api:
-                            return trips_api
-                except Exception as e:
-                    log.warning(f"ClickBus: API fallback falhou ({e})")
+            # 2) Browser da identidade: HTML + captura da BFF numa única passada
+            trips, signals = self._scrape_browser(session, url, origin, destination, travel_date)
+            if trips:
+                session.report(**signals)
+                return trips
 
+            # 3) Saída do par falhou (proxy grátis é instável): retry por IP direto
+            if session.exit_key != "direct":
+                retry = orchestrator.retry_direct(self.source_name)
+                if retry is not None:
+                    retry_trips, retry_signals = self._scrape_browser(retry, url, origin, destination, travel_date)
+                    if retry_trips:
+                        retry.report(**retry_signals)
+                        return retry_trips
+                    retry.report(**retry_signals)
+
+            session.report(**signals)
             log.info("ClickBus: nenhuma fonte retornou trechos")
             return []
         except Exception as e:
             log.error(f"ClickBus: erro total {e}")
             return []
 
-    def _fetch_api_sync(self, url: str) -> Optional[dict]:
-        """Intercepta API via Playwright sync."""
-        api_data = None
-
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(viewport={'width': 1280, 'height': 800})
+    def _scrape_browser(
+        self, session: SearchSession, url: str, origin: City, destination: City, travel_date: date
+    ) -> tuple:
+        """Passada de browser: HTML + BFF interceptada. Retorna (trechos, sinais)."""
+        signals = {"http_error": False, "challenge": False, "timeout": False, "zero_results": True}
+        trips: List[TripSegment] = []
+        with session.browser() as context:
             page = context.new_page()
+            bff_data: dict = {}
 
             def on_response(resp):
-                nonlocal api_data
+                nonlocal bff_data
                 try:
-                    resp_url = resp.url
-                    if _API_TRIPS_PATTERN in resp_url and resp.status == 200:
-                        body = resp.text()
-                        try:
-                            parsed = json.loads(body)
-                            if isinstance(parsed, dict) and parsed.get("trips"):
-                                api_data = parsed
-                        except json.JSONDecodeError:
-                            pass
+                    if _API_TRIPS_PATTERN in resp.url and resp.status == 200:
+                        parsed = json.loads(resp.text())
+                        if isinstance(parsed, dict) and parsed.get("trips"):
+                            bff_data = parsed
                 except Exception:
                     pass
 
             page.on("response", on_response)
 
-            page.goto(_BOOKING_BASE, wait_until="domcontentloaded", timeout=30000)
-            page.wait_for_timeout(2000)
-            page.goto(url, wait_until="networkidle", timeout=60000)
-            page.wait_for_timeout(3000)
+            # Comportamento humano: chega pela home antes do deep-link e interage
+            warm_up_home(page, _CLICKBUS_HOME)
 
-            browser.close()
-            return api_data
+            result_url = url + "&subset=" + quote_plus("null")
+            try:
+                resp = page.goto(result_url, wait_until="domcontentloaded", timeout=60000)
+                signals["http_error"] = resp is not None and resp.status >= 400
+            except Exception:
+                signals["timeout"] = True
+
+            page.wait_for_timeout(human_delay_ms())
+            simulate_human_activity(page)
+            html = page.content()
+            signals["challenge"] = detect_challenge(html)
+
+            # Challenge: tenta resolver (só se provider+chave configurados), senão rotaciona
+            if signals["challenge"] and try_solve_challenge(page, self.source_name):
+                page.wait_for_timeout(human_delay_ms())
+                html = page.content()
+                signals["challenge"] = detect_challenge(html)
+
+            raw_trips = parse_clickbus_html(html)
+            log.info(f"ClickBus: {len(raw_trips)} trechos via HTML (via {session.exit_key})")
+
+            if raw_trips:
+                trips = self._raw_to_segments(raw_trips, origin, destination, travel_date, url)
+
+            if not trips and bff_data:
+                raw_trips_api = parse_clickbus_api(bff_data)
+                log.info(f"ClickBus: {len(raw_trips_api)} trechos via API interceptada")
+                trips = self._raw_to_segments(raw_trips_api, origin, destination, travel_date, url)
+
+        if trips:
+            signals["zero_results"] = False
+        return trips, signals
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""

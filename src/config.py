@@ -1,4 +1,6 @@
 from pathlib import Path
+from typing import List
+
 import yaml
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings
@@ -21,6 +23,49 @@ class ScrapingConfig(BaseModel):
     backoff_factor: float
     cache_ttl_hours: int
     scrapling_default_level: str
+    browser_profile_dir: str = "data/browser_profile"
+    human_delay_min_seconds: float = 3.0
+    human_delay_max_seconds: float = 8.0
+    max_searches_per_hour: int = 30
+    # Ciclo diário: janela "muda" em que humanos não buscam passagem
+    quiet_hours_start: int = 1
+    quiet_hours_end: int = 6
+    # Pausa de "café" entre rajadas de buscas
+    coffee_break_every: int = 8
+    coffee_break_min_minutes: float = 2.0
+    coffee_break_max_minutes: float = 5.0
+
+
+class HarvestSource(BaseModel):
+    """Fonte de proxies grátis. ``scheme`` é http ou socks5 (viram a URL da saída)."""
+    url: str
+    scheme: str = "http"
+
+
+class StealthConfig(BaseModel):
+    """Sistema anti-detecção: pool de saídas grátis + identidades sintéticas + rotação."""
+    enabled: bool = True
+    pool_size: int = 40
+    min_valid_pool: int = 4
+    pool_refresh_minutes: int = 30
+    pair_max_uses: int = 5
+    cooldown_minutes: int = 10
+    blacklist_minutes: int = 60
+    suspicious_threshold: float = 0.6
+    identity_retire_challenges: int = 3
+    max_pool_age_hours: int = 48
+    # headed=True abre o browser com janela visível (interativo, na sua máquina)
+    headed: bool = False
+    # Captcha solver opcional (free tier). Vazio = só detecta e rotaciona.
+    captcha_solver: str = ""
+    captcha_api_key_env: str = "CAPTCHA_API_KEY"
+    direct_ip_fallback: bool = True
+    validator_url: str = "https://www.clickbus.com.br/onibus"
+    validator_timeout_s: float = 8.0
+    harvester_sources: List[HarvestSource] = [
+        HarvestSource(url="https://api.proxyscrape.com/v3/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=4&limit=300", scheme="http"),
+        HarvestSource(url="https://api.proxyscrape.com/v3/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=5&limit=300", scheme="socks5"),
+    ]
 
 
 class RulesConfig(BaseModel):
@@ -53,6 +98,7 @@ class Settings(BaseSettings):
     scraping: ScrapingConfig
     rules: RulesConfig
     sources: SourcesConfig
+    stealth: StealthConfig = StealthConfig()
 
     @classmethod
     def load_from_yaml(cls, yaml_file: Path = CONFIG_PATH) -> "Settings":

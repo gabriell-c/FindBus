@@ -54,6 +54,10 @@ data/cities_raw.json
 data/*.csv
 data/*.xlsx
 data/*.jsonl
+# Perfis persistentes do browser stealth (cookies/fingerprint por fonte) — não versionar
+data/browser_profile/
+# Estado do sistema anti-detecção (pool, identidades, suspeitas, pares)
+data/stealth_state/
 
 # ============================================
 # 5. ARQUIVOS DE DEBUG / TEMPORÁRIOS
@@ -143,6 +147,9 @@ test_massive_routes.py
 test_scrapers.py
 tmp_test_request.py
 test_*.py
+# Suíte de testes oficial (mantida versionada, exceto os ad-hoc acima)
+!/tests/
+!/tests/test_*.py
 script_*.py
 debug-*.py
 debug-*.md

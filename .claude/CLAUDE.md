@@ -14,9 +14,22 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 ## Arquitetura Atual
 - **Core**: `src/core/graph.py` (cálculo de rotas), `src/core/distance.py` (distâncias)
 - **Scrapers**: `src/scrapers/` (ClickBus, Buser, FlixBus)
+- **Anti-detecção (100% grátis, do zero)**: `src/scrapers/stealth/`
+  - `exit_pool.py` — pool de proxies grátis (colheita + validação + pontuação + rotação + GC)
+  - `identity.py` — identidades sintéticas (UA/viewport/WebGL/locale/sec-ch-ua/hardware coerentes)
+  - `block_detector.py` — score EWMA de suspeita por IP de saída + detecção de challenge
+  - `orchestrator.py` — pares (IP, identidade), cooldown, retirada de identidade queimada, fallback IP direto
+  - `captcha.py` — resolução opcional (2captcha via `CAPTCHA_API_KEY`); sem chave, só detecta e rotaciona
+  - `src/scrapers/utils/stealth.py` — pacer (ritmo humano + horas mudas + pausa de café) + BFF direta via curl_cffi
+  - Comportamento humano: `warm_up_home` (chega pela home) + `simulate_human_activity` (mouse/scroll)
 - **Cache**: `src/cache/sqlite_cache.py`
-- **Config**: `config/default_settings.yaml`
+- **Config**: `config/default_settings.yaml` (inclui as seções `stealth:` e `scraping:` de ritmo)
 - **Dados**: `data/cidades_brazil.json` (118 cidades), `data/nominatim_cache.json`
+- **Estado stealth**: `data/stealth_state/` (pool/identidades/suspeitas/pares) + `data/browser_profile/` (perfis por identidade)
+
+> Stealth é 100% grátis e construído do zero. Para rodar interativo/mais
+> difícil de detectar: `stealth.headed: true`. Para resolver captcha:
+> `stealth.captcha_solver: "2captcha"` + env `CAPTCHA_API_KEY`.
 
 ## Plano de Expansão (Fases)
 1. Fase 1: Expandir DB de cidades (5.571 cidades)
@@ -33,4 +46,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 
 ## Qualidade
 - Testes core: `test_graph.py`, `test_cache.py`, `test_scraper_cache_integration.py`
-- Todos devem passar antes de considerar tarefa concluída
+- Testes anti-detecção: `test_stealth_system.py` (pool, identidades, pacer diário, captcha)
+- Testes de scrapers: `test_clickbus_scraper.py`, `test_buser_scraper.py`, `test_flixbus_scraper.py`
+- Total: 103 testes (exceto E2E). Todos devem passar antes de considerar tarefa concluída
+- Suíte: `python -m pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py`

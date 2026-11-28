@@ -8,6 +8,29 @@ from unittest.mock import MagicMock, patch
 from datetime import date, timedelta
 from src.core.models import City
 from src.scrapers.buser import BuserScraper
+from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
+
+
+class _FakeSession:
+    """Sessão sem rede: saída direta, report no-op."""
+    exit_key = "direct"
+    proxy_url = None
+    identity = None
+
+    @property
+    def proxies(self):
+        return None
+
+    def report(self, **kwargs):
+        pass
+
+
+def _patch_orchestrator():
+    """Desativa o orquestrador real (rede/pacing) nos testes de browser."""
+    return [
+        patch.object(_stealth_orch, "begin_search", return_value=_FakeSession()),
+        patch.object(_stealth_orch, "retry_direct", return_value=None),
+    ]
 
 
 def make_city(name: str, state: str, slug: str = None) -> City:
@@ -102,9 +125,16 @@ class TestBuserScraper(unittest.TestCase):
 
     def test_404_page_returns_empty(self):
         """Test that a 404 page returns an empty list of trips."""
-        mock_sync_playwright, _, mock_page = _mock_playwright_sync("<html><body>404 Not Found</body></html>")
-        with patch('src.scrapers.buser.sync_playwright', mock_sync_playwright):
-            trips = asyncio.run(self.scraper._search(self.origin, self.destination, self.travel_date))
+        signals = {"http_error": True, "challenge": False, "timeout": False, "zero_results": True}
+        patches = _patch_orchestrator()
+        for p in patches:
+            p.start()
+        try:
+            with patch.object(BuserScraper, "_scrape_via_browser", return_value=([], signals)):
+                trips = asyncio.run(self.scraper._search(self.origin, self.destination, self.travel_date))
+        finally:
+            for p in reversed(patches):
+                p.stop()
         self.assertEqual(len(trips), 0)
 
     def test_parse_price_format(self):
@@ -159,9 +189,16 @@ class TestBuserScraper(unittest.TestCase):
 
     def test_http_429_raises(self):
         """Test that HTTP 429 (Too Many Requests) is handled gracefully."""
-        mock_sync_playwright, _, _ = _mock_playwright_sync("<html><body>Error 429</body></html>")
-        with patch('src.scrapers.buser.sync_playwright', mock_sync_playwright):
-            trips = asyncio.run(self.scraper._search(self.origin, self.destination, self.travel_date))
+        signals = {"http_error": True, "challenge": False, "timeout": False, "zero_results": True}
+        patches = _patch_orchestrator()
+        for p in patches:
+            p.start()
+        try:
+            with patch.object(BuserScraper, "_scrape_via_browser", return_value=([], signals)):
+                trips = asyncio.run(self.scraper._search(self.origin, self.destination, self.travel_date))
+        finally:
+            for p in reversed(patches):
+                p.stop()
         self.assertEqual(len(trips), 0)
 
     def test_no_matching_price_returns_empty(self):
