@@ -5,6 +5,7 @@ FlixBus uses a SPA that opens results in shop.flixbus.com.br.
 import asyncio
 import unittest
 from unittest.mock import MagicMock, AsyncMock, patch
+import pytest
 from datetime import date, timedelta
 from src.core.models import City
 from src.scrapers.flixbus import FlixBusScraper, parse_flixbus_html
@@ -116,6 +117,7 @@ class TestFlixBusScraper(unittest.TestCase):
         self.assertEqual(len(trips), 1)
         self.assertEqual(trips[0].price_brl, 144.99)
 
+    @pytest.mark.integration
     @patch('camoufox.async_api.AsyncCamoufox')
     def test_http_429_raises(self, MockCamoufox):
         """Test HTTP 429 handling returns empty."""
@@ -124,6 +126,7 @@ class TestFlixBusScraper(unittest.TestCase):
         trips = _run_async(self.scraper._search(self.origin, self.destination, self.travel_date))
         self.assertEqual(len(trips), 0)
 
+    @pytest.mark.integration
     @patch('camoufox.async_api.AsyncCamoufox')
     def test_404_page_returns_empty(self, MockCamoufox):
         """Test 404 page returns empty."""
@@ -132,6 +135,7 @@ class TestFlixBusScraper(unittest.TestCase):
         trips = _run_async(self.scraper._search(self.origin, self.destination, self.travel_date))
         self.assertEqual(len(trips), 0)
 
+    @pytest.mark.integration
     @patch('camoufox.async_api.AsyncCamoufox')
     def test_no_matching_price_returns_empty(self, MockCamoufox):
         sample_html = """

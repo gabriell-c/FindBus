@@ -48,5 +48,9 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - Testes core: `test_graph.py`, `test_cache.py`, `test_scraper_cache_integration.py`
 - Testes anti-detecção: `test_stealth_system.py` (pool, identidades, pacer diário, captcha)
 - Testes de scrapers: `test_clickbus_scraper.py`, `test_buser_scraper.py`, `test_flixbus_scraper.py`
-- Total: 103 testes (exceto E2E). Todos devem passar antes de considerar tarefa concluída
-- Suíte: `python -m pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py`
+- Total: 103 testes, em dois níveis:
+  - **Rápida (padrão, ~6s)**: `python -m pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py`
+    (o `addopts` no pyproject já exclui `integration` automaticamente)
+  - **Integration (rede real, CI)**: `python -m pytest tests/ -m integration -v`
+    (4 testes: `test_api_search.py` + 3 buscas reais do flixbus; lentos por rede/pacing)
+- A suíte RÁPIDA deve passar antes de considerar qualquer tarefa concluída

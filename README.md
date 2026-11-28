@@ -289,18 +289,28 @@ cd webapp && npm run dev                          # terminal 2
 
 ## Testes
 
-O projeto possui **103 testes** (unitários + integração, exceto E2E):
+O projeto possui **103 testes** (exceto E2E), em dois níveis:
 
-- **Scrapers**: ClickBus, Buser, FlixBus, Buson, BlaBlaCar, DeOnibus, QueroPassagem
-- **Stealth**: pool de saídas, identidades, block detector, orquestrador, pacer diário, comportamento humano, captcha (`tests/test_stealth_system.py`)
-- **Core**: Graph, Distance, Cache
-- **Integração**: API search, scraper + cache
+**Suíte rápida** (~6s, roda sempre — mocks e lógica pura):
 
 ```bash
-python -m pytest tests/ -v
-# ou só o anti-detecção:
-python -m pytest tests/test_stealth_system.py -v
+python -m pytest tests/ -q
+# o addopts do pyproject já exclui os testes de rede real automaticamente
 ```
+
+**Suíte de integração** (rede real — browser + orquestrador + pool de saídas; roda no CI):
+
+```bash
+python -m pytest tests/ -m integration -v
+```
+
+Marcados como `integration` (4 testes): `test_api_search.py` (busca completa via API)
+e 3 buscas reais do `test_flixbus_scraper.py`. O restante cobre:
+
+- **Scrapers**: ClickBus, Buser, FlixBus, Buson, BlaBlaCar, DeOnibus, QueroPassagem (mocks)
+- **Stealth**: pool de saídas, identidades, block detector, orquestrador, pacer diário, comportamento humano, captcha
+- **Core**: Graph, Distance, Cache
+- **Integração leve**: scraper + cache
 
 > E2E (`tests/test_e2e*.py`) abre navegador real — rode à parte.
 

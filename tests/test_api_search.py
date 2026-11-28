@@ -1,7 +1,11 @@
-import json
+"""Teste do endpoint /api/search — dispara a busca REAL (scrapers + orquestrador
++ rede), por isso é marcado como integration e sai da suíte rápida."""
+import pytest
 from datetime import date
 from fastapi.testclient import TestClient
 from backend.main import app
+
+pytestmark = pytest.mark.integration
 
 client = TestClient(app)
 
