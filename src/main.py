@@ -20,6 +20,23 @@ def get_city_input(repo, prompt):
         print(f"Cidade '{name}' nao encontrada. Tente novamente.")
 
 def cli_entrypoint():
+    # Subcomandos operacionais do stealth (não exigem origem/destino/data):
+    #   findbus doctor     -> diagnóstico do sistema anti-detecção
+    #   findbus prewarm    -> pré-aquece o pool de saídas (com --force, refresh imediato)
+    args = sys.argv[1:]
+    if args and args[0] in ("doctor", "prewarm"):
+        cmd = args[0]
+        if cmd == "doctor":
+            from src.scrapers.stealth.doctor import main as doctor_main
+            sys.exit(doctor_main(args[1:]))
+        # prewarm
+        force = any(a in ("--force", "-f") for a in args[1:])
+        from src.scrapers.stealth.prewarm import prewarm_pool
+        n = prewarm_pool(force=force)
+        print(f"Prewarm: {n} saídas válidas no pool de saídas"
+              f"{' (refresh imediato)' if force else ''}")
+        return
+
     print(f"=== {settings.app.name} v{settings.app.version} ===")
     
     repo = CityRepository()
@@ -30,6 +47,16 @@ def cli_entrypoint():
     departure_date = datetime.strptime(date_str, "%Y-%m-%d")
 
     print(f"\nBuscando rotas: {origin.name} -> {destination.name} em {date_str}")
+
+    # Prewarm do pool de saídas (stealth): move o custo da 1ª colheita do dia
+    # para antes da busca. Nunca pode quebrar a busca — falha vira aviso.
+    print("\n--- Prewarm do pool de saidas (stealth) ---")
+    try:
+        from src.scrapers.stealth.prewarm import prewarm_pool
+        n = prewarm_pool()
+        print(f"Prewarm: {n} saidas validas disponiveis no pool de saidas")
+    except Exception as e:
+        print(f"Aviso: prewarm do pool de saidas falhou ({e}) — seguindo a busca mesmo assim")
 
     # --- Fase P3: Poda Geografica ---
     print("\n--- Fase P3: Poda Geografica ---")
@@ -116,13 +143,13 @@ def cli_entrypoint():
     valid_options = [opt for opt in all_options if opt.total_price > 0]
     valid_options.sort(key=lambda x: x.total_price)
 
-    print(f"\n==========================================")
-    print(f" RESULTADOS DA BUSCA (Melhores Opções)")
-    print(f"==========================================")
+    print("\n==========================================")
+    print(" RESULTADOS DA BUSCA (Melhores Opções)")
+    print("==========================================")
     
     base_price = direct_route.total_price
     for idx, opt in enumerate(valid_options[:5], 1):
-        tipo = "DIRETA" % () if opt.is_direct else f"COM BALDEAÇÃO (via {opt.legs[0].destination_city.name})"
+        tipo = "DIRETA" if opt.is_direct else f"COM BALDEAÇÃO (via {opt.legs[0].destination_city.name})"
         print(f"\nOpção {idx}: [{tipo}]")
         print(f"  Preço Total: R$ {opt.total_price:.2f}")
         if not opt.is_direct and base_price > 0:

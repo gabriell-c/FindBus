@@ -5,8 +5,7 @@ Single browser process with multiple heads for anti-detection scraping.
 import asyncio
 import logging
 from abc import ABC, abstractmethod
-from datetime import datetime
-from typing import List, Dict, Any, Optional
+from typing import Any
 
 from src.scrapers.hydra.camoufox_engine import CamoufoxEngine
 from src.scrapers.hydra.scrapling_driver import ScraplingDriver, ScraplingResult
@@ -21,9 +20,9 @@ class HydraBaseScraper(ABC):
     def __init__(self, name: str, headless: bool = True):
         self.name = name
         self.headless = headless
-        self._camoufox: Optional[CamoufoxEngine] = None
-        self._scrapling: Optional[ScraplingDriver] = None
-        self._extractor: Optional[Crawl4AIExtractor] = None
+        self._camoufox: CamoufoxEngine | None = None
+        self._scrapling: ScraplingDriver | None = None
+        self._extractor: Crawl4AIExtractor | None = None
 
     async def initialize(self) -> None:
         """Initialize all Hydra components."""
@@ -38,9 +37,12 @@ class HydraBaseScraper(ABC):
         self._register_schemas()
         logger.info(f"{self.name} Hydra initialized")
 
-    def _register_schemas(self) -> None:
-        """Register CSS extraction schemas. Override in subclasses."""
-        pass
+    def _register_schemas(self) -> None:  # noqa: B027 - hook de template no-op de propósito
+        """Register CSS extraction schemas. Override in subclasses.
+
+        Intentionally a no-op hook in the base class (default has no schemas);
+        only concrete scrapers register real schemas.
+        """
 
     def register_schema(self, name: str, schema: ExtractorSchema) -> None:
         """Register a CSS extraction schema."""
@@ -53,7 +55,7 @@ class HydraBaseScraper(ABC):
         url: str,
         timeout: int = 30,
         **kwargs
-    ) -> Optional[str]:
+    ) -> str | None:
         """Fetch a page and return HTML content."""
         try:
             result: ScraplingResult = await self._scrapling.fetch(
@@ -74,8 +76,8 @@ class HydraBaseScraper(ABC):
         self,
         html: str,
         schema_name: str,
-        base_url: Optional[str] = None
-    ) -> List[Dict[str, Any]]:
+        base_url: str | None = None
+    ) -> list[dict[str, Any]]:
         """Extract data using registered schema."""
         if not html:
             return []
@@ -100,6 +102,6 @@ class HydraBaseScraper(ABC):
             await asyncio.gather(*tasks, return_exceptions=True)
 
     @abstractmethod
-    async def search(self, origin: str, destination: str, date_str: str) -> List[Dict[str, Any]]:
+    async def search(self, origin: str, destination: str, date_str: str) -> list[dict[str, Any]]:
         """Implement search logic in subclass."""
         pass

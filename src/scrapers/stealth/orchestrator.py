@@ -18,10 +18,11 @@ import random
 import threading
 import time
 from contextlib import contextmanager
-from typing import Dict, Iterator, Optional, Tuple
+from typing import Iterator
 
 from src.config import BASE_DIR, settings
 from src.scrapers.stealth.block_detector import BlockDetector
+from src.scrapers.stealth.audit import audit
 from src.scrapers.stealth.exit_pool import ExitPool
 from src.scrapers.stealth.identity import IdentityBundle, IdentityManager, stealth_init_script
 from src.scrapers.utils.stealth import pacer
@@ -31,7 +32,7 @@ log = logging.getLogger(__name__)
 _STATE_DIR = BASE_DIR / "data" / "stealth_state"
 _PAIRS_FILE = _STATE_DIR / "pairs.json"  # {pairs: {exit: {seed, uses, cap}}, flags: {seed: [exits com challenge]}}
 
-_direct_locks: Dict[str, threading.Lock] = {}
+_direct_locks: dict[str, threading.Lock] = {}
 _lock_guard = threading.Lock()
 
 
@@ -40,10 +41,10 @@ def _profile_lock(key: str) -> threading.Lock:
         return _direct_locks.setdefault(key, threading.Lock())
 
 
-def _load_state() -> Dict[str, dict]:
+def _load_state() -> dict[str, dict]:
     """Carrega pares + flags de identidade. Compatível com o formato antigo
     (só pares) — migra automaticamente."""
-    state: Dict[str, dict] = {"pairs": {}, "flags": {}}
+    state: dict[str, dict] = {"pairs": {}, "flags": {}}
     if _PAIRS_FILE.exists():
         raw = json.loads(_PAIRS_FILE.read_text(encoding="utf-8"))
         if "pairs" in raw:
@@ -54,7 +55,7 @@ def _load_state() -> Dict[str, dict]:
     return state
 
 
-def _save_state(state: Dict[str, dict]) -> None:
+def _save_state(state: dict[str, dict]) -> None:
     _PAIRS_FILE.parent.mkdir(parents=True, exist_ok=True)
     payload = {"pairs": state["pairs"], "flags": {k: sorted(v) for k, v in state["flags"].items()}}
     tmp = _PAIRS_FILE.with_suffix(".tmp")
@@ -65,8 +66,8 @@ def _save_state(state: Dict[str, dict]) -> None:
 class SearchSession:
     """Uma busca com par (saída, identidade) fixo — coerente do HTTP ao browser."""
 
-    def __init__(self, source: str, exit_key: str, proxy_url: Optional[str],
-                 identity: Optional[IdentityBundle], pairs: Dict[str, dict]) -> None:
+    def __init__(self, source: str, exit_key: str, proxy_url: str | None,
+                 identity: IdentityBundle | None, pairs: dict[str, dict]) -> None:
         self.source = source
         self.exit_key = exit_key            # "direct" ou "ip:port"
         self.proxy_url = proxy_url          # None = IP direto da máquina
@@ -75,12 +76,12 @@ class SearchSession:
         self._reported = False
 
     @property
-    def proxies(self) -> Optional[dict]:
+    def proxies(self) -> dict | None:
         if not self.proxy_url:
             return None
         return {"http": self.proxy_url, "https": self.proxy_url}
 
-    def http_get_json(self, url: str, headers: dict, timeout: int = 30) -> Optional[dict]:
+    def http_get_json(self, url: str, headers: dict, timeout: int = 30) -> dict | None:
         """GET com fingerprint TLS de Chrome (curl_cffi), pela saída do par."""
         from curl_cffi import requests
 
@@ -109,7 +110,6 @@ class SearchSession:
         """Contexto Chromium anti-detecção com perfil da identidade + proxy do par."""
         from patchright.sync_api import sync_playwright
 
-        cfg = settings.stealth
         if self.identity is None:
             # stealth desabilitado: comportamento legado (perfil por fonte, UA fixa)
             profile_key = self.source
@@ -156,8 +156,8 @@ class StealthOrchestrator:
         self.detector = BlockDetector()
         self.identities = IdentityManager()
         state = _load_state()
-        self._pairs: Dict[str, dict] = state["pairs"]
-        self._flags: Dict[str, set] = state["flags"]  # seed(str) -> saídas com challenge
+        self._pairs: dict[str, dict] = state["pairs"]
+        self._flags: dict[str, set] = state["flags"]  # seed(str) -> saídas com challenge
         self._lock = threading.Lock()
 
     def _persist(self) -> None:
@@ -165,7 +165,7 @@ class StealthOrchestrator:
 
     # ── seleção do par ───────────────────────────────────────────────
 
-    def _pick_exit(self) -> Tuple[str, Optional[str]]:
+    def _pick_exit(self) -> tuple[str, str | None]:
         """Escolhe a saída: proxy válido (menos usado), senão IP direto se permitido."""
         cfg = settings.stealth
         with self._lock:
@@ -173,12 +173,12 @@ class StealthOrchestrator:
             if exit_rec is not None and not self.detector.is_suspect(exit_rec.key):
                 return exit_rec.key, exit_rec.proxy
             if cfg.direct_ip_fallback:
-                log.info(f"StealthOrchestrator: sem saída limpa (ou todas suspeitas) — usando IP direto")
+                log.info("StealthOrchestrator: sem saída limpa (ou todas suspeitas) — usando IP direto")
                 return "direct", None
             log.warning("StealthOrchestrator: sem saídas disponíveis e fallback direto desligado")
             return "direct", None
 
-    def _pick_identity(self, exit_key: str) -> Optional[IdentityBundle]:
+    def _pick_identity(self, exit_key: str) -> IdentityBundle | None:
         """Identidade pareada com a saída. Teto de usos por par é aleatório
         (3-7 ao redor do padrão) — teto fixo também é fingerprint de robô."""
         cfg = settings.stealth
@@ -196,7 +196,7 @@ class StealthOrchestrator:
             log.info(f"StealthOrchestrator: nova identidade seed={seed} para saída '{exit_key}' (teto {jitter})")
             return identity
 
-    def retry_direct(self, source: str) -> Optional[SearchSession]:
+    def retry_direct(self, source: str) -> SearchSession | None:
         """Retry por IP direto (último recurso confiável) quando a saída do par falha.
 
         Não repete o pacing (o par principal já esperou) e não usa proxy —
@@ -208,6 +208,12 @@ class StealthOrchestrator:
             return None
         identity = self._pick_identity("direct")
         log.info(f"StealthOrchestrator[{source}]: retry por IP direto (identidade {identity.seed if identity else '-'})")
+        audit.record(
+            "direct_retry",
+            exit_key="direct",
+            source=source,
+            identity_seed=identity.seed if identity else None,
+        )
         return SearchSession(source, "direct", None, identity, self._pairs)
 
     def begin_search(self, source: str) -> SearchSession:
@@ -219,6 +225,12 @@ class StealthOrchestrator:
         exit_key, proxy_url = self._pick_exit()
         identity = self._pick_identity(exit_key)
         log.info(f"StealthOrchestrator[{source}]: saída={exit_key} identidade={identity.seed if identity else '-'}")
+        audit.record(
+            "pair_selected",
+            exit_key=exit_key,
+            source=source,
+            identity_seed=identity.seed if identity else None,
+        )
         return SearchSession(source, exit_key, proxy_url, identity, self._pairs)
 
     # ── observação / rotação ─────────────────────────────────────────
@@ -233,11 +245,19 @@ class StealthOrchestrator:
         with self._lock:
             self._flags.setdefault(seed_key, set()).add(session.exit_key)
             if len(self._flags[seed_key]) >= cfg.identity_retire_challenges:
+                burned = len(self._flags[seed_key])
                 self.identities.forget(session.identity.seed)
                 for exit_key in [k for k, p in self._pairs.items() if p.get("seed") == session.identity.seed]:
                     del self._pairs[exit_key]
                 del self._flags[seed_key]
                 self._persist()
+                audit.record(
+                    "identity_retired",
+                    exit_key=session.exit_key,
+                    source=session.source,
+                    identity_seed=session.identity.seed,
+                    burned_exits=burned,
+                )
                 log.warning(f"StealthOrchestrator: identidade {session.identity.seed} queimada "
                            f"({cfg.identity_retire_challenges} saídas com challenge) — nova cara na próxima busca")
 
@@ -247,7 +267,12 @@ class StealthOrchestrator:
         level = self.detector.signal_level(http_error=http_error, challenge=challenge,
                                            zero_results=zero_results, timeout=timeout)
         exit_key = session.exit_key
+        _seed = session.identity.seed if session.identity else None
+        _signals = {"http_error": http_error, "challenge": challenge,
+                    "zero_results": zero_results, "timeout": timeout}
         if level > 0:
+            audit.record("failure", exit_key=exit_key, source=session.source,
+                         identity_seed=_seed, signals=_signals, level=round(level, 2))
             _score, suspect = self.detector.record(exit_key, level)
             # Qualquer falha (4xx/challenge/zero) pune a saída: 1ª -> cooldown,
             # 2ª consecutiva -> blacklist (record_failure acumula strikes e
@@ -261,6 +286,7 @@ class StealthOrchestrator:
                 log.warning("StealthOrchestrator: IP DIRETO suspeito de bloqueio — "
                             "o pool de saídas está todo indisponível; considere VPN grátis à mão")
         else:
+            audit.record("success", exit_key=exit_key, source=session.source, identity_seed=_seed)
             self.detector.record(exit_key, 0.0)
             if exit_key != "direct":
                 self.pool.record_success(exit_key)
@@ -279,7 +305,7 @@ class StealthOrchestrator:
         """Colheita + validação forçada (force) — ou o ensure do prazo."""
         if force:
             self.pool.state.last_refresh = 0.0
-        return self.pool.ensure_pool()
+        return self.pool.ensure_pool(force_harvest=force)
 
 
 orchestrator = StealthOrchestrator()

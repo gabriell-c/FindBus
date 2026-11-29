@@ -4,7 +4,7 @@ FlixBus uses a SPA that opens results in shop.flixbus.com.br.
 """
 import asyncio
 import unittest
-from unittest.mock import MagicMock, AsyncMock, patch
+from unittest.mock import MagicMock, patch
 import pytest
 from datetime import date, timedelta
 from src.core.models import City
@@ -30,52 +30,27 @@ def _run_async(coro):
     return asyncio.run(coro)
 
 
-def _create_mock_fox(html: str, current_url: str = "https://shop.flixbus.com.br/search"):
-    """Cria um mock do AsyncCamoufox para testes."""
+def _create_mock_fox(html: str, status: int = 200):
+    """Cria um mock do Camoufox sync (a API que o scraper usa de verdade):
+    ``Camoufox(**launch_opts)`` -> ``fox.start()`` -> ``fox.browser`` ->
+    ``browser.new_context(**ctx)`` -> ``context.new_page()``."""
     mock_page = MagicMock()
-    mock_page.url = current_url
-    mock_page.content = AsyncMock(return_value=html)
+    mock_page.content = MagicMock(return_value=html)
+    mock_page.goto = MagicMock(return_value=MagicMock(status=status))
+    mock_page.wait_for_timeout = MagicMock()
+    mock_page.evaluate = MagicMock(return_value=False)
+    mock_page.query_selector = MagicMock(return_value=None)
 
-    async def mock_goto(url, **kwargs):
-        pass
+    mock_context = MagicMock()
+    mock_context.new_page = MagicMock(return_value=mock_page)
 
-    async def mock_wait_for_timeout(ms):
-        pass
-
-    async def mock_click():
-        pass
-
-    async def mock_type(text):
-        pass
-
-    async def mock_fill(text):
-        pass
-
-    async def mock_query_selector(sel):
-        m = MagicMock()
-        m.click = mock_click
-        m.type = mock_type
-        m.fill = mock_fill
-        return m
-
-    mock_page.goto = mock_goto
-    mock_page.wait_for_timeout = mock_wait_for_timeout
-    mock_page.click = mock_click
-    mock_page.type = mock_type
-    mock_page.fill = mock_fill
-    mock_page.query_selector = mock_query_selector
+    mock_browser = MagicMock()
+    mock_browser.new_context = MagicMock(return_value=mock_context)
+    mock_browser.close = MagicMock()
 
     mock_fox = MagicMock()
-    mock_fox.new_page = AsyncMock(return_value=mock_page)
-
-    async def mock_start():
-        return mock_fox
-
-    async def mock_close():
-        pass
-
-    mock_fox.start = mock_start
-    mock_fox.close = mock_close
+    mock_fox.start = MagicMock()
+    mock_fox.browser = mock_browser
 
     return mock_fox
 
@@ -118,25 +93,25 @@ class TestFlixBusScraper(unittest.TestCase):
         self.assertEqual(trips[0].price_brl, 144.99)
 
     @pytest.mark.integration
-    @patch('camoufox.async_api.AsyncCamoufox')
+    @patch('src.scrapers.flixbus.Camoufox')
     def test_http_429_raises(self, MockCamoufox):
         """Test HTTP 429 handling returns empty."""
-        mock_fox = _create_mock_fox("<html><body>429 Too Many Requests</body></html>")
+        mock_fox = _create_mock_fox("<html><body>429 Too Many Requests</body></html>", status=429)
         MockCamoufox.return_value = mock_fox
         trips = _run_async(self.scraper._search(self.origin, self.destination, self.travel_date))
         self.assertEqual(len(trips), 0)
 
     @pytest.mark.integration
-    @patch('camoufox.async_api.AsyncCamoufox')
+    @patch('src.scrapers.flixbus.Camoufox')
     def test_404_page_returns_empty(self, MockCamoufox):
         """Test 404 page returns empty."""
-        mock_fox = _create_mock_fox("<html><body>Error 404</body></html>")
+        mock_fox = _create_mock_fox("<html><body>Error 404</body></html>", status=404)
         MockCamoufox.return_value = mock_fox
         trips = _run_async(self.scraper._search(self.origin, self.destination, self.travel_date))
         self.assertEqual(len(trips), 0)
 
     @pytest.mark.integration
-    @patch('camoufox.async_api.AsyncCamoufox')
+    @patch('src.scrapers.flixbus.Camoufox')
     def test_no_matching_price_returns_empty(self, MockCamoufox):
         sample_html = """
         <html>

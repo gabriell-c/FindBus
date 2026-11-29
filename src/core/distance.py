@@ -3,7 +3,6 @@ import json
 import math
 import unicodedata
 from pathlib import Path
-from typing import List, Optional
 from src.config import settings
 from src.core.models import City
 
@@ -56,7 +55,6 @@ def perpendicular_distance(point: City, line_start: City, line_end: City) -> flo
     dlon = x3 - proj_x
     # Converter volta para graus e calcular distância aproximada
     proj_lat = math.degrees(proj_y)
-    proj_lon = math.degrees(proj_x)
     dlat_deg = math.degrees(dlat)
     dlon_deg = math.degrees(dlon)
     # Aproximação simples: 1 grau latitude ≈ 111 km
@@ -66,23 +64,113 @@ def perpendicular_distance(point: City, line_start: City, line_end: City) -> flo
     return dist_km
 
 
-def filter_viable_hubs(
+# ---------------------------------------------------------------------------
+# Pré-filtro geográfico por BBOX (grade coarse cacheada) + filtro de hubs
+# ---------------------------------------------------------------------------
+_DEFAULT_KM_PER_DEG_LAT: float = 111.0  # 1° de latitude ≈ 111 km
+_DEFAULT_BBOX_MARGIN_KM: float = 25.0  # folga p/ o BBOX ser superconjunto seguro (discrepância métrica haversine/equirectangular)
+_DEFAULT_GRID_CELL_DEG: int = 1  # célula da grade coarse (1° x 1°)
+_MAX_CACHED_GRIDS: int = 8  # limite do cache de grades
+
+# id(all_cities) -> (all_cities, len, grid). A referência forte à lista impede
+# que o id seja reutilizado por outra lista enquanto a entrada estiver viva.
+_city_grid_cache: dict[int, tuple[list[City], int, dict[tuple[int, int], list[City]]]] = {}
+
+
+def route_deviation_factor(
+    origin: City, hub: City, destination: City, direct_dist: float | None = None
+) -> float:
+    """Fator de desvio de rota: (dist(o,h) + dist(h,d)) / dist(o,d).
+
+    Corredor retilíneo → ~1.0; hub fora do eixo → cresce.
+    Origem/destino idênticos (dist = 0) → float('inf') (guard contra divisão por zero).
+    `direct_dist` permite reusar o valor já computado pelo chamador (ex.: o filtro de hubs).
+    """
+    if direct_dist is None:
+        direct_dist = haversine_distance(origin, destination)
+    if direct_dist <= 0:
+        return float("inf")
+    return (haversine_distance(origin, hub) + haversine_distance(hub, destination)) / direct_dist
+
+
+def bbox_contains(bbox: tuple[float, float, float, float], city: City) -> bool:
+    """Teste de ponto em retângulo (min_lat, min_lon, max_lat, max_lon)."""
+    min_lat, min_lon, max_lat, max_lon = bbox
+    return min_lat <= city.lat <= max_lat and min_lon <= city.lon <= max_lon
+
+
+def route_bbox(
+    origin: City, destination: City, expansion_km: float | None = None
+) -> tuple[float, float, float, float]:
+    """Bounding box do corredor origem→destino: (min_lat, min_lon, max_lat, max_lon).
+
+    Aproximação equirectangular: expande o retângulo dos dois pontos pelos lados
+    em `expansion_km` (padrão: settings.rules.max_hub_radius_km) + margem numérica.
+    Longitude usa 1° ≈ 111 * cos(lat), com lat de referência = máx |lat| do
+    corredor (pior caso → caixa garantida como superconjunto).
+    """
+    if expansion_km is None:
+        expansion_km = settings.rules.max_hub_radius_km
+    pad_km = expansion_km + _DEFAULT_BBOX_MARGIN_KM
+    pad_lat = pad_km / _DEFAULT_KM_PER_DEG_LAT
+    min_lat = min(origin.lat, destination.lat) - pad_lat
+    max_lat = max(origin.lat, destination.lat) + pad_lat
+    ref_lat = min(max(abs(origin.lat), abs(destination.lat)), 90.0)
+    km_per_deg_lon = max(_DEFAULT_KM_PER_DEG_LAT * math.cos(math.radians(ref_lat)), 1.0)
+    pad_lon = pad_km / km_per_deg_lon
+    min_lon = min(origin.lon, destination.lon) - pad_lon
+    max_lon = max(origin.lon, destination.lon) + pad_lon
+    return (min_lat, min_lon, max_lat, max_lon)
+
+
+def _get_city_grid(all_cities: list[City]) -> dict[tuple[int, int], list[City]]:
+    """Grade coarse (células de _DEFAULT_GRID_CELL_DEG) pré-computada e cacheada.
+
+    Chaveada por id(lista) com a lista referenciada no cache: enquanto a entrada
+    existe, o id não pode colidir com outra lista. Lista mutada (mudou o len)
+    ou desconhecida → reindexa.
+    """
+    key = id(all_cities)
+    entry = _city_grid_cache.get(key)
+    if entry is not None and entry[0] is all_cities and entry[1] == len(all_cities):
+        return entry[2]
+    grid: dict[tuple[int, int], list[City]] = {}
+    cell_deg = _DEFAULT_GRID_CELL_DEG
+    for city in all_cities:
+        cell = (int(math.floor(city.lat / cell_deg)), int(math.floor(city.lon / cell_deg)))
+        grid.setdefault(cell, []).append(city)
+    _city_grid_cache[key] = (all_cities, len(all_cities), grid)
+    while len(_city_grid_cache) > _MAX_CACHED_GRIDS:
+        _city_grid_cache.pop(next(iter(_city_grid_cache)))
+    return grid
+
+
+def _grid_cells_intersecting(bbox: tuple[float, float, float, float]) -> list[tuple[int, int]]:
+    """Células da grade coarse cujo quadrado cruza o bbox."""
+    min_lat, min_lon, max_lat, max_lon = bbox
+    cell_deg = _DEFAULT_GRID_CELL_DEG
+    rows = range(int(math.floor(min_lat / cell_deg)), int(math.floor(max_lat / cell_deg)) + 1)
+    cols = range(int(math.floor(min_lon / cell_deg)), int(math.floor(max_lon / cell_deg)) + 1)
+    return [(row, col) for row in rows for col in cols]
+
+
+def _filter_hubs(
     origin: City,
     destination: City,
-    all_cities: List[City],
-    min_population: int = 60_000,
-    max_radius_km: int = 200,
-) -> List[City]:
-    """
-    Filtra cidades-hub viáveis com base em:
-    1. População mínima (escalada por distância para rotas longas)
-    2. Distância perpendicular à linha origem-destino
-    3. Distância máxima do raio
+    candidates: list[City],
+    min_population: int,
+    max_radius_km: int,
+) -> list[City]:
+    """Lógica exata do filtro de hubs sobre uma lista de candidatas.
+
+    Regras: população mínima (escalada p/ rotas longas), desvio de rota
+    (route_deviation_factor <= settings.rules.max_route_deviation_factor) e
+    distância perpendicular ao corredor <= max_radius_km.
+    Ordena por distância total e trunca em settings.rules.max_hub_results.
     """
     direct_dist = haversine_distance(origin, destination)
 
-    # Scale min_population for long-distance routes
-    # For routes > 500km, require larger cities as hubs
+    # Escala a população mínima para rotas longas
     if direct_dist > 500:
         scaled_min_pop = max(min_population, int(direct_dist * 100))
     elif direct_dist > 200:
@@ -91,49 +179,82 @@ def filter_viable_hubs(
         scaled_min_pop = min_population
 
     deviation_factor = settings.rules.max_route_deviation_factor
-    max_allowed_dist = direct_dist * deviation_factor
-
-    viable_hubs = []
-    for city in all_cities:
-        # Skip origin and destination
+    viable_hubs: list[City] = []
+    for city in candidates:
+        # Pula origem e destino
         if city.ibge_id == origin.ibge_id or city.ibge_id == destination.ibge_id:
             continue
 
-        # Population filter (use scaled value for long routes)
+        # Filtro de população (valor escalado para rotas longas)
         if city.population and city.population < scaled_min_pop:
             continue
 
-        # Calculate distances
-        dist_from_origin = haversine_distance(origin, city)
-        dist_to_destination = haversine_distance(city, destination)
-        total_dist = dist_from_origin + dist_to_destination
-
-        # Deviation check
-        if total_dist > max_allowed_dist:
+        # Desvio de rota (passa a distância direta pré-computada p/ não
+        # recalcá-la a cada cidade; origem == destino → inf → descartada)
+        if route_deviation_factor(origin, city, destination, direct_dist) > deviation_factor:
             continue
 
-        # Perpendicular distance check
-        perp_dist = perpendicular_distance(city, origin, destination)
-        if perp_dist > max_radius_km:
+        # Distância perpendicular
+        if perpendicular_distance(city, origin, destination) > max_radius_km:
             continue
 
         viable_hubs.append(city)
 
-    # Sort by total distance (prefer closer hubs)
+    # Ordena por distância total (hubs mais próximos primeiro)
     viable_hubs.sort(key=lambda c: haversine_distance(origin, c) + haversine_distance(c, destination))
-    return viable_hubs[:settings.rules.max_hub_results]
+    return viable_hubs[: settings.rules.max_hub_results]
+
+
+def filter_viable_hubs_bounded(
+    origin: City,
+    destination: City,
+    all_cities: list[City],
+    min_population: int = 60_000,
+    max_radius_km: int = 200,
+) -> list[City]:
+    """Filtro de hubs com pré-filtro BBOX: 5.570 cidades → centenas de candidatas.
+
+    Recupera da grade coarse cacheada só as cidades dentro do corredor
+    origem→destino expandido (route_bbox) e aplica a mesma lógica exata de hoje.
+    """
+    grid = _get_city_grid(all_cities)
+    bbox = route_bbox(origin, destination, expansion_km=max_radius_km)
+    candidates: list[City] = []
+    for cell in _grid_cells_intersecting(bbox):
+        bucket = grid.get(cell)
+        if bucket:
+            candidates.extend(bucket)
+    return _filter_hubs(origin, destination, candidates, min_population, max_radius_km)
+
+
+def filter_viable_hubs(
+    origin: City,
+    destination: City,
+    all_cities: list[City],
+    min_population: int = 60_000,
+    max_radius_km: int = 200,
+) -> list[City]:
+    """
+    Filtra cidades-hub viáveis com base em:
+    1. População mínima (escalada por distância para rotas longas)
+    2. Distância perpendicular à linha origem-destino
+    3. Distância máxima do raio
+
+    Compat: delega para a versão com pré-filtro BBOX (mesma saída, mais rápido).
+    """
+    return filter_viable_hubs_bounded(origin, destination, all_cities, min_population, max_radius_km)
 
 
 class CityRepository:
     def __init__(self):
-        self.cities: List[City] = []
+        self.cities: list[City] = []
         self.hub_ids: set = set()
         self._load_cities()
         self._load_hub_ids()
 
     def _load_cities(self):
         try:
-            with open(DATA_PATH, "r", encoding="utf-8") as f:
+            with open(DATA_PATH, encoding="utf-8") as f:
                 data = json.load(f)
             self.cities = [City(**city) for city in data]
             print(f"[CityRepo] Loaded {len(self.cities)} cities from {DATA_PATH}")
@@ -143,14 +264,14 @@ class CityRepository:
     def _load_hub_ids(self):
         try:
             if HUBS_PATH.exists():
-                with open(HUBS_PATH, "r", encoding="utf-8") as f:
+                with open(HUBS_PATH, encoding="utf-8") as f:
                     data = json.load(f)
                 self.hub_ids = set(data.get("hub_ids", []))
                 print(f"[CityRepo] Loaded {len(self.hub_ids)} hub IDs")
         except Exception:
             pass
 
-    def resolve(self, query: str) -> Optional[City]:
+    def resolve(self, query: str) -> City | None:
         search_term = _normalize_string(query)
 
         # Nível 1: Busca direta pelo nome
@@ -171,10 +292,10 @@ class CityRepository:
 
         return None
 
-    def get_all_cities(self) -> List[City]:
+    def get_all_cities(self) -> list[City]:
         return self.cities
 
-    def get_hub_cities(self) -> List[City]:
+    def get_hub_cities(self) -> list[City]:
         """Returns major hub cities or cities with scrapable slugs for route combinations."""
         major_hubs = {
             'São Paulo', 'Campinas', 'Ribeirão Preto', 'Rio de Janeiro', 'Curitiba',

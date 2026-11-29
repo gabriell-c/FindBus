@@ -1,10 +1,21 @@
 from datetime import datetime
-from typing import List, Tuple
 from src.config import settings
 from src.core.models import City, TripSegment, ConnectionInfo, RouteOption
+# Facade de métricas de rota: route_deviation_factor mora em distance.py
+# (geometria pura, vizinha do haversine) — re-exportado aqui para evitar
+# import circular, já que o filtro de hubs em distance.py consome a função.
+from src.core.distance import route_deviation_factor
+
+__all__ = [
+    "calculate_savings",
+    "is_connection_viable",
+    "meets_savings_threshold",
+    "build_combined_routes",
+    "route_deviation_factor",
+]
 
 
-def calculate_savings(direct_price: float, combined_price: float) -> Tuple[float, float]:
+def calculate_savings(direct_price: float, combined_price: float) -> tuple[float, float]:
     """Calcula economia absoluta (R$) e percentual entre rota direta e combinada.
 
     Retorna (savings_brl, savings_pct).
@@ -41,11 +52,11 @@ def meets_savings_threshold(direct_price: float, combined_price: float) -> bool:
 
 
 def build_combined_routes(
-    first_legs: List[TripSegment],
-    second_legs: List[TripSegment],
+    first_legs: list[TripSegment],
+    second_legs: list[TripSegment],
     hub_city: City,
     direct_cheapest_price: float
-) -> List[RouteOption]:
+) -> list[RouteOption]:
     """Cruza todas as combinações de primeira perna (O->H) com segunda perna (H->D).
 
     Para cada par (leg1, leg2):
@@ -56,7 +67,7 @@ def build_combined_routes(
 
     Retorna lista de RouteOption ordenada por preço total ascendente.
     """
-    combined_routes: List[RouteOption] = []
+    combined_routes: list[RouteOption] = []
 
     for leg1 in first_legs:
         for leg2 in second_legs:

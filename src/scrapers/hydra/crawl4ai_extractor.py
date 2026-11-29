@@ -5,7 +5,7 @@ Uses Crawl4AI's JsonCssExtractionStrategy for structured data extraction.
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import List, Dict, Any, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +15,7 @@ class ExtractorSchema:
     """Schema for CSS-based data extraction."""
     name: str
     css_selector: str
-    attributes: List[str] = field(default_factory=list)
+    attributes: list[str] = field(default_factory=list)
     multiple: bool = True
 
 
@@ -23,7 +23,7 @@ class Crawl4AIExtractor:
     """Extractor using Crawl4AI's semantic extraction."""
 
     def __init__(self):
-        self._schemas: Dict[str, ExtractorSchema] = {}
+        self._schemas: dict[str, ExtractorSchema] = {}
         self._extractor = None
 
     def register_schema(self, name: str, schema: ExtractorSchema) -> None:
@@ -46,8 +46,8 @@ class Crawl4AIExtractor:
         self,
         html: str,
         schema_name: str,
-        base_url: Optional[str] = None
-    ) -> List[Dict[str, Any]]:
+        base_url: str | None = None
+    ) -> list[dict[str, Any]]:
         """Extract data using registered schema."""
         schema = self._schemas.get(schema_name)
         if not schema:
@@ -90,7 +90,7 @@ class Crawl4AIExtractor:
             logger.warning(f"Crawl4AI extraction failed, using regex fallback: {e}")
             return self._regex_extract(html, schema)
 
-    def _regex_extract(self, html: str, schema: ExtractorSchema) -> List[Dict[str, Any]]:
+    def _regex_extract(self, html: str, schema: ExtractorSchema) -> list[dict[str, Any]]:
         """Fallback regex extraction."""
         import re
         results = []
@@ -99,7 +99,7 @@ class Crawl4AIExtractor:
         pattern = re.compile(schema.css_selector.replace(".", r"\.").replace("#", r"\#"), re.IGNORECASE)
         matches = pattern.findall(html)
 
-        for match in matches:
+        for _ in matches:
             item = {}
             for attr in schema.attributes:
                 attr_pattern = re.compile(rf'{attr}=["\']([^"\']+)["\']', re.IGNORECASE)

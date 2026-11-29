@@ -5,13 +5,11 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-from typing import List, Optional
 
 from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
-from src.scrapers.utils.slugify import slugify_city
 from src.scrapers.utils.stealth import human_delay_ms, simulate_human_activity
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 from src.scrapers.stealth.block_detector import detect_challenge
@@ -27,12 +25,12 @@ _RESULT_SELECTOR = '[data-e2e="search-result-item"]'
 _executor = ThreadPoolExecutor(max_workers=4)
 
 
-def _slug_for_flixbus(city: City) -> Optional[str]:
+def _slug_for_flixbus(city: City) -> str | None:
     """Retorna o slug FlixBus da cidade ou None."""
     return getattr(city, "slug_flixbus", None)
 
 
-def build_flixbus_url(origin: City, destination: City, travel_date: date) -> Optional[str]:
+def build_flixbus_url(origin: City, destination: City, travel_date: date) -> str | None:
     """URL de busca FlixBus usando os slugs das cidades."""
     orig_slug = _slug_for_flixbus(origin)
     dest_slug = _slug_for_flixbus(destination)
@@ -42,11 +40,11 @@ def build_flixbus_url(origin: City, destination: City, travel_date: date) -> Opt
     return f"https://shop.flixbus.com.br/search?departureCity={orig_slug}&arrivalCity={dest_slug}&rideDate={date_str}"
 
 
-def parse_flixbus_html(html: str, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+def parse_flixbus_html(html: str, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
     """Extrai trechos do HTML de resultados do FlixBus."""
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(html, "html.parser")
-    trips: List[TripSegment] = []
+    trips: list[TripSegment] = []
     seen: set[tuple] = set()
 
     for card in soup.select(_RESULT_SELECTOR):
@@ -109,7 +107,7 @@ class FlixBusScraper(BaseScraper):
     def __init__(self):
         self.semaphore = settings.scraping.max_concurrent_requests
 
-    def _search_sync(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Executado em thread separada — Camoufox sync + par (saída, identidade)."""
         url = build_flixbus_url(origin, destination, travel_date)
         log.info(f"FlixBus: buscando {origin.name} -> {destination.name} em {travel_date}")
@@ -152,7 +150,21 @@ class FlixBusScraper(BaseScraper):
         fox = Camoufox(**launch_opts)
         fox.start()
         browser = fox.browser
-        page = browser.new_context().new_page()
+
+        # Locale/timezone/viewport do contexto vêm da identidade (coerência com o
+        # par da saída); o UA continua sendo o sintético do próprio Camoufox.
+        # Sem identidade (modo legado/direto), o contexto padrão do Camoufox vale.
+        context_kwargs: dict = {}
+        if session.identity is not None:
+            ident = session.identity
+            context_kwargs = {
+                "locale": ident.locale,
+                "timezone_id": ident.timezone,
+                "viewport": {"width": ident.viewport_width, "height": ident.viewport_height},
+                "extra_http_headers": {"Accept-Language": ", ".join(ident.languages)},
+            }
+        context = browser.new_context(**context_kwargs)
+        page = context.new_page()
 
         try:
             try:
@@ -237,10 +249,10 @@ class FlixBusScraper(BaseScraper):
             return trips, signals
 
         finally:
-            page.close()
+            context.close()
             browser.close()
 
-    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""
         import asyncio
         loop = asyncio.get_event_loop()

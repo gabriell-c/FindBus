@@ -22,7 +22,6 @@ import time
 import uuid
 from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
-from typing import Dict, Optional
 
 from src.config import settings
 
@@ -54,6 +53,83 @@ def simulate_human_activity(page, duration_s: float = 4.0) -> None:
         time.sleep(pause)
 
 
+def type_like_human(page, selector: str, text: str) -> None:
+    """Digita em ``selector`` com ritmo de pessoa (40–140ms/tecla + hesitações).
+
+    Em vez de ``fill()`` instantâneo (eventos sintéticos), usa ``page.type``
+    com delay por tecla — quebra o padrão de input instantâneo que ferramentas
+    anti-bot leem como bot.
+    """
+    log = logging.getLogger(__name__)
+    page.click(selector, timeout=10000)
+    delay = random.randint(40, 140)
+    page.type(selector, text, delay=delay)
+    # hesitações curtas entre palavras, só às vezes (humano pensa)
+    words = text.split()
+    for _ in words[:-1]:
+        if random.random() < 0.2:
+            time.sleep(random.uniform(0.3, 0.8))
+    log.debug(f"type_like_human: '{text}' em {selector} ({delay}ms/tecla)")
+
+
+def click_like_human(page, selector: str) -> None:
+    """Clica em ``selector`` movendo o mouse em 2–4 passos (não teleporta)."""
+    try:
+        box = page.locator(selector).bounding_box()
+        if box:
+            tx = box["x"] + box["width"] * random.uniform(0.2, 0.8)
+            ty = box["y"] + box["height"] * random.uniform(0.2, 0.8)
+            page.mouse.move(tx, ty, steps=random.randint(2, 4))
+            page.mouse.click(tx, ty)
+            return
+    except Exception:
+        pass
+    page.click(selector, timeout=10000)
+
+
+def pick_autocomplete_option(page, list_selector: str, city_name: str,
+                             prefer: str = "todos") -> bool:
+    """Escolhe a opção da cidade num autocomplete aberto.
+
+    ``list_selector``: seletor da lista de opções (ex.: ``#origem-list [role="option"]``).
+    ``prefer``: "todos" = opção de nível cidade (TODOS/estado, sem sufixo de terminal);
+    "city" = casa com o nome exato. Retorna True se algo foi selecionado.
+    """
+    log = logging.getLogger(__name__)
+    marked = page.evaluate(
+        """(args) => {
+            const norm = s => s.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();
+            const target = norm(args.city);
+            const opts = Array.from(document.querySelectorAll(args.selector))
+                .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0);
+            let match;
+            if (args.prefer === 'todos') {
+                match = opts.find(el => {
+                    const t = norm(el.textContent || '');
+                    return t.includes(target) && !t.includes(',');
+                }) || opts[0];
+            } else {
+                match = opts.find(el => norm((el.textContent || '').trim()) === target) || opts[0];
+            }
+            if (!match) return false;
+            match.setAttribute('data-human-opt', '1');
+            return true;
+        }""",
+        {"selector": list_selector, "city": city_name, "prefer": prefer},
+    )
+    if not marked:
+        # fallback: Enter fecha o autocomplete com o texto digitado
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(1500)
+        log.warning(f"pick_autocomplete_option: sem opção visível para '{city_name}' — Enter de fallback")
+        return True
+    page.wait_for_timeout(300)
+    page.click('[data-human-opt="1"]', timeout=8000)
+    page.wait_for_timeout(1800)
+    log.debug(f"pick_autocomplete_option: '{city_name}' ({list_selector})")
+    return True
+
+
 def warm_up_home(page, home_url: str) -> None:
     """Visita a home antes do deep-link de resultado.
 
@@ -73,7 +149,7 @@ def warm_up_home(page, home_url: str) -> None:
 # ── HTTP com fingerprint de navegador (curl_cffi) ─────────────────────────
 
 
-def _clickbus_bff_headers(identity_seed: Optional[int] = None) -> Dict[str, str]:
+def _clickbus_bff_headers(identity_seed: int | None = None) -> dict[str, str]:
     """Headers MFE que a BFF do ClickBus exige na requisição.
 
     Com ``identity_seed``, a "cara" (fp-cb, st-cb-px) é determinística por
@@ -101,9 +177,9 @@ def _clickbus_bff_headers(identity_seed: Optional[int] = None) -> Dict[str, str]
 
 def fetch_clickbus_bff(
     from_slug: str, to_slug: str, travel_date: date,
-    proxies: Optional[Dict[str, str]] = None,
-    identity_seed: Optional[int] = None,
-) -> Optional[dict]:
+    proxies: dict[str, str] | None = None,
+    identity_seed: int | None = None,
+) -> dict | None:
     """Busca direta na BFF do ClickBus sem abrir browser (tentativa barata).
 
     A BFF valida o fingerprint MFE do site: hoje costuma responder 204 pra
@@ -119,7 +195,7 @@ def fetch_clickbus_bff(
         f"?from={from_slug}&to={to_slug}"
         f"&departureDate={travel_date.isoformat()}&clientId=2"
     )
-    kwargs: Dict = {
+    kwargs: dict = {
         "impersonate": "chrome",
         "headers": _clickbus_bff_headers(identity_seed),
         "timeout": 30,
@@ -159,8 +235,8 @@ class SearchPacer:
     """
 
     def __init__(self) -> None:
-        self._timestamps: Dict[str, deque] = defaultdict(lambda: deque())
-        self._last_break: Dict[str, float] = {}
+        self._timestamps: dict[str, deque] = defaultdict(lambda: deque())
+        self._last_break: dict[str, float] = {}
         self._lock = threading.Lock()
 
     # ── regras de hora ───────────────────────────────────────────────

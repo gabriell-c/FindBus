@@ -8,7 +8,6 @@ import asyncio
 import unittest
 from datetime import date
 from unittest.mock import patch
-from urllib.parse import unquote
 
 from src.core.models import City
 from src.scrapers.blablacar import (

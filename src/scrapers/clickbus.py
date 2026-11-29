@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-from typing import List, Optional
 from urllib.parse import quote_plus
 
 from src.core.models import City, TripSegment
@@ -19,6 +19,9 @@ from src.scrapers.utils.stealth import (
     human_delay_ms,
     simulate_human_activity,
     warm_up_home,
+    type_like_human,
+    click_like_human,
+    pick_autocomplete_option,
 )
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 from src.scrapers.stealth.block_detector import detect_challenge
@@ -40,12 +43,12 @@ def slugify(text: str) -> str:
     return ascii_name.lower().strip().replace(' ', '-').replace('/', '-').replace("'", '')
 
 
-def slug_for_clickbus(city: City) -> Optional[str]:
+def slug_for_clickbus(city: City) -> str | None:
     """Retorna o slug ClickBus da cidade ou None."""
     return getattr(city, "slug_clickbus", None)
 
 
-def build_clickbus_url(origin: City, destination: City, travel_date: date) -> Optional[str]:
+def build_clickbus_url(origin: City, destination: City, travel_date: date) -> str | None:
     """URL de busca ClickBus usando os slugs das cidades."""
     orig_slug = slug_for_clickbus(origin)
     dest_slug = slug_for_clickbus(destination)
@@ -57,10 +60,10 @@ def build_clickbus_url(origin: City, destination: City, travel_date: date) -> Op
 
 # ── Parser de API (fallback) ───────────────────────────────────────
 
-def parse_clickbus_api(data: dict) -> List[dict]:
+def parse_clickbus_api(data: dict) -> list[dict]:
     """Extrai trechos da resposta da API v6 do ClickBus."""
-    trips_json: List[dict] = data.get("trips", [])
-    results: List[dict] = []
+    trips_json: list[dict] = data.get("trips", [])
+    results: list[dict] = []
     seen: set[tuple] = set()
 
     for trip in trips_json:
@@ -103,12 +106,12 @@ def parse_clickbus_api(data: dict) -> List[dict]:
 
 # ── Parser de HTML (caminho primário) ───────────────────────────────
 
-def parse_clickbus_html(html: str) -> List[dict]:
+def parse_clickbus_html(html: str) -> list[dict]:
     """Extrai trechos do HTML de resultados do ClickBus (React SPA)."""
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
-    trips: List[dict] = []
+    trips: list[dict] = []
     seen: set[tuple] = set()
 
     cards = soup.select('[data-slot="connection-card"]')
@@ -196,7 +199,7 @@ class ClickBusScraper(BaseScraper):
     def __init__(self):
         self.semaphore = settings.scraping.max_concurrent_requests
 
-    def _search_sync(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Executado em thread separada — par (saída IP, identidade) via orquestrador."""
         try:
             url = build_clickbus_url(origin, destination, travel_date)
@@ -250,12 +253,66 @@ class ClickBusScraper(BaseScraper):
             log.error(f"ClickBus: erro total {e}")
             return []
 
+    def _try_form_search(
+        self, page, origin: City, destination: City, travel_date: date
+    ) -> bool:
+        """Preenche o formulário da home como um humano e chega à página de
+        resultados. Retorna True se o navegador chegou em resultados; False se
+        qualquer passo falhar (o caller usa o deep-link de fallback).
+
+        Seletores descobertos do formulário ClickBus:
+        - origem:  input#origin  (autocomplete lista #origin-suggestions)
+        - destino: input#destination (autocomplete)
+        - data:    input#departure-date (aceita DD/MM/AAAA)
+        - buscar:  button#search-box-button
+        """
+        log = logging.getLogger(__name__)
+        t0 = time.time()
+
+        def _done() -> bool:
+            """Navegou pra página de resultados (URL de busca)?"""
+            return "/onibus/" in page.url and page.url.count("/") > 2 and "departureDate" in page.url
+
+        try:
+            # origem
+            page.click("#origin", timeout=10000)
+            type_like_human(page, "#origin", origin.name)
+            page.wait_for_timeout(4000)
+            pick_autocomplete_option(page, "#origin-suggestions [role='option']", origin.name)
+
+            # destino
+            page.click("#destination", timeout=10000)
+            type_like_human(page, "#destination", destination.name)
+            page.wait_for_timeout(4000)
+            pick_autocomplete_option(page, "#destination-suggestions [role='option']", destination.name)
+
+            # data (DD/MM/AAAA — formato exibido pelo input)
+            date_str = travel_date.strftime("%d/%m/%Y")
+            page.click("#departure-date", timeout=10000)
+            type_like_human(page, "#departure-date", date_str)
+            page.wait_for_timeout(1500)
+
+            # buscar
+            click_like_human(page, "#search-box-button")
+
+            # espera a navegação pros resultados (teto ~20s)
+            while time.time() - t0 < 20:
+                if _done():
+                    log.info(f"ClickBus: formulário levou o browser a {page.url}")
+                    return True
+                page.wait_for_timeout(1500)
+            log.warning(f"ClickBus: formulário não chegou a resultados em 20s ({page.url})")
+            return False
+        except Exception as e:
+            log.warning(f"ClickBus: formulário falhou ({type(e).__name__}: {e}) — usando deep-link")
+            return False
+
     def _scrape_browser(
         self, session: SearchSession, url: str, origin: City, destination: City, travel_date: date
     ) -> tuple:
         """Passada de browser: HTML + BFF interceptada. Retorna (trechos, sinais)."""
         signals = {"http_error": False, "challenge": False, "timeout": False, "zero_results": True}
-        trips: List[TripSegment] = []
+        trips: list[TripSegment] = []
         with session.browser() as context:
             page = context.new_page()
             bff_data: dict = {}
@@ -275,12 +332,18 @@ class ClickBusScraper(BaseScraper):
             # Comportamento humano: chega pela home antes do deep-link e interage
             warm_up_home(page, _CLICKBUS_HOME)
 
-            result_url = url + "&subset=" + quote_plus("null")
-            try:
-                resp = page.goto(result_url, wait_until="domcontentloaded", timeout=60000)
-                signals["http_error"] = resp is not None and resp.status >= 400
-            except Exception:
-                signals["timeout"] = True
+            # 1) Tenta como humano: preenche o formulário da home (digitação real)
+            form_ok = self._try_form_search(page, origin, destination, travel_date)
+
+            # 2) Deep-link de resultados (fallback: caminho comprovado que entrega trechos)
+            if not form_ok:
+                log.info("ClickBus: formulário não chegou a resultados — deep-link de fallback")
+                result_url = url + "&subset=" + quote_plus("null")
+                try:
+                    resp = page.goto(result_url, wait_until="domcontentloaded", timeout=60000)
+                    signals["http_error"] = resp is not None and resp.status >= 400
+                except Exception:
+                    signals["timeout"] = True
 
             page.wait_for_timeout(human_delay_ms())
             simulate_human_activity(page)
@@ -308,21 +371,21 @@ class ClickBusScraper(BaseScraper):
             signals["zero_results"] = False
         return trips, signals
 
-    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""
         loop = __import__('asyncio').get_event_loop()
         return await loop.run_in_executor(_executor, self._search_sync, origin, destination, travel_date)
 
     @staticmethod
     def _raw_to_segments(
-        raw_trips: List[dict],
+        raw_trips: list[dict],
         origin: City,
         destination: City,
         travel_date: date,
         url: str,
-    ) -> List[TripSegment]:
+    ) -> list[TripSegment]:
         """Converte dict brutos (HTML ou API) em TripSegments."""
-        trips: List[TripSegment] = []
+        trips: list[TripSegment] = []
         for item in raw_trips:
             dep_h, dep_m = map(int, item["departure"].split(":"))
             arr_h, arr_m = map(int, item["arrival"].split(":"))

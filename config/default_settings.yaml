@@ -55,6 +55,14 @@ stealth:
       scheme: "http"
     - url: "https://api.proxyscrape.com/v3/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=5&limit=300"
       scheme: "socks5"
+    # redundância: v4 devolve a mesma lista que v3, mas em endpoint separado
+    - url: "https://api.proxyscrape.com/v4/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=4&limit=300"
+      scheme: "http"
+    # listas GitHub mantidas (texto puro, 1 proxy por linha)
+    - url: "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt"
+      scheme: "http"
+    - url: "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt"
+      scheme: "socks5"
 
 rules:
   min_connection_minutes: 45

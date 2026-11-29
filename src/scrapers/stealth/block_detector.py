@@ -16,9 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-import time
 from pathlib import Path
-from typing import Dict, Optional, Tuple
 
 from src.config import BASE_DIR, settings
 
@@ -51,9 +49,9 @@ def detect_challenge(html: str) -> bool:
 class BlockDetector:
     def __init__(self, state_file: Path = _STATE_FILE) -> None:
         self.state_file = Path(state_file)
-        self.suspicion: Dict[str, float] = self._load()
+        self.suspicion: dict[str, float] = self._load()
 
-    def _load(self) -> Dict[str, float]:
+    def _load(self) -> dict[str, float]:
         if not self.state_file.exists():
             return {}
         return json.loads(self.state_file.read_text(encoding="utf-8"))
@@ -74,7 +72,7 @@ class BlockDetector:
         ]
         return max(levels)
 
-    def record(self, key: str, level: float) -> Tuple[float, bool]:
+    def record(self, key: str, level: float) -> tuple[float, bool]:
         """Atualiza o score da saída. Retorna (score_novo, suspeito?)."""
         prev = self.suspicion.get(key, 0.0)
         if level > 0:

@@ -1,11 +1,8 @@
 import json
-import os
 import sqlite3
 import time
 from pathlib import Path
-from typing import List, Optional
 
-from pydantic import BaseModel
 
 from src.core.models import TripSegment
 from src.config import settings
@@ -19,7 +16,7 @@ class ScraperCache:
     ignored and can be purged on read.
     """
 
-    def __init__(self, ttl_hours: int, db_path: Optional[Path] = None):
+    def __init__(self, ttl_hours: int, db_path: Path | None = None):
         self.ttl_seconds = ttl_hours * 3600
         if db_path is not None:
             db_path = Path(db_path)
@@ -51,7 +48,7 @@ class ScraperCache:
     def _make_key(self, source: str, origin: str, destination: str, travel_date: str):
         return source, origin, destination, travel_date
 
-    def get(self, source: str, origin: str, destination: str, travel_date: str) -> Optional[List[TripSegment]]:
+    def get(self, source: str, origin: str, destination: str, travel_date: str) -> list[TripSegment] | None:
         """Return cached ``TripSegment`` list if present and not expired.
         """
         now = int(time.time())
@@ -78,7 +75,7 @@ class ScraperCache:
         dicts = json.loads(data_json)
         return [TripSegment.parse_obj(d) for d in dicts]
 
-    def set(self, source: str, origin: str, destination: str, travel_date: str, trips: List[TripSegment]):
+    def set(self, source: str, origin: str, destination: str, travel_date: str, trips: list[TripSegment]):
         """Store a list of ``TripSegment`` objects in the cache.
         """
         ts = int(time.time())

@@ -1,12 +1,10 @@
 """Buson scraper - API direta com Camoufox."""
 from __future__ import annotations
 
-import json
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-from typing import List, Optional
 
 from camoufox.sync_api import Camoufox
 
@@ -19,7 +17,7 @@ log = logging.getLogger(__name__)
 _executor = ThreadPoolExecutor(max_workers=4)
 
 
-def parse_buson_trip(trip: dict, origin: City, destination: City, travel_date: date) -> Optional[TripSegment]:
+def parse_buson_trip(trip: dict, origin: City, destination: City, travel_date: date) -> TripSegment | None:
     """Extrai uma viagem da resposta da API do Buson."""
     # Extrair informações do segment_xid
     # Formato: COMPANHIA:TIPO:2026-09-29T22:40:00:2026-09-30T05:10:00
@@ -82,7 +80,7 @@ class BusonScraper(BaseScraper):
     def _build_search_url(self, origin: City, destination: City, travel_date: date) -> str:
         return "https://www.buson.com.br"
 
-    def _search_sync(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Busca via API do Buson."""
         log.info(f"Buson: buscando {origin.name} -> {destination.name} em {travel_date}")
 
@@ -179,7 +177,7 @@ class BusonScraper(BaseScraper):
             except Exception:
                 pass
 
-    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""
         import asyncio
         loop = asyncio.get_event_loop()

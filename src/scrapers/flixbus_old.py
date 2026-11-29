@@ -1,6 +1,5 @@
 import logging
 from datetime import datetime
-from typing import List
 
 import requests
 from bs4 import BeautifulSoup
@@ -18,7 +17,7 @@ class FlixBusScraper(BaseScraper):
     def __init__(self):
         self.semaphore = settings.scraping.max_concurrent_requests
 
-    def _search(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+    def _search(self, origin: City, destination: City, travel_date: datetime) -> list[TripSegment]:
         url = self._build_search_url(origin, destination, travel_date)
         html = self._fetch_page(url)
         return self._parse_results(html, origin, destination)
@@ -42,9 +41,9 @@ class FlixBusScraper(BaseScraper):
         response.raise_for_status()
         return response.text
 
-    def _parse_results(self, html: str, origin: City, destination: City) -> List[TripSegment]:
+    def _parse_results(self, html: str, origin: City, destination: City) -> list[TripSegment]:
         soup = BeautifulSoup(html, "html.parser")
-        trips: List[TripSegment] = []
+        trips: list[TripSegment] = []
         for item in soup.select("div.result-item"):
             try:
                 dep_str = item.select_one(".departure-time").get_text(strip=True)
@@ -73,7 +72,7 @@ class FlixBusScraper(BaseScraper):
                 continue
         return trips
 
-    def _search(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+    def _search(self, origin: City, destination: City, travel_date: datetime) -> list[TripSegment]:
         try:
             url = self._build_search_url(origin, destination, travel_date)
             html = self._fetch_page(url)

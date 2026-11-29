@@ -5,7 +5,6 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-from typing import List, Optional
 
 from camoufox.sync_api import Camoufox
 
@@ -38,12 +37,12 @@ def deonibus_city_slug(city: City) -> str:
     return f"{base}-{state}"
 
 
-def parse_deonibus_html(html: str, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+def parse_deonibus_html(html: str, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
     """Extrai trechos do HTML DeOnibus."""
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
-    trips: List[TripSegment] = []
+    trips: list[TripSegment] = []
     seen: set[tuple] = set()
 
     for li in soup.select(_TRIP_SELECTOR):
@@ -145,7 +144,7 @@ class DeOnibusScraper(BaseScraper):
             page.close()
             browser.close()
 
-    def _search_sync(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Executado em thread separada."""
         url = self._build_search_url(origin, destination, travel_date)
         log.info(f"DeOnibus: acessando {url}")
@@ -160,7 +159,7 @@ class DeOnibusScraper(BaseScraper):
         log.info(f"DeOnibus: {len(trips)} trechos extraídos de {origin.name} -> {destination.name}")
         return trips
 
-    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""
         import asyncio
         loop = asyncio.get_event_loop()

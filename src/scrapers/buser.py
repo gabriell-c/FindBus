@@ -5,15 +5,22 @@ NotImplementedError do subprocesso do asyncio em Windows + Python 3.13.
 """
 import asyncio
 import logging
+import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from typing import List, Optional
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
 from src.config import settings
-from src.scrapers.utils.stealth import human_delay_ms, simulate_human_activity, warm_up_home
+from src.scrapers.utils.stealth import (
+    human_delay_ms,
+    simulate_human_activity,
+    warm_up_home,
+    type_like_human,
+    click_like_human,
+    pick_autocomplete_option,
+)
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 from src.scrapers.stealth.block_detector import detect_challenge
 from src.scrapers.stealth.captcha import try_solve_challenge
@@ -42,7 +49,7 @@ class BuserScraper(BaseScraper):
     def __init__(self):
         self.semaphore = settings.scraping.max_concurrent_requests
 
-    def _search_sync(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+    def _search_sync(self, origin: City, destination: City, travel_date: datetime) -> list[TripSegment]:
         """Executado em thread separada — par (saída IP, identidade) via orquestrador."""
         try:
             origin_slug = slugify_city(origin.name, origin.state)
@@ -52,10 +59,12 @@ class BuserScraper(BaseScraper):
             target_url = f"https://www.buser.com.br/onibus/{origin_slug}/{dest_slug}?data={date_str}"
             log.info(f"BuserScraper: Acessando {target_url}")
 
-            trips_found: List[TripSegment] = []
+            trips_found: list[TripSegment] = []
 
             session = orchestrator.begin_search(self.source_name)
-            raw_trips, signals = self._scrape_via_browser(session, target_url)
+            raw_trips, signals = self._scrape_via_browser(
+                session, target_url, origin, destination, travel_date
+            )
             trips_found = self._raw_to_segments(raw_trips, origin, destination, travel_date)
             if trips_found:
                 session.report(**signals)
@@ -65,7 +74,9 @@ class BuserScraper(BaseScraper):
             if session.exit_key != "direct":
                 retry = orchestrator.retry_direct(self.source_name)
                 if retry is not None:
-                    retry_raw, retry_signals = self._scrape_via_browser(retry, target_url)
+                    retry_raw, retry_signals = self._scrape_via_browser(
+                        retry, target_url, origin, destination, travel_date
+                    )
                     retry_trips = self._raw_to_segments(retry_raw, origin, destination, travel_date)
                     if retry_trips:
                         retry.report(**retry_signals)
@@ -79,22 +90,37 @@ class BuserScraper(BaseScraper):
             log.error(f"BuserScraper error: {e}", exc_info=True)
             return []
 
-    def _scrape_via_browser(self, session: SearchSession, target_url: str) -> tuple:
-        """Passada de browser da identidade. Retorna (raw_trips, sinais)."""
+    def _scrape_via_browser(
+        self, session: SearchSession, target_url: str,
+        origin: City | None = None, destination: City | None = None,
+        travel_date: datetime | None = None,
+    ) -> tuple:
+        """Passada de browser da identidade. Retorna (raw_trips, sinais).
+
+        Tenta primeiro o caminho humano (formulário da home: digitação +
+        autocomplete + calendário). Se não chegar a resultados em ~20s, cai no
+        deep-link de resultados (o caminho comprovado que alimenta o NUXT).
+        """
         signals = {"http_error": False, "challenge": False, "timeout": False, "zero_results": True}
-        raw_trips: List[dict] = []
+        raw_trips: list[dict] = []
         with session.browser() as context:
             page = context.new_page()
 
-            # Comportamento humano: chega pela home antes do deep-link
+            # Comportamento humano: chega pela home antes de qualquer coisa
             warm_up_home(page, _BUSER_HOME)
 
-            try:
-                resp = page.goto(target_url, wait_until="domcontentloaded", timeout=25000)
-                signals["http_error"] = resp is not None and resp.status >= 400
-            except Exception as e:
-                signals["timeout"] = True
-                log.warning(f"BuserScraper: Timeout ao carregar {target_url}: {e}")
+            # 1) Tenta como humano: preenche o formulário e pesquisa
+            form_ok = self._try_form_search(page, origin, destination, travel_date)
+
+            # 2) Deep-link de resultados (fallback provado)
+            if not form_ok:
+                log.info("Buser: formulário não chegou a resultados — deep-link de fallback")
+                try:
+                    resp = page.goto(target_url, wait_until="domcontentloaded", timeout=25000)
+                    signals["http_error"] = resp is not None and resp.status >= 400
+                except Exception as e:
+                    signals["timeout"] = True
+                    log.warning(f"BuserScraper: Timeout ao carregar {target_url}: {e}")
 
             page.wait_for_timeout(human_delay_ms())
             simulate_human_activity(page)
@@ -140,10 +166,65 @@ class BuserScraper(BaseScraper):
             signals["zero_results"] = False
         return raw_trips, signals
 
-    def _raw_to_segments(self, raw_trips: List[dict], origin: City, destination: City,
-                        travel_date: datetime) -> List[TripSegment]:
+    def _try_form_search(
+        self, page, origin: City | None, destination: City | None,
+        travel_date: datetime | None,
+    ) -> bool:
+        """Preenche o formulário da home Buser como humano (digitação +
+        autocomplete + data) e pesquisa. Retorna True se chegou a uma página
+        de resultados; False em qualquer falha (o caller usa o deep-link).
+
+        Seletores do formulário Buser:
+        - origem:  #origem (autocomplete), destino: #destino
+        - data:   input[placeholder="Ida"] (AirDatePicker)
+        - buscar:  button[aria-label="Pesquisar"]
+        """
+        log = logging.getLogger(__name__)
+        if not (origin and destination and travel_date):
+            return False  # sem parâmetros p/ formulário — usa deep-link
+
+        t0 = time.time()
+
+        def _done() -> bool:
+            return "/onibus/" in page.url and "data=" in page.url
+
+        try:
+            # origem
+            page.click("#origem", timeout=10000)
+            type_like_human(page, "#origem", origin.name)
+            page.wait_for_timeout(4500)
+            pick_autocomplete_option(page, "#origem-list [role='option']", origin.name)
+
+            # destino
+            page.click("#destino", timeout=10000)
+            type_like_human(page, "#destino", destination.name)
+            page.wait_for_timeout(4500)
+            pick_autocomplete_option(page, "#destino-list [role='option']", destination.name)
+
+            # data: abre o picker e digita no campo "Ida"
+            page.click('input[placeholder="Ida"]', timeout=10000)
+            type_like_human(page, 'input[placeholder="Ida"]', travel_date.strftime("%d/%m/%Y"))
+            page.wait_for_timeout(2500)
+
+            # buscar
+            click_like_human(page, 'button[aria-label="Pesquisar"]')
+
+            # espera a navegação pros resultados (teto ~20s)
+            while time.time() - t0 < 20:
+                if _done():
+                    log.info(f"Buser: formulário levou o browser a {page.url}")
+                    return True
+                page.wait_for_timeout(1500)
+            log.warning(f"Buser: formulário não chegou a resultados em 20s ({page.url})")
+            return False
+        except Exception as e:
+            log.warning(f"Buser: formulário falhou ({type(e).__name__}: {e}) — usando deep-link")
+            return False
+
+    def _raw_to_segments(self, raw_trips: list[dict], origin: City, destination: City,
+                        travel_date: datetime) -> list[TripSegment]:
         """Converte os dicts do NUXT em TripSegments."""
-        trips: List[TripSegment] = []
+        trips: list[TripSegment] = []
         for item in raw_trips:
             dep_dt = self._parse_datetime(item.get("departure"))
             arr_dt = self._parse_datetime(item.get("arrival"))
@@ -165,12 +246,12 @@ class BuserScraper(BaseScraper):
             ))
         return trips
 
-    async def _search(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+    async def _search(self, origin: City, destination: City, travel_date: datetime) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(_executor, self._search_sync, origin, destination, travel_date)
 
-    def _parse_datetime(self, dt_str: str) -> Optional[datetime]:
+    def _parse_datetime(self, dt_str: str) -> datetime | None:
         """Parsear string de datetime ISO."""
         if not dt_str:
             return None
@@ -180,14 +261,13 @@ class BuserScraper(BaseScraper):
         except Exception:
             return None
 
-    def _parse_results(self, data: dict, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+    def _parse_results(self, data: dict, origin: City, destination: City, travel_date: datetime) -> list[TripSegment]:
         """Parsear dados da API (para compatibilidade com testes)."""
-        trips: List[TripSegment] = []
+        trips: list[TripSegment] = []
         if not isinstance(data, dict):
             return trips
 
         groups = data.get("groups_by_date", [])
-        date_str = travel_date.strftime("%Y-%m-%d")
 
         for group in groups:
             for g in group.get("grupos", []):
@@ -210,8 +290,6 @@ class BuserScraper(BaseScraper):
                     arr_dt = dep_dt + timedelta(hours=4)
 
                 company = g.get("company_name") or g.get("company_friendly_name") or "Buser"
-                orig_slug = origin.slug_buser or origin.name.lower().replace(' ', '-')
-                dest_slug = destination.slug_buser or destination.name.lower().replace(' ', '-')
                 from src.utils.booking_urls import build_buser_url
                 booking_url = build_buser_url(origin, destination, travel_date)
 

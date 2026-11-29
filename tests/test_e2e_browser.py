@@ -139,12 +139,12 @@ def wait_for_results(page, timeout_ms=45000):
             pass
         page.wait_for_timeout(2000)
 
-    # Final check
+    # Final check (diagnóstico: qualquer falha de leitura não invalida o teste)
     try:
         body = page.locator('body').inner_text()
         print(f"  [INFO] Page content snippet: {body[:200]}...")
-    except:
-        pass
+    except Exception as e:
+        print(f"  [WARN] não consegui ler o corpo da página: {e}")
 
     return False, 0
 

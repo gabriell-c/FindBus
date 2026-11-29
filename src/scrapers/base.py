@@ -1,6 +1,5 @@
 import abc
 from datetime import date
-from typing import List
 from src.core.models import City, TripSegment
 
 import src.cache.sqlite_cache as cache_module
@@ -9,12 +8,12 @@ class BaseScraper(abc.ABC):
     """Interface abstrata para todos os scrapers de fontes de passagens."""
     source_name: str = "base"
 
-    async def search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    async def search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Public method that uses cache and calls the concrete scraper implementation."""
         return await self._search_with_cache(origin, destination, travel_date)
 
     @abc.abstractmethod
-    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Buscar trechos de ônibus entre origem e destino na data informada.
 
         Deve retornar uma lista de objetos ``TripSegment`` contendo ao menos:
@@ -51,7 +50,7 @@ class BaseScraper(abc.ABC):
         date_key = travel_date.isoformat()
         return (origin_key, dest_key, date_key)
 
-    async def _search_with_cache(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    async def _search_with_cache(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Check cache before delegating to the concrete scraper implementation."""
         key = self._cache_key(origin, destination, travel_date)
 

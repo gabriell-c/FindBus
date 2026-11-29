@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import List
 
 import yaml
 from pydantic import BaseModel
@@ -62,9 +61,15 @@ class StealthConfig(BaseModel):
     direct_ip_fallback: bool = True
     validator_url: str = "https://www.clickbus.com.br/onibus"
     validator_timeout_s: float = 8.0
-    harvester_sources: List[HarvestSource] = [
+    harvester_sources: list[HarvestSource] = [
         HarvestSource(url="https://api.proxyscrape.com/v3/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=4&limit=300", scheme="http"),
         HarvestSource(url="https://api.proxyscrape.com/v3/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=5&limit=300", scheme="socks5"),
+        # redundância de fonte: v4 devolve a mesma lista que v3, mas em
+        # endpoint separado (se um morrer, o outro segue vivo)
+        HarvestSource(url="https://api.proxyscrape.com/v4/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=4&limit=300", scheme="http"),
+        # listas GitHub mantidas (texto puro, 1 proxy por linha)
+        HarvestSource(url="https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt", scheme="http"),
+        HarvestSource(url="https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt", scheme="socks5"),
     ]
 
 
@@ -104,7 +109,7 @@ class Settings(BaseSettings):
     def load_from_yaml(cls, yaml_file: Path = CONFIG_PATH) -> "Settings":
         if not yaml_file.exists():
             raise FileNotFoundError(f"Arquivo de configuração não encontrado em: {yaml_file}")
-        with open(yaml_file, "r", encoding="utf-8") as f:
+        with open(yaml_file, encoding="utf-8") as f:
             data = yaml.safe_load(f)
         return cls(**data)
 

@@ -1,0 +1,77 @@
+# FindBus — fast CI gates.
+#
+# Runs on every push / PR to `main`:
+#   1. Lint (ruff, correctness subset — see the step comment)
+#   2. Fast test suite (no real network; ~120 tests, <15s)
+#
+# Design notes (kept in sync with docs/ci.md):
+#   * Single Python version (3.13). The repo requires >=3.11; a matrix would
+#     just burn minutes for identical results.
+#   * No `continue-on-error` anywhere: a failed gate must fail the run.
+#   * Dependencies come from the committed `uv.lock` (reproducible), plus
+#     `requirements.txt` for the backend-only deps (fastapi & friends).
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# A new push supersedes an in-flight run on the same ref; keep the run
+# budget small and the branch state current.
+concurrency:
+  group: ci-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast:
+    name: fast — lint + unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # uv provides the Python toolchain (3.13) and the project venv.
+      # `cache: true` caches uv's download directory, keyed on uv.lock,
+      # so dependency downloads are fast on every run.
+      - name: Set up uv (Python 3.13)
+        uses: actions/setup-uv@v4
+        with:
+          version: "0.12.x"
+          python-version: "3.13"
+          cache: true
+
+      # `--locked` fails the job if uv.lock is out of sync with pyproject.toml,
+      # so a stale lock file can never merge silently.
+      - name: Install locked environment (project + dev extras)
+        run: uv sync --locked --extra dev
+
+      # Backend-only dependencies (fastapi, uvicorn, ...) are declared in
+      # requirements.txt, not in pyproject.toml. They are needed at pytest
+      # *collection* time: tests/test_api_search.py imports fastapi even
+      # though the test itself is excluded from the fast suite by marker.
+      - name: Install backend deps (requirements.txt)
+        run: uv pip install -r requirements.txt
+
+      # Lint gate. Intentionally narrowed to a correctness-only subset:
+      # the repository has no [tool.ruff] configuration yet, and the full
+      # default rule set reports ~400 pre-existing style violations.
+      # Until a project-wide ruff config is adopted (and/or `ruff --fix`
+      # is committed), CI enforces only real bugs:
+      #   E9   — syntax / runtime errors
+      #   F821 — undefined name
+      #   F63  — invalid comparisons (F631-F634)
+      # `uv run` uses the ruff pinned in uv.lock (reproducible version).
+      - name: Lint (ruff — correctness subset)
+        run: uv run ruff check src/ tests/ --select "E9,F821,F63"
+
+      # Fast suite: everything except real-network integration tests
+      # (excluded by the `-m 'not integration'` addopt in pyproject.toml)
+      # and the manual e2e scripts, which need running servers (see
+      # integration-daily.yml / docs/ci.md).
+      - name: Run fast test suite
+        run: uv run pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py

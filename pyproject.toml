@@ -35,3 +35,30 @@ markers = [
 ]
 # Suíte padrão = rápida (sem rede real). CI roda tudo: python -m pytest tests/ -m ""
 addopts = "-m 'not integration'"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+# scripts de exemplo/descarte em scripts/ não são alvo de lint
+extend-exclude = ["scripts"]
+
+[tool.ruff.lint]
+# pyupgrade (moderno), isort, e o essencial de qualidade — sem regra de
+# estilo agressiva demais pra codebase em transição
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes (import não usado, variável não definida...)
+    "I",    # isort
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear (bugs reais)
+]
+ignore = [
+    "B008",   # função em argumentos de default (comum em FastAPI/Playwright)
+    "B904",   # exception sem from (legado)
+    "E402",   # import não no topo — main.py re-wrappa stdout ANTES dos imports (intencional)
+    "E501",   # linha longa demais (line-length cobre via formatação)
+    "UP007",  # X | Y em vez de Optional — codebase usa ambos em transição
+    "UP035",  # deprecated imports (typing.List etc.) em transição
+    "UP037",  # type annotation em collections
+    "I001",   # ordem de import (aplicar progressivamente)
+]

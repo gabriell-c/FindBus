@@ -1,10 +1,8 @@
-import os
 import time
-from pathlib import Path
 
 from src.cache.sqlite_cache import ScraperCache
 from src.core.models import TripSegment, City
-from datetime import datetime, date
+from datetime import datetime
 
 
 def make_trip():

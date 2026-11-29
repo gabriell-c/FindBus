@@ -1,7 +1,10 @@
+import math
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime
+from src.config import settings
 from src.core.models import City, TripSegment
-from src.core.graph import build_combined_routes, calculate_savings, is_connection_viable, meets_savings_threshold
+from src.core.distance import filter_viable_hubs
+from src.core.graph import build_combined_routes, calculate_savings, is_connection_viable, meets_savings_threshold, route_deviation_factor
 
 
 def make_city(name, state, lat=0.0, lon=0.0):
@@ -78,6 +81,39 @@ class TestGraph(unittest.TestCase):
         self.assertTrue(route.connection is not None)
         # Verify waiting minutes ~45
         self.assertAlmostEqual(route.connection.waiting_minutes, 45, delta=1)
+
+    def test_route_deviation_factor_straight_line(self):
+        """Hub sobre o eixo O-D: fator ≈ 1.0 (rota retilínea)."""
+        o = City(ibge_id="1", name="O", state="SP", lat=-20.0, lon=-40.0)
+        d = City(ibge_id="2", name="D", state="SP", lat=-20.0, lon=-30.0)
+        h = City(ibge_id="3", name="H", state="SP", lat=-20.0, lon=-35.0)
+        self.assertAlmostEqual(route_deviation_factor(o, h, d), 1.0, places=2)
+
+    def test_route_deviation_factor_extreme(self):
+        """Hub muito fora do eixo: fator ultrapassa o limite configurado."""
+        o = City(ibge_id="1", name="O", state="SP", lat=-20.0, lon=-40.0)
+        d = City(ibge_id="2", name="D", state="SP", lat=-20.0, lon=-30.0)
+        h = City(ibge_id="3", name="X", state="SP", lat=-40.0, lon=-35.0)
+        self.assertGreater(
+            route_deviation_factor(o, h, d),
+            settings.rules.max_route_deviation_factor,
+        )
+
+    def test_route_deviation_factor_zero_division_guard(self):
+        """Origem == destino (dist = 0): inf, sem divisão por zero."""
+        o = City(ibge_id="1", name="O", state="SP", lat=-20.0, lon=-40.0)
+        h = City(ibge_id="3", name="H", state="SP", lat=-20.0, lon=-35.0)
+        self.assertTrue(math.isinf(route_deviation_factor(o, h, o)))
+
+    def test_filter_discards_hubs_by_deviation(self):
+        """Integração: hub com desvio acima do fator é descartado pelo filtro."""
+        o = City(ibge_id="1", name="O", state="SP", lat=-20.0, lon=-40.0, population=100_000)
+        d = City(ibge_id="2", name="D", state="SP", lat=-20.0, lon=-36.0, population=100_000)
+        on_axis = City(ibge_id="3", name="H1", state="SP", lat=-20.0, lon=-38.0, population=100_000)
+        off_axis = City(ibge_id="4", name="H2", state="SP", lat=-35.0, lon=-38.0, population=100_000)
+        hubs = filter_viable_hubs(o, d, [o, d, on_axis, off_axis])
+        self.assertEqual([c.ibge_id for c in hubs], ["3"])
+
 
 if __name__ == "__main__":
     unittest.main()

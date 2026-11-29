@@ -2,10 +2,9 @@
 Camoufox Engine - Anti-detection browser using Playwright's Firefox
 Camoufox is a Playwright-based Firefox wrapper for anti-detection scraping.
 """
-import asyncio
 import logging
 from pathlib import Path
-from typing import Optional, Any
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +14,7 @@ CAMOUFOX_PROFILE_DIR = Path(__file__).resolve().parent.parent.parent.parent / "c
 class CamoufoxEngine:
     """Camoufox stealth browser wrapper around Playwright Firefox."""
 
-    def __init__(self, headless: bool = True, profile_dir: Optional[Path] = None):
+    def __init__(self, headless: bool = True, profile_dir: Path | None = None):
         self.headless = headless
         self.profile_dir = profile_dir or CAMOUFOX_PROFILE_DIR
         self._browser = None

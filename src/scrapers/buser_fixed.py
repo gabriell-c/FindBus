@@ -1,6 +1,5 @@
 import logging
 from datetime import datetime
-from typing import List
 
 import requests
 from bs4 import BeautifulSoup
@@ -18,7 +17,7 @@ class BuserScraper(BaseScraper):
     def __init__(self):
         self.semaphore = settings.scraping.max_concurrent_requests
 
-    def _search(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+    def _search(self, origin: City, destination: City, travel_date: datetime) -> list[TripSegment]:
         url = self._build_search_url(origin, destination, travel_date)
         html = self._fetch_page(url)
         return self._parse_results(html, origin, destination, travel_date)
@@ -35,14 +34,14 @@ class BuserScraper(BaseScraper):
         response.raise_for_status()
         return response.text
 
-    def _parse_results(self, html: str, origin: City, destination: City, travel_date) -> List[TripSegment]:
+    def _parse_results(self, html: str, origin: City, destination: City, travel_date) -> list[TripSegment]:
         """Parse HTML and return list of TripSegment.
         travel_date can be a datetime or date; only the date part is used.
         """
         import re
-        from datetime import date as _date, datetime as _datetime, time as _time
+        from datetime import datetime as _datetime, time as _time
         soup = BeautifulSoup(html, "html.parser")
-        trips: List[TripSegment] = []
+        trips: list[TripSegment] = []
 
         base_date = travel_date.date() if isinstance(travel_date, _datetime) else travel_date
 

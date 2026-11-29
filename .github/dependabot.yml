@@ -1,0 +1,23 @@
+# Dependabot — weekly dependency checks.
+#
+# * pip: tracks requirements.txt (backend-only deps: fastapi, uvicorn, ...).
+#   The locked core environment (uv.lock) is managed by the same `uv`
+#   workflow — if Dependabot's uv ecosystem support is enabled later, add a
+#   `uv` entry here to cover uv.lock as well.
+# * github-actions: keeps actions/checkout, actions/setup-uv, ... current.
+
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(ci)"

@@ -211,3 +211,6 @@ requirements.txt
 .DS_Store
 Thumbs.db
 Thumbs.db:encryption
+
+# Artefatos de ferramentas/IDE locais
+.trae/

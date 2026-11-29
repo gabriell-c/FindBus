@@ -20,7 +20,6 @@ import logging
 import os
 import re
 import time
-from typing import Optional
 
 from curl_cffi import requests as http
 
@@ -44,12 +43,12 @@ def _provider_configured() -> tuple:
     return provider, key
 
 
-def _extract_sitekey(html: str) -> Optional[str]:
+def _extract_sitekey(html: str) -> str | None:
     m = _SITEKEY_RE.search(html)
     return m.group(1) if m else None
 
 
-def _two_captcha(task_payload: dict) -> Optional[str]:
+def _two_captcha(task_payload: dict) -> str | None:
     """Envia a task no 2captcha e devolve o resultado (ou None no timeout)."""
     key, _ = _provider_configured()
 

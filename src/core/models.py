@@ -1,25 +1,24 @@
 from datetime import datetime, date
-from typing import Optional, List
 from pydantic import BaseModel, Field, computed_field, ConfigDict
 
 
 class City(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
-    id: Optional[int] = None
-    ibge_id: Optional[str] = None
+    id: int | None = None
+    ibge_id: str | None = None
     name: str
     state: str
     lat: float = Field(..., alias="latitude")
     lon: float = Field(..., alias="longitude")
-    population: Optional[int] = None
-    slug_clickbus: Optional[str] = None
-    slug_buser: Optional[str] = None
-    slug_flixbus: Optional[str] = None
-    slug_queropassagem: Optional[str] = None
-    slug_deonibus: Optional[str] = None
-    slug_buson: Optional[str] = None
-    slug_blablacar: Optional[str] = None
-    aliases: List[str] = Field(default_factory=list)
+    population: int | None = None
+    slug_clickbus: str | None = None
+    slug_buser: str | None = None
+    slug_flixbus: str | None = None
+    slug_queropassagem: str | None = None
+    slug_deonibus: str | None = None
+    slug_buson: str | None = None
+    slug_blablacar: str | None = None
+    aliases: list[str] = Field(default_factory=list)
 
 
 class TripSegment(BaseModel):
@@ -30,9 +29,9 @@ class TripSegment(BaseModel):
     price_brl: float
     bus_company: str
     source: str
-    bus_type: Optional[str] = None
-    booking_url: Optional[str] = None
-    stops: List[str] = Field(default_factory=list)
+    bus_type: str | None = None
+    booking_url: str | None = None
+    stops: list[str] = Field(default_factory=list)
 
     @computed_field
     @property
@@ -53,9 +52,9 @@ class ConnectionInfo(BaseModel):
 
 
 class RouteOption(BaseModel):
-    legs: List[TripSegment]
-    connection: Optional[ConnectionInfo] = None
-    direct_reference_price: Optional[float] = None
+    legs: list[TripSegment]
+    connection: ConnectionInfo | None = None
+    direct_reference_price: float | None = None
 
     @computed_field
     @property
@@ -93,6 +92,6 @@ class SearchResult(BaseModel):
     origin: City
     destination: City
     travel_date: date
-    direct_routes: List[RouteOption] = Field(default_factory=list)
-    combined_routes: List[RouteOption] = Field(default_factory=list)
+    direct_routes: list[RouteOption] = Field(default_factory=list)
+    combined_routes: list[RouteOption] = Field(default_factory=list)
     searched_at: datetime = Field(default_factory=datetime.now)

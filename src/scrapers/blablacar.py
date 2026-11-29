@@ -5,8 +5,7 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-from typing import List, Optional
-from urllib.parse import quote, urljoin
+from urllib.parse import quote
 
 from camoufox.sync_api import Camoufox
 
@@ -37,10 +36,10 @@ def build_blablacar_url(origin: City, destination: City, travel_date: date) -> s
     )
 
 
-def parse_blablacar_html(html: str) -> List[dict]:
+def parse_blablacar_html(html: str) -> list[dict]:
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(html, "html.parser")
-    trips: List[dict] = []
+    trips: list[dict] = []
     seen: set[tuple] = set()
 
     for article in soup.select(_TRIP_SELECTOR):
@@ -111,7 +110,7 @@ class BlaBlaCarScraper(BaseScraper):
             page.close()
             browser.close()
 
-    def _search_sync(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Executado em thread separada."""
         url = self._build_search_url(origin, destination, travel_date)
         log.info(f"BlaBlaCar: acessando {url}")
@@ -127,7 +126,7 @@ class BlaBlaCarScraper(BaseScraper):
             f"BlaBlaCar: {len(raw_trips)} trechos extraídos de {origin.name} -> {destination.name}"
         )
 
-        trips: List[TripSegment] = []
+        trips: list[TripSegment] = []
         for item in raw_trips:
             dep_hour, dep_min = map(int, item["departure"].split(":"))
             arr_hour, arr_min = map(int, item["arrival"].split(":"))
@@ -153,7 +152,7 @@ class BlaBlaCarScraper(BaseScraper):
             ))
         return trips
 
-    async def _search(self, origin: City, destination: City, travel_date: date) -> List[TripSegment]:
+    async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""
         import asyncio
         loop = asyncio.get_event_loop()

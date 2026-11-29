@@ -16,7 +16,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
 
 from src.config import BASE_DIR, settings
 
@@ -31,7 +30,7 @@ _DIRECT_KEY = "direct"
 @dataclass
 class ExitRecord:
     key: str            # "ip:port" ou "direct"
-    proxy: Optional[str] = None  # "http://ip:port"; None = IP direto
+    proxy: str | None = None  # "http://ip:port"; None = IP direto
     successes: int = 0
     failures: int = 0
     last_used: float = 0.0
@@ -54,7 +53,7 @@ class ExitRecord:
 
 @dataclass
 class PoolState:
-    exits: Dict[str, ExitRecord] = field(default_factory=dict)
+    exits: dict[str, ExitRecord] = field(default_factory=dict)
     last_harvest: float = 0.0
     last_refresh: float = 0.0
 
@@ -94,7 +93,7 @@ class ExitPool:
 
     # ── colheita ─────────────────────────────────────────────────────
 
-    def _parse_candidates(self, source) -> List[str]:
+    def _parse_candidates(self, source) -> list[str]:
         """Extrai 'ip:port' de uma resposta (JSON ou texto puro) e prefixa o scheme da fonte."""
         from curl_cffi import requests
 
@@ -114,7 +113,7 @@ class ExitPool:
             items = []
         if not items:
             items = [ln.strip() for ln in raw.splitlines()]  # texto puro: 1 proxy por linha
-        out: List[str] = []
+        out: list[str] = []
         for item in items:
             s = str(item).strip()
             host, _, port = s.partition(":")
@@ -123,10 +122,10 @@ class ExitPool:
             out.append(f"{source.scheme}://{host}:{port}")
         return out
 
-    def harvest(self) -> List[str]:
+    def harvest(self) -> list[str]:
         """Colhe candidatos das fontes configuradas. Retorna URLs de saída ('scheme://ip:port') únicas."""
         seen: set = set()
-        candidates: List[str] = []
+        candidates: list[str] = []
         for source in settings.stealth.harvester_sources:
             try:
                 for key in self._parse_candidates(source):
@@ -142,22 +141,28 @@ class ExitPool:
 
     # ── validação ────────────────────────────────────────────────────
 
-    def _validate_one(self, key: str) -> Optional[ExitRecord]:
-        """Testa 2 tentativas contra o alvo. Retorna record só se passar."""
+    def _validate_one(self, key: str, quick: bool = False) -> ExitRecord | None:
+        """Testa contra o alvo. Retorna record só se passar.
+
+        ``quick=True`` (revalidação de fundo de saídas existentes): 1 tentativa
+        com timeout curto — o objetivo é só renovar a checagem, não classificar.
+        """
         from curl_cffi import requests
 
         cfg = settings.stealth
         proxies = {"http": key, "https": key}
+        attempts = 1 if quick else 2
+        timeout = min(cfg.validator_timeout_s, 4.0) if quick else cfg.validator_timeout_s
         passed = 0
-        latencies: List[float] = []
-        for _ in range(2):
+        latencies: list[float] = []
+        for _ in range(attempts):
             t0 = time.time()
             try:
                 r = requests.get(
                     cfg.validator_url,
                     impersonate="chrome",
                     proxies=proxies,
-                    timeout=cfg.validator_timeout_s,
+                    timeout=timeout,
                 )
                 if r.status_code == 200:
                     passed += 1
@@ -174,45 +179,59 @@ class ExitPool:
         rec.last_latency_s = (sum(latencies) / len(latencies)) if latencies else rec.last_latency_s
         # score: 2/2 perfeito, 1/2 meia-confiança (mantém se já tinha histórico bom)
         if rec.successes + rec.failures == 0:
-            rec.successes, rec.failures = passed, 2 - passed
+            rec.successes, rec.failures = passed, attempts - passed
         return rec
 
-    def validate(self, candidates: List[str], limit: int) -> int:
+    def validate(self, candidates: list[str], limit: int, quick: bool = False) -> int:
         """Valida até ``limit`` candidatos em paralelo. Retorna quantos entraram no pool."""
         taken = candidates[:limit]
         if not taken:
             return 0
         workers = min(8, len(taken))
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            futures = {ex.submit(self._validate_one, k): k for k in taken}
+            futures = {ex.submit(self._validate_one, k, quick): k for k in taken}
             ok = 0
             for fut in as_completed(futures):
                 if fut.result() is not None:
                     ok += 1
         self._save()
-        log.info(f"ExitPool: validação -> {ok}/{len(taken)} candidatos aprovados")
+        log.info(f"ExitPool: validação{' (rápida)' if quick else ''} -> {ok}/{len(taken)} candidatos aprovados")
         return ok
 
-    def _available(self) -> List[ExitRecord]:
+    def available_count(self) -> int:
+        """Saídas disponíveis agora (sem cooldown/blacklist, score >= 0.5)."""
+        return len(self._available())
+
+    def _available(self) -> list[ExitRecord]:
         now = time.time()
         return [e for e in self.state.exits.values() if e.is_available(now) and e.score >= 0.5]
 
-    def ensure_pool(self, min_valid: Optional[int] = None) -> int:
+    def ensure_pool(self, min_valid: int | None = None, force_harvest: bool = False) -> int:
         """Garante que o pool tenha pelo menos ``min_valid`` saídas válidas.
 
-        Colhe e valida em lotes de 50 até atingir o mínimo, com teto de
-        candidatos (200) e de tempo (90s) por passada — proxies grátis têm
-        taxa de aprovação baixa, então vale testar bastante. Retorna o
-        total de saídas disponíveis.
+        Pool já com saída suficiente recebe só uma revalidação rápida
+        (2-3 saídas, timeout curto) — o harvest bloqueante (lotes de 50
+        até 90s) é pago apenas quando o pool está fraco ou vazio, ou
+        quando ``force_harvest=True``. Retorna o total de saídas
+        disponíveis.
         """
         cfg = settings.stealth
         min_valid = min_valid if min_valid is not None else cfg.min_valid_pool
         now = time.time()
         # tentativa recente: não revalidar toda busca (pool pode ser pequeno por tempo)
-        if now - self.state.last_refresh < cfg.pool_refresh_minutes * 60:
+        if not force_harvest and now - self.state.last_refresh < cfg.pool_refresh_minutes * 60:
             return len(self._available())
 
         self.gc(cfg.max_pool_age_hours)  # limpa mortos antes de colhar de novo
+        strong = [e.key for e in self._available()]
+        # Pool forte: não recolher — a 1ª busca do dia só paga o harvest quando
+        # não há saída suficiente para a busca prosseguir com segurança.
+        if not force_harvest and len(strong) >= min_valid:
+            self.validate(strong[:3], 3, quick=True)
+            self.state.last_refresh = time.time()
+            self._save()
+            return len(self._available())
+
         candidates = self.harvest()
         tested = 0
         t0 = time.time()
@@ -224,18 +243,18 @@ class ExitPool:
             batch, candidates = candidates[:50], candidates[50:]
             self.validate(batch, 50)
             tested += len(batch)
-        # sem candidatos novos (ou já atingiu o mínimo): revalida parte do pool
-        # existente para não confiar em proxy que morreu depois da última checagem
+        # colheita não completou o mínimo: revalida rápido o que já existe para
+        # não confiar em saída que morreu depois da última checagem
         pool_now = [e.key for e in self._available()]
-        if len(pool_now) <= 10 or (not candidates and len(self._available()) < min_valid):
-            self.validate(pool_now[:10], 10)
+        if len(pool_now) < min_valid:
+            self.validate(pool_now[:10], 10, quick=True)
         self.state.last_refresh = time.time()
         self._save()
         return len(self._available())
 
     # ── rotação / punição ────────────────────────────────────────────
 
-    def pick(self) -> Optional[ExitRecord]:
+    def pick(self) -> ExitRecord | None:
         """Menor uso primeiro (nunca-usado tem prioridade), depois score, depois
         latência. Só saídas disponíveis (sem cooldown/blacklist) e score >= 0.5."""
         now = time.time()

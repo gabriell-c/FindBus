@@ -13,6 +13,7 @@ from src.scrapers.stealth.identity import IdentityManager, IdentityBundle
 from src.scrapers.stealth.exit_pool import ExitPool, ExitRecord
 from src.scrapers.stealth.block_detector import BlockDetector, detect_challenge
 from src.scrapers.stealth.orchestrator import StealthOrchestrator, SearchSession
+from src.scrapers.stealth.audit import RotationAudit
 
 
 # ── Identidades ──────────────────────────────────────────────────────
@@ -140,6 +141,138 @@ def test_pool_state_roundtrip(tmp_path):
     assert reloaded.state.exits["a"].proxy == "http://a"
 
 
+# ── Fast path do ensure_pool (pool forte não colhe) ─────────────────
+
+def _strong_pool(tmp_path, n: int = 5) -> ExitPool:
+    pool = _pool(tmp_path)
+    now = time.time()
+    for i in range(n):
+        key = f"http://h:{i}"
+        pool.state.exits[key] = ExitRecord(key=key, proxy=key, successes=5, failures=0,
+                                           last_used=now, last_validated=now)
+    return pool
+
+
+def test_ensure_pool_strong_skips_harvest(tmp_path):
+    """Pool com >= min_valid saídas: só revalida 3 rapidamente (quick=True) e
+    NÃO roda harvest — a 1ª busca do dia só paga a colheita com pool fraco/vazio."""
+    pool = _strong_pool(tmp_path)
+    pool.state.last_refresh = 0.0  # prazo vencido
+
+    harvest_calls = {"n": 0}
+
+    def _boom():
+        harvest_calls["n"] += 1
+        raise AssertionError("harvest não deveria rodar com pool forte")
+
+    validates = []
+
+    def _fake_validate(cands, limit, quick=False):
+        validates.append((list(cands), limit, quick))
+        return 0
+
+    pool.harvest = _boom  # type: ignore[method-assign]
+    pool.validate = _fake_validate  # type: ignore[method-assign]
+    n = pool.ensure_pool()
+    assert n == 5
+    assert harvest_calls["n"] == 0
+    # revalidação rápida de no máx. 3 saídas existentes
+    assert len(validates) == 1
+    cands, limit, quick = validates[0]
+    assert limit <= 3 and quick is True
+    assert all(k in pool.state.exits for k in cands)
+    assert pool.state.last_refresh > 0
+
+
+def test_ensure_pool_weak_pool_harvests(tmp_path):
+    pool = _pool(tmp_path)
+    pool.state.last_refresh = 0.0
+    harvested = {"n": 0}
+
+    def _fake_harvest():
+        harvested["n"] += 1
+        return []
+
+    pool.harvest = _fake_harvest  # type: ignore[method-assign]
+    pool.validate = lambda cands, limit, quick=False: 0  # type: ignore[method-assign]
+    assert pool.ensure_pool() == 0
+    assert harvested["n"] == 1, "pool fraco deve pagar a colheita"
+
+
+def test_ensure_pool_fresh_within_window_skips_all(tmp_path):
+    pool = _strong_pool(tmp_path)
+    pool.state.last_refresh = time.time()  # dentro da janela de refresh
+    called = {"harvest": 0, "validate": 0}
+    pool.harvest = lambda: called.__setitem__("harvest", 1) or []  # type: ignore[method-assign]
+    pool.validate = lambda *a, **k: called.__setitem__("validate", 1) or 0  # type: ignore[method-assign]
+    assert pool.ensure_pool() == 5
+    assert called == {"harvest": 0, "validate": 0}
+
+
+# ── Prewarm (sem rede, orquestrador fake) ───────────────────────────
+
+class _FakeOrch:
+    """Orquestrador hermetico para os testes de prewarm."""
+
+    def __init__(self, available: int = 4, result: int = 7,
+                 delay_s: float = 0.0, raise_error: bool = False) -> None:
+        self._available = available
+        self._result = result
+        self._delay_s = delay_s
+        self._raise_error = raise_error
+        self.forces: list = []
+
+    class _Pool:
+        pass
+
+    @property
+    def pool(self):
+        p = self._Pool()
+        p.available_count = lambda: self._available
+        return p
+
+    def refresh_pool(self, force: bool = False) -> int:
+        self.forces.append(force)
+        if self._delay_s:
+            time.sleep(self._delay_s)
+        if self._raise_error:
+            raise RuntimeError("rede caída")
+        return self._result
+
+
+def _fake_orch(monkeypatch, **kw) -> _FakeOrch:
+    import sys
+    orch_mod = sys.modules["src.scrapers.stealth.orchestrator"]
+    fake = _FakeOrch(**kw)
+    monkeypatch.setattr(orch_mod, "orchestrator", fake)
+    return fake
+
+
+def test_prewarm_pool_returns_refresh_count(monkeypatch):
+    from src.scrapers.stealth.prewarm import prewarm_pool
+    fake = _fake_orch(monkeypatch)
+    assert prewarm_pool(force=True) == 7
+    assert prewarm_pool() == 7
+    assert fake.forces == [True, False]
+
+
+def test_prewarm_pool_error_never_raises(monkeypatch):
+    from src.scrapers.stealth.prewarm import prewarm_pool
+    _fake_orch(monkeypatch, raise_error=True)
+    assert prewarm_pool() == 0  # falha logada, retorno 0, exceção não vaza
+
+
+def test_prewarm_pool_friendly_timeout(monkeypatch):
+    """Timeout amigável: refresh demorado não prende o chamador; devolve as
+    saídas já disponíveis enquanto o trabalho termina em segundo plano."""
+    from src.scrapers.stealth.prewarm import prewarm_pool
+    _fake_orch(monkeypatch, available=4, result=9, delay_s=2.0)
+    t0 = time.time()
+    n = prewarm_pool(timeout_s=0.2)
+    assert time.time() - t0 < 1.5, "timeout amigável não deve bloquear além do combinado"
+    assert n == 4, "devolve o pool atual, não o resultado ainda não pronto"
+
+
 # ── Block detector ───────────────────────────────────────────────────
 
 def test_detect_challenge_markers():
@@ -264,7 +397,6 @@ class _NoopPacer:
 def orch(tmp_path, monkeypatch):
     """Orquestrador hermetico: state files, pacer e pool sem rede."""
     import sys
-    import src.scrapers.stealth.orchestrator  # garante import
     from src.scrapers.stealth.identity import IdentityManager
 
     orch_mod = sys.modules["src.scrapers.stealth.orchestrator"]
@@ -364,3 +496,76 @@ def test_orchestrator_observe_success_and_failure(orch):
     orch.observe(bad, http_error=True, challenge=False, zero_results=False, timeout=False)
     # direct não é punida no pool (não é proxy), mas o detector sobe a suspeita
     assert orch.detector.suspicion.get("direct", 0.0) > 0.0
+
+
+def test_orchestrator_refresh_pool_force_harvests(orch):
+    """force=True desliga o fast path (pool forte) e exige colheita;
+    force=False respeita o fast path do ensure_pool."""
+    seen = {}
+    orch.pool.ensure_pool = lambda min_valid=None, force_harvest=False: (
+        seen.update(force_harvest=force_harvest, last_refresh=orch.pool.state.last_refresh) or 0
+    )
+    orch.pool.state.last_refresh = time.time()  # pool fresco de propósito
+    orch.refresh_pool()
+    assert seen["force_harvest"] is False, "sem force: fast path do pool forte é respeitado"
+    orch.refresh_pool(force=True)
+    assert seen["force_harvest"] is True, "force: colheita imediata (fast path desligado)"
+    assert seen["last_refresh"] == 0.0, "force zera o last_refresh antes do ensure"
+
+# ── Auditoria de rotação ────────────────────────────────────────────
+
+def test_audit_record_and_tail(tmp_path):
+    """Eventos de rotação gravam em JSONL e o tail lê de volta."""
+    audit = RotationAudit(path=tmp_path / "events.jsonl")
+    audit.record("pair_selected", exit_key="http://1.2.3.4:8080", source="clickbus", identity_seed=4242)
+    audit.record("failure", exit_key="http://1.2.3.4:8080", source="clickbus", identity_seed=4242,
+                 signals={"challenge": True}, level=1.0)
+    events = audit.tail(5)
+    assert [e["event"] for e in events] == ["pair_selected", "failure"]
+    assert events[0]["identity"] == 4242
+    assert events[1]["signals"]["challenge"] is True
+
+
+def test_audit_gc_rolls_to_old(tmp_path):
+    """Passou do teto: o arquivo principal rola pra .old, não apaga histórico."""
+    audit = RotationAudit(path=tmp_path / "events.jsonl", max_lines=5)
+    for i in range(12):
+        audit.record("success", exit_key="direct", source="buser", identity_seed=i)
+    old = tmp_path / "events.old.jsonl"
+    assert old.exists()
+    # arquivo novo existe de novo (recomeçou)
+    assert audit.path.exists()
+
+
+def test_audit_gc_never_raises_on_missing_file(tmp_path):
+    audit = RotationAudit(path=tmp_path / "events.jsonl")
+    assert audit.tail() == []  # sem arquivo, sem erro
+
+
+def test_doctor_collect_is_hermetic(monkeypatch):
+    """collect() não abre browser/rede: só lê estado dos módulos."""
+    import tempfile
+    import threading
+
+    from src.scrapers.stealth import doctor
+    from src.scrapers.stealth.orchestrator import StealthOrchestrator
+    from src.scrapers.stealth.exit_pool import ExitPool
+    from src.scrapers.stealth.block_detector import BlockDetector
+    from src.scrapers.stealth.identity import IdentityManager
+    from src.scrapers.stealth.audit import RotationAudit
+
+    tmp = tempfile.mkdtemp()
+    o = StealthOrchestrator.__new__(StealthOrchestrator)
+    o.pool = ExitPool(state_file=f"{tmp}/pool.json")
+    o.detector = BlockDetector(state_file=f"{tmp}/susp.json")
+    o.identities = IdentityManager(root=f"{tmp}/ids")
+    o._pairs = {}
+    o._flags = {}
+    o._lock = threading.Lock()
+    # doctor.py importa `orchestrator` (instância) — patcha o nome no módulo doctor
+    monkeypatch.setattr(doctor, "orchestrator", o)
+    monkeypatch.setattr(doctor, "audit", RotationAudit(path=f"{tmp}/ev.jsonl"))
+    rep = doctor.collect()
+    assert rep["pool"]["total_registered"] == 0
+    assert rep["pool"]["pool_ok"] is False  # 0 < min_valid
+    assert rep["overall_ok"] is False

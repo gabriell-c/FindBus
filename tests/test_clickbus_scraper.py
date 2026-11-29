@@ -5,10 +5,8 @@ Cobre dois caminhos:
 - parse_clickbus_api() (fallback)
 Fetch real via Playwright sync em thread com _fetch_html e _fetch_api_data mockados.
 """
-import asyncio
 import unittest
-from datetime import date, datetime, timedelta
-from unittest.mock import patch, AsyncMock
+from datetime import datetime, timedelta
 
 from src.core.models import City
 from src.scrapers.clickbus import (

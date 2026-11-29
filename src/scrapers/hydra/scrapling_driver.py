@@ -2,10 +2,8 @@
 Scrapling Driver - Anti-detection web fetching with Scrapling
 Uses Scrapling's StealthyFetcher with built-in stealth mode.
 """
-import asyncio
 import logging
 from dataclasses import dataclass
-from typing import Optional, Any
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +16,7 @@ class ScraplingResult:
     status_code: int
     headers: dict
     success: bool
-    error: Optional[str] = None
+    error: str | None = None
 
 
 class ScraplingDriver:
@@ -40,7 +38,7 @@ class ScraplingDriver:
     async def fetch(
         self,
         url: str,
-        headers: Optional[dict] = None,
+        headers: dict | None = None,
         timeout: int = 30,
         **kwargs
     ) -> ScraplingResult:

@@ -88,36 +88,46 @@ findbus/
 │   └── main.py               # Endpoints /search
 ├── src/
 │   ├── main.py               # CLI + orquestração (safe_search)
+│   │                         #   subcomandos: findbus doctor / findbus prewarm
 │   ├── config.py             # Settings (YAML + env)
 │   ├── core/
 │   │   ├── models.py         # City, TripSegment, RouteOption
-│   │   ├── distance.py       # Haversine, hubs, BBOX
+│   │   ├── distance.py       # Haversine, hubs, BBOX pré-filtrado + desvio de rota
 │   │   └── graph.py          # Cálculo de rotas (combinação de trechos)
 │   ├── scrapers/
 │   │   ├── base.py           # Cache-first + contrato dos scrapers
-│   │   ├── clickbus.py       # BFF direta (curl_cffi) + browser stealth
-│   │   ├── buser.py          # NUXT/DOM via browser stealth
-│   │   ├── flixbus.py        # Camoufox + formulário
+│   │   ├── clickbus.py       # BFF direta (curl_cffi) + browser stealth + formulário humano
+│   │   ├── buser.py          # NUXT/DOM via browser stealth + formulário humano
+│   │   ├── flixbus.py        # Camoufox + identidade + formulário
 │   │   ├── queropassagem.py / deonibus.py / buson.py / blablacar.py
 │   │   ├── stealth/          # ★ Sistema anti-detecção
-│   │   │   ├── exit_pool.py       # pool de saídas IP grátis (colhe/valida/pune)
+│   │   │   ├── exit_pool.py       # pool de saídas IP grátis (colhe/valida/pune/GC)
 │   │   │   ├── identity.py        # identidades sintéticas coerentes
 │   │   │   ├── block_detector.py  # sinais de bloqueio + score EWMA por IP
-│   │   │   ├── orchestrator.py    # pares IP↔identidade, cooldown, fallback
+│   │   │   ├── orchestrator.py    # pares IP↔identidade, cooldown, fallback, auditoria
+│   │   │   ├── prewarm.py         # pré-aquece o pool (python -m ...prewarm)
+│   │   │   ├── doctor.py          # diagnóstico (findbus doctor / python -m ...doctor)
+│   │   │   ├── audit.py           # histórico de rotações em JSONL
 │   │   │   └── captcha.py         # resolução opcional (2captcha via env)
 │   │   └── utils/
-│   │       ├── stealth.py            # pacer (ritmo/ciclo diário) + BFF + comportamento
+│   │       ├── stealth.py            # pacer (ritmo/ciclo) + BFF + comportamento humano
 │   │       └── slugify.py
 │   └── cache/
 │       └── sqlite_cache.py   # cache SQLite com TTL
+├── .github/
+│   ├── workflows/            # CI: fast (PR) + integration (diário)
+│   └── dependabot.yml
 ├── webapp/                   # Frontend Next.js
+├── docs/
+│   └── ci.md                 # como o CI roda + equivalentes locais
 ├── config/
 │   └── default_settings.yaml # seção scraping: + stealth: + sources:
 ├── data/
 │   ├── cidades_brazil.json   # base de cidades com slugs
 │   ├── stealth_state/        # estado do stealth (gerado, não versionado)
+│   ├── rotation_events.jsonl # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
-└── tests/                    # 103 testes (unit + integração)
+└── tests/                    # 125 testes (unit + integração, 4 marcados `integration` p/ rede)
 ```
 
 ---
@@ -160,12 +170,32 @@ falha cooldownia o IP / challenge em N IPs queima a identidade.
 - **GC do pool** — saídas mortas há mais de `max_pool_age_hours` são varridas;
   latência desempata a rotação (saída mais rápida primeiro).
 
-### Forçar um refresh do pool de saídas
+### Operação do sistema stealth
 
-```python
-from src.scrapers.stealth.orchestrator import orchestrator
-orchestrator.refresh_pool(force=True)   # colhe + valida saídas grátis
+O sistema anti-detecção expõe três comandos operacionais (sem precisar de
+origem/destino/data):
+
+```bash
+# 1. Diagnóstico: quantas saídas estão vivas, quais identidades estão em uso,
+#    IP direto está limpo?, últimas rotações. Sobe/consome a saída (exit 0 = ok)
+python -m src.scrapers.stealth.doctor          # leitura
+python -m src.scrapers.stealth.doctor --json   # máquina
+
+# 2. Pré-aquecer o pool de saídas ANTES de uma busca em massa
+#    (move o custo da 1ª colheita do dia pra cá; --force = refresh imediato)
+python -m src.scrapers.stealth.prewarm         # respeita o prazo
+python -m src.scrapers.stealth.prewarm --force # colhe agora
+
+# 3. Histórico de rotações (audit trail) — quem saiu por quê
+tail data/stealth_state/rotation_events.jsonl
 ```
+
+Também acessíveis pela CLI principal: `findbus doctor` e `findbus prewarm`.
+
+**Como o prewarm ajuda:** a 1ª busca do dia, com pool vazio, pagaria o custo
+completo da colheita+validação (até ~90s) dentro do próprio fluxo de busca.
+Rodar `prewarm` antes (ou `findbus` sozinho já chama o `prewarm_pool()`
+não-bloqueante) deixa o pool quente e a busca sai rápida.
 
 ### Configuração — seção `stealth:` (config/default_settings.yaml)
 
@@ -289,16 +319,16 @@ cd webapp && npm run dev                          # terminal 2
 
 ## Testes
 
-O projeto possui **103 testes** (exceto E2E), em dois níveis:
+O projeto possui **125 testes** (exceto E2E), em dois níveis:
 
-**Suíte rápida** (~6s, roda sempre — mocks e lógica pura):
+**Suíte rápida** (~9s, roda sempre — mocks e lógica pura):
 
 ```bash
 python -m pytest tests/ -q
 # o addopts do pyproject já exclui os testes de rede real automaticamente
 ```
 
-**Suíte de integração** (rede real — browser + orquestrador + pool de saídas; roda no CI):
+**Suíte de integração** (rede real — browser + orquestrador + pool de saídas; roda no CI diário):
 
 ```bash
 python -m pytest tests/ -m integration -v
@@ -308,11 +338,14 @@ Marcados como `integration` (4 testes): `test_api_search.py` (busca completa via
 e 3 buscas reais do `test_flixbus_scraper.py`. O restante cobre:
 
 - **Scrapers**: ClickBus, Buser, FlixBus, Buson, BlaBlaCar, DeOnibus, QueroPassagem (mocks)
-- **Stealth**: pool de saídas, identidades, block detector, orquestrador, pacer diário, comportamento humano, captcha
-- **Core**: Graph, Distance, Cache
+- **Stealth**: pool de saídas, identidades, block detector, orquestrador, pacer diário, comportamento humano, prewarm, auditoria, doctor, captcha
+- **Core**: Graph, Distance (BBOX + desvio de rota), Cache
 - **Integração leve**: scraper + cache
 
-> E2E (`tests/test_e2e*.py`) abre navegador real — rode à parte.
+**Lint:** `ruff check src/ tests/` (config em `pyproject.toml`, `select = E,F,I,UP,B`). O
+CI (job `fast`) roda a suíte rápida + ruff.
+
+> E2E (`tests/test_e2e*.py`) abre navegador real — roda só no CI diário.
 
 ---
 
@@ -320,13 +353,15 @@ e 3 buscas reais do `test_flixbus_scraper.py`. O restante cobre:
 
 | Módulo | Status | Observações |
 |--------|--------|-------------|
-| Base de cidades | ✅ Concluído | slugs normalizados por operadora |
-| Scraper ClickBus | ✅ Funcional | BFF direta + browser stealth + fallbacks |
-| Scraper Buser | ✅ Funcional | NUXT/DOM via browser stealth |
-| Scraper FlixBus | ✅ Funcional | Camoufox + formulário |
+| Base de cidades | ✅ Concluído | 5.570 cidades com slugs normalizados |
+| Scraper ClickBus | ✅ Funcional | BFF direta + browser stealth + formulário humano + fallback |
+| Scraper Buser | ✅ Funcional | NUXT/DOM via browser stealth + formulário humano + fallback |
+| Scraper FlixBus | ✅ Funcional | Camoufox + identidade + formulário |
 | Scrapers restantes | 🔄 Em desenvolvimento | QueroPassagem, DeOnibus, Buson, BlaBlaCar |
-| Cálculo de rotas | ✅ Concluído | Haversine + graph + hubs |
-| **Anti-detecção** | ✅ Concluído | pool IP + identidades + rotação + ritmo + captcha opcional |
+| Cálculo de rotas | ✅ Concluído | Haversine + graph + hubs + **BBOX pré-filtrado** + desvio de rota |
+| **Anti-detecção** | ✅ Concluído | pool IP + identidades + rotação + ritmo + comportamento + captcha opcional |
+| **Operação do stealth** | ✅ Concluído | `doctor` (diagnóstico), `prewarm` (pool quente), `audit` (histórico JSONL) |
+| **CI/CD** | ✅ Concluído | GitHub Actions: `fast` (PR: ruff + suíte rápida) e `integration` (diário) |
 | Cache | ✅ Funcional | SQLite, TTL 6h, cache-first |
 | API REST / Frontend | ✅ Funcionais | FastAPI + Next.js |
 
@@ -337,15 +372,18 @@ e 3 buscas reais do `test_flixbus_scraper.py`. O restante cobre:
 ### Stealth (avanço)
 
 - [ ] Proxy residencial de baixo custo (plano free do Mysterium) para reforçar o pool
-- [ ] Simulação de digitação no formulário (hoje: home + deep-link + interação)
-- [ ] Dashboard de status do stealth (pool, identidades, suspeitas) no terminal
+- [ ] Simulação de digitação no formulário de todos os scrapers (já em ClickBus/Buser/FlixBus)
+- [x] Dashboard de status do stealth no terminal — **concluído** (`findbus doctor`)
+- [x] Auditoria de rotações — **concluído** (`rotation_events.jsonl`)
+- [x] Pré-aquecimento do pool — **concluído** (`findbus prewarm`)
 
 ### Produto
 
 - [ ] Machine learning para prever preço
 - [ ] Alertas de preço por e-mail/Telegram
-- [ ] Expansão para as 5.571 cidades brasileiras
-- [ ] Docker + CI/CD com GitHub Actions
+- [x] Expansão para as 5.570 cidades brasileiras — **concluído** (`data/cidades_brazil.json`)
+- [x] CI/CD com GitHub Actions — **concluído** (jobs `fast` + `integration`)
+- [ ] Docker (build de deploy do backend + webapp)
 - [ ] App mobile (React Native)
 
 ---

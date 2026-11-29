@@ -1,10 +1,8 @@
 import asyncio
-import os
-from pathlib import Path
 from unittest.mock import patch
 from datetime import datetime, date, timedelta
 
-from src.cache.sqlite_cache import ScraperCache, cache as global_cache
+from src.cache.sqlite_cache import ScraperCache
 from src.scrapers.buser import BuserScraper
 from src.core.models import TripSegment, City
 

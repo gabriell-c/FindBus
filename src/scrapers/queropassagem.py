@@ -1,7 +1,6 @@
 """QueroPassagem scraper - server-rendered POST form."""
 import logging
 from datetime import datetime
-from typing import List
 import re
 
 from src.core.models import City, TripSegment
@@ -18,12 +17,9 @@ class QueroPassagemScraper(BaseScraper):
     def __init__(self):
         self.semaphore = settings.scraping.max_concurrent_requests
 
-    async def _search(self, origin: City, destination: City, travel_date: datetime) -> List[TripSegment]:
+    async def _search(self, origin: City, destination: City, travel_date: datetime) -> list[TripSegment]:
         import urllib.request
         import urllib.parse
-
-        origin_slug = self._format_city_name(origin.name)
-        dest_slug = self._format_city_name(destination.name)
 
         data = urllib.parse.urlencode({
             "origem": origin.name,
@@ -60,10 +56,9 @@ class QueroPassagemScraper(BaseScraper):
         normalized = unicodedata.normalize('NFKD', city_name).encode('ASCII', 'ignore').decode('ASCII')
         return normalized.lower().replace(' ', '-')
 
-    def _parse_results(self, html: str, origin: City, destination: City, travel_date) -> List[TripSegment]:
+    def _parse_results(self, html: str, origin: City, destination: City, travel_date) -> list[TripSegment]:
         """Parse QueroPassagem HTML results."""
-        trips: List[TripSegment] = []
-        base_date = travel_date.date() if isinstance(travel_date, datetime) else travel_date
+        trips: list[TripSegment] = []
 
         # Find trecho cards: <div class="trechos dlBuscaPassagemPadrao" dl-origem="..." dl-destino="..." dl-partida="...">
         card_pattern = re.compile(

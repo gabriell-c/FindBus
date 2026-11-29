@@ -5,7 +5,7 @@ Uses sync API (run_in_executor) to avoid Windows asyncio subprocess issues.
 import asyncio
 import unittest
 from unittest.mock import MagicMock, patch
-from datetime import date, timedelta
+from datetime import date
 from src.core.models import City
 from src.scrapers.buser import BuserScraper
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch

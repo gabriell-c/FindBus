@@ -16,7 +16,6 @@ import random
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import List, Optional
 
 from src.config import settings, BASE_DIR
 
@@ -24,7 +23,7 @@ from src.config import settings, BASE_DIR
 # Pesos: Windows+Chrome domina, macOS/Edge/Firefox em frequência plausível.
 # `sec_ch_ua` DEVE casar com a versão do UA — site anti-bot cruza os dois e
 # divergência é sinal forte de spoof.
-_BROWSE_PROFILES: List[dict] = [
+_BROWSE_PROFILES: list[dict] = [
     {
         "weight": 4, "browser": "chrome", "platform": "windows",
         "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -83,12 +82,12 @@ class IdentityBundle:
     viewport_width: int
     viewport_height: int
     locale: str
-    languages: List[str]
+    languages: list[str]
     timezone: str
     webgl_vendor: str
     webgl_renderer: str
-    sec_ch_ua: Optional[str] = None          # None = Firefox (não envia o header)
-    sec_ch_ua_platform: Optional[str] = None
+    sec_ch_ua: str | None = None          # None = Firefox (não envia o header)
+    sec_ch_ua_platform: str | None = None
     device_memory: int = 8
     hardware_concurrency: int = 8
     created_at: float = 0.0
@@ -122,7 +121,7 @@ class IdentityBundle:
 class IdentityManager:
     """Gerencia a criação e persistência das identidades sintéticas."""
 
-    def __init__(self, root: Optional[Path] = None) -> None:
+    def __init__(self, root: Path | None = None) -> None:
         self.root = Path(root) if root else BASE_DIR / "data" / "stealth_state" / "identities"
         self.root.mkdir(parents=True, exist_ok=True)
 
