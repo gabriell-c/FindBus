@@ -2,8 +2,14 @@
 @tailwind components;
 @tailwind utilities;
 
-/* You can add custom global styles below */
-body { background-color: #f0f0f0; color: #333; }
-h1 { color: #1e3a8a; }
-
-
+/*
+ * Regras globais mínimas — o restante do visual vive nos tokens do
+ * tailwind.config.js (primary/success/danger/accent/neutral) + classes
+ * Tailwind dos componentes. Evitar regras de elemento aqui: elas têm a
+ * MESMA especificidade das utilitários e vêm DEPOIS na folha, o que faz
+ * `h1 { color: ... }` sobrescrever `text-neutral-900` (conflito eliminado).
+ */
+body {
+  background-color: #f8fafc; /* neutral-50, alinhado com o fundo do app */
+  color: #1e293b; /* neutral-800 */
+}
