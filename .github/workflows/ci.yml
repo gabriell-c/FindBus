@@ -33,7 +33,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # uv provides the Python toolchain (3.13) and the project venv.
       # `cache: true` caches uv's download directory, keyed on uv.lock,
