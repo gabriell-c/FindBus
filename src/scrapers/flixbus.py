@@ -250,7 +250,11 @@ class FlixBusScraper(BaseScraper):
 
         finally:
             context.close()
-            browser.close()
+            # fox.__exit__ fecha o browser E para o driver sync do Playwright.
+            # É obrigatório: só isso impede o vazamento do event loop que quebra
+            # toda Camoufox seguinte na thread reutilizável do backend
+            # ("Sync API inside the asyncio loop", camoufox#82).
+            fox.__exit__(None, None, None)
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""

@@ -19,12 +19,13 @@ def calculate_savings(direct_price: float, combined_price: float) -> tuple[float
     """Calcula economia absoluta (R$) e percentual entre rota direta e combinada.
 
     Retorna (savings_brl, savings_pct).
-    savings_brl = direct_price - combined_price
+    savings_brl = max(direct_price - combined_price, 0) — baldeação mais cara
+    que a direta não gera "economia" (clamp em 0, nunca negativo).
     savings_pct = (savings_brl / direct_price) * 100
     """
     if direct_price <= 0:
         return 0.0, 0.0
-    savings_brl = direct_price - combined_price
+    savings_brl = max(direct_price - combined_price, 0.0)
     savings_pct = (savings_brl / direct_price) * 100
     return round(savings_brl, 2), round(savings_pct, 2)
 
@@ -60,10 +61,13 @@ def build_combined_routes(
     """Cruza todas as combinações de primeira perna (O->H) com segunda perna (H->D).
 
     Para cada par (leg1, leg2):
-    1. Verifica se a janela de conexão é viável (45m <= delta <= 240m).
+    1. Verifica se a janela de conexão é viável
+       (``min_connection_minutes`` <= delta <= ``max_connection_minutes``).
     2. Calcula o preço total combinado.
-    3. Verifica se a economia atinge o limiar mínimo (15% ou R$30).
-    4. Se todas as condições passam, cria o RouteOption com ConnectionInfo.
+    3. Se há rota direta (``direct_cheapest_price > 0``), a economia atinge o
+       limiar mínimo (``min_savings_percentage`` OU ``min_savings_brl``) —
+       ambos em ``settings.rules``. Sem rota direta, qualquer baldeação entra.
+    4. Cria o RouteOption com ConnectionInfo.
 
     Retorna lista de RouteOption ordenada por preço total ascendente.
     """

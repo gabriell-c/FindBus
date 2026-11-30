@@ -110,6 +110,7 @@ def parse_deonibus_html(html: str, origin: City, destination: City, travel_date:
             bus_company=company,
             source="deonibus",
             bus_type=bus_type,
+            booking_url=build_deonibus_url(origin, destination, travel_date),
         ))
 
     return trips
@@ -127,22 +128,26 @@ class DeOnibusScraper(BaseScraper):
         return build_deonibus_url(origin, destination, travel_date)
 
     def _fetch_html(self, url: str) -> str:
-        """Camoufox sync para buscar HTML."""
-        fox = Camoufox(headless=True)
-        fox.start()
-        browser = fox.browser
-        page = browser.new_context().new_page()
-        try:
-            page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        """Camoufox sync para buscar HTML.
+
+        Usa o idiom ``with Camoufox(...) as browser:`` — obrigatório: só o
+        ``__exit__`` para o driver sync do Playwright. O padrão antigo
+        (``fox.start()`` + ``browser.close()``) vazava o event loop na thread
+        reutilizável do backend e quebrava toda Camoufox seguinte no processo
+        com "Sync API inside the asyncio loop" (camoufox#82).
+        """
+        with Camoufox(headless=True) as browser:
+            page = browser.new_context().new_page()
             try:
-                page.wait_for_selector(_TRIP_SELECTOR, timeout=40000)
-            except Exception as e:
-                log.warning(f"DeOnibus: cards não apareceram em {url}: {e}")
-            page.wait_for_timeout(2000)
-            return page.content()
-        finally:
-            page.close()
-            browser.close()
+                page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                try:
+                    page.wait_for_selector(_TRIP_SELECTOR, timeout=40000)
+                except Exception as e:
+                    log.warning(f"DeOnibus: cards não apareceram em {url}: {e}")
+                page.wait_for_timeout(2000)
+                return page.content()
+            finally:
+                page.close()
 
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Executado em thread separada."""

@@ -78,7 +78,8 @@ class RouteOption(BaseModel):
     def savings_brl(self) -> float:
         if self.direct_reference_price is None or self.direct_reference_price <= 0:
             return 0.0
-        return round(self.direct_reference_price - self.total_price, 2)
+        # clamp: baldeação mais cara que a direta NUNCA exibe "economia" negativa.
+        return round(max(self.direct_reference_price - self.total_price, 0.0), 2)
 
     @computed_field
     @property

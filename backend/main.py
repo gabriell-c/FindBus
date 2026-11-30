@@ -131,26 +131,65 @@ def filter_valid_trips(trips: List[TripSegment], min_price: float = 10.0) -> Lis
     return valid
 
 import unicodedata
+from urllib.parse import quote
 
 def slugify(text: str) -> str:
     text = unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode('utf-8')
     return text.lower().replace(' ', '-').replace('/', '-').replace("'", '')
 
-def build_real_booking_url(origin_name: str, origin_state: str, dest_name: str, dest_state: str, date_str: str, source: str = "clickbus") -> str:
-    orig_slug = f"{slugify(origin_name)}-{origin_state.lower()}"
-    dest_slug = f"{slugify(dest_name)}-{dest_state.lower()}"
+def _slug_ascii(text: str) -> str:
+    """Slug só do nome (sem UF) — usado pelo FlixBus (ex.: 'campo-grande')."""
+    return slugify(text)
 
-    src_lower = (source or "").lower()
-    if "buser" in src_lower:
-        return f"https://www.buser.com.br/onibus/{orig_slug}/{dest_slug}?data={date_str}"
-    elif "queropassagem" in src_lower:
-        return f"https://queropassagem.com.br/passagem-de-onibus/{orig_slug}-para-{dest_slug}?data={date_str}"
-    elif "deonibus" in src_lower:
-        return f"https://deonibus.com/passagem-de-onibus/{orig_slug}-para-{dest_slug}?data={date_str}"
-    elif "buson" in src_lower:
-        return f"https://www.buson.com.br/passagem-de-onibus/{orig_slug}-para-{dest_slug}?data={date_str}"
-    else:
-        return f"https://www.clickbus.com.br/onibus/{orig_slug}/{dest_slug}?data={date_str}"
+def _slug_with_state(city: City) -> str:
+    """Slug com UF (ex.: 'campo-grande-ms') — padrão usado por ClickBus/Buser/DeOnibus."""
+    return f"{_slug_ascii(city.name)}-{(city.state or '').lower()}"
+
+def build_real_booking_url(origin: City, destination: City, date_str: str, source: str = "clickbus") -> str:
+    """URL de reserva do trecho, NO MESMO padrão que o scraper navega de fato.
+
+    Cada operadora tem slugs e query string próprios — usar um padrão único
+    (antigo bug) gerava links que redirecionavam para a home ou dava 404.
+    Aqui a fonte de verdade são os slugs autorizados em ``City`` (ou o slug do
+    provedor quando disponível) e os parâmetros que cada site aceita.
+    """
+    src = (source or "").lower()
+
+    if "buser" in src:
+        o = origin.slug_buser or _slug_with_state(origin)
+        d = destination.slug_buser or _slug_with_state(destination)
+        return f"https://www.buser.com.br/onibus/{o}/{d}?data={date_str}"
+
+    if "deonibus" in src:
+        o = origin.slug_deonibus or _slug_with_state(origin)
+        d = destination.slug_deonibus or _slug_with_state(destination)
+        return f"https://deonibus.com/passagens-de-onibus/{o}-todos-para-{d}-todos"
+
+    if "flixbus" in src:
+        o = origin.slug_flixbus or _slug_ascii(origin.name)
+        d = destination.slug_flixbus or _slug_ascii(destination.name)
+        try:
+            ride = date.fromisoformat(date_str).strftime("%d.%m.%Y")
+        except (ValueError, TypeError):
+            ride = date_str
+        return f"https://shop.flixbus.com.br/search?departureCity={o}&arrivalCity={d}&rideDate={ride}"
+
+    if "blablacar" in src:
+        return (f"https://www.blablacar.com.br/search?fn={quote(origin.name)}"
+                f"&tn={quote(destination.name)}&db={date_str}&seats=1"
+                f"&search_origin=BUS_HOME&transport_type=BUS")
+
+    if "queropassagem" in src:
+        # sem deep-link GET estável — leva à busca do site
+        return "https://www.queropassagem.com.br/onibus"
+
+    if "buson" in src:
+        return "https://www.buson.com.br/"
+
+    # ClickBus (default): slugs com UF + ?departureDate (é o que o scraper valida)
+    o = origin.slug_clickbus or _slug_with_state(origin)
+    d = destination.slug_clickbus or _slug_with_state(destination)
+    return f"https://www.clickbus.com.br/onibus/{o}/{d}?departureDate={date_str}"
 
 @app.post("/api/search")
 async def search_trips(
@@ -358,8 +397,7 @@ async def search_trips(
                 or "/autocarro/" in b_url
             ):
                 b_url = build_real_booking_url(
-                    trip.origin_city.name, trip.origin_city.state,
-                    trip.destination_city.name, trip.destination_city.state,
+                    trip.origin_city, trip.destination_city,
                     req.date, trip.source or trip.bus_company
                 )
 
@@ -391,8 +429,7 @@ async def search_trips(
                     or "/autocarro/" in (leg_url or "")
                 ):
                     leg_url = build_real_booking_url(
-                        leg.origin_city.name, leg.origin_city.state,
-                        leg.destination_city.name, leg.destination_city.state,
+                        leg.origin_city, leg.destination_city,
                         req.date, leg.source or leg.bus_company
                     )
 
@@ -410,8 +447,7 @@ async def search_trips(
 
             # Fix: Build a direct booking URL from full Origin -> Destination for the main route
             main_url = build_real_booking_url(
-                route.legs[0].origin_city.name, route.legs[0].origin_city.state,
-                route.legs[-1].destination_city.name, route.legs[-1].destination_city.state,
+                route.legs[0].origin_city, route.legs[-1].destination_city,
                 req.date, route.legs[0].source or route.legs[0].bus_company
             )
 
@@ -497,8 +533,7 @@ async def search_trips(
                 or "/autocarro/" in b_url
             ):
                 b_url = build_real_booking_url(
-                    trip.origin_city.name, trip.origin_city.state,
-                    trip.destination_city.name, trip.destination_city.state,
+                    trip.origin_city, trip.destination_city,
                     req.date, trip.source
                 )
             raw_routes_for_cache.append({
@@ -543,8 +578,7 @@ async def search_trips(
                     or "/autocarro/" in (leg_url or "")
                 ):
                     leg_url = build_real_booking_url(
-                        leg.origin_city.name, leg.origin_city.state,
-                        leg.destination_city.name, leg.destination_city.state,
+                        leg.origin_city, leg.destination_city,
                         req.date, leg.source or leg.bus_company
                     )
                 legs_data.append({
@@ -560,8 +594,7 @@ async def search_trips(
                 })
 
             main_url = build_real_booking_url(
-                route.legs[0].origin_city.name, route.legs[0].origin_city.state,
-                route.legs[-1].destination_city.name, route.legs[-1].destination_city.state,
+                route.legs[0].origin_city, route.legs[-1].destination_city,
                 req.date, route.legs[0].source or route.legs[0].bus_company
             )
 

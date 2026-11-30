@@ -96,6 +96,8 @@ class BusonScraper(BaseScraper):
                 except Exception:
                     pass
 
+        fox = None
+        page = None
         try:
             fox = Camoufox(headless=True)
             fox.start()
@@ -172,10 +174,19 @@ class BusonScraper(BaseScraper):
             return []
         finally:
             try:
-                page.close()
-                browser.close()
+                if page is not None:
+                    page.close()
             except Exception:
                 pass
+            # fox.__exit__ fecha o browser E para o driver sync do Playwright.
+            # É obrigatório: só isso impede o vazamento do event loop que quebra
+            # toda Camoufox seguinte na thread reutilizável do backend
+            # ("Sync API inside the asyncio loop", camoufox#82).
+            if fox is not None:
+                try:
+                    fox.__exit__(None, None, None)
+                except Exception:
+                    pass
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""

@@ -106,42 +106,49 @@ const formatDuration = (minutes: number) => {
   return `${hours}h ${mins}min`;
 };
 
-const slugifyCity = (value: string): string => {
-  return value
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/'/g, '')
-    .replace(/\s+/g, '-')
-    .replace(/\/+/g, '-');
+const isUsableBookingUrl = (url?: string): boolean => {
+  // Só aceitamos uma URL absoluta de produção, não localhost/dev nem query de busca
+  // genérica que redireciona. O backend já entrega a URL no padrão exato do
+  // provedor, então confiamos nela.
+  if (!url) return false;
+  if (/^http:\/\//.test(url)) return false; // nunca um link local (dev)
+  if (url.includes('127.0.0.1') || url.includes('localhost')) return false;
+  if (!/^https?:\/\//.test(url)) return false;
+  return true;
 };
 
-const generateBookingUrl = (
-  source: string,
-  origin: string,
-  destination: string,
-  travelDate?: string
-): string => {
-  const orig = slugifyCity(origin);
-  const dest = slugifyCity(destination);
-  let dateStr = '';
-  if (travelDate) {
-    dateStr = travelDate.includes('T') ? travelDate.slice(0, 10) : travelDate;
-  } else {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    dateStr = d.toISOString().slice(0, 10);
-  }
-
+// Fallback conservador: quando o backend NÃO enviou booking_url, leva o usuário
+// à página de busca da operadora (onde ele completa a busca), em vez de um
+// deep-link que pode não resolver. Cada provedor tem a sua.
+const operatorSearchHome = (source: string, origin: string, destination: string): string => {
   const src = (source || '').toLowerCase();
-  if (src.includes('buser')) {
-    return `https://www.buser.com.br/onibus/${orig}/${dest}?data=${dateStr}`;
-  }
-  if (src.includes('flixbus')) {
-    return `https://www.flixbus.com.br/onibus/${orig}/${dest}?data=${dateStr}`;
-  }
-  return `https://www.clickbus.com.br/onibus/${orig}/${dest}?data=${dateStr}`;
+  if (src.includes('buser'))
+    return 'https://www.buser.com.br/onibus';
+  if (src.includes('flixbus'))
+    return 'https://www.flixbus.com.br';
+  if (src.includes('blablacar'))
+    return 'https://www.blablacar.com.br/';
+  if (src.includes('deonibus'))
+    return 'https://deonibus.com/passagens-de-onibus';
+  if (src.includes('queropassagem'))
+    return 'https://www.queropassagem.com.br/onibus';
+  if (src.includes('buson'))
+    return 'https://www.buson.com.br/';
+  return 'https://www.clickbus.com.br/onibus';
 };
+
+const bookingUrlFor = (
+  source?: string,
+  _origin?: string,
+  _destination?: string,
+  existing?: string,
+): string => {
+  // 1) Fonte da verdade: a URL que o backend já montou no padrão do provedor.
+  if (isUsableBookingUrl(existing)) return existing;
+  // 2) Ausente/inválida → home de busca da operadora (nunca deep-link cego).
+  return operatorSearchHome(source || '', _origin || '', _destination || '');
+};
+
 
 export const ResultCard = ({ trip }: { trip: Trip }) => {
   const [open, setOpen] = useState(false);
@@ -167,14 +174,6 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
   const savings = trip.savings_brl ?? 0;
   const savingsPercent = trip.savings_pct ?? 0;
   const duration = trip.duration_minutes ?? 0;
-  const travelDate = trip.departure?.slice(0, 10);
-
-  const bookingUrlFor = (source?: string, origin?: string, destination?: string, existing?: string) => {
-    if (existing && existing.includes('/onibus/') && !existing.includes('/busca?')) {
-      return existing;
-    }
-    return generateBookingUrl(source || '', origin || '', destination || '', travelDate);
-  };
 
   const mainLeg = trip.legs?.[0];
   const bookingUrl = bookingUrlFor(
@@ -269,7 +268,9 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               <span>{formatDuration(duration)}</span>
             </div>
             {isDirect ? (
-              <span className="text-[11px] text-emerald-600 font-bold tracking-tight">Sem paradas</span>
+              // "Direta" = uma perna, sem baldeação. Não é "sem paradas":
+              // ônibus direto faz paradas (restroom, troca de tripulação, etc.).
+              <span className="text-[11px] text-emerald-600 font-bold tracking-tight">Rota direta</span>
             ) : (
               <span className="text-[11px] text-purple-600 font-bold tracking-tight">
                 Via {trip.connection?.hub_city} ({trip.connection?.waiting_minutes?.toFixed(0)}m escala)
