@@ -214,3 +214,6 @@ Thumbs.db:encryption
 
 # Artefatos de ferramentas/IDE locais
 .trae/
+
+# Artefatos de debug do browser (MCP)
+.playwright-mcp/
