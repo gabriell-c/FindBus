@@ -3,13 +3,85 @@
 @tailwind utilities;
 
 /*
- * Regras globais mínimas — o restante do visual vive nos tokens do
- * tailwind.config.js (primary/success/danger/accent/neutral) + classes
- * Tailwind dos componentes. Evitar regras de elemento aqui: elas têm a
- * MESMA especificidade das utilitários e vêm DEPOIS na folha, o que faz
- * `h1 { color: ... }` sobrescrever `text-neutral-900` (conflito eliminado).
+ * Tema FindBus — variáveis de design (light/dark) + estilos globais.
+ *
+ * Mora aqui (não em <style> inline do componente) porque <style> com string JS
+ * no Next gera HTML-escapes (&quot;) no SSR que o browser não decodifica em
+ * elemento <style> (raw text) → mismatch de hidratação. Stylesheet global é
+ * injetado no <head> pelo Next de forma coerente entre server e client.
  */
-body {
-  background-color: #f8fafc; /* neutral-50, alinhado com o fundo do app */
-  color: #1e293b; /* neutral-800 */
+
+:root, [data-theme="light"] {
+  --bg: #faf6ef;
+  --surface: #ffffff;
+  --surface-2: #f5ede0;
+  --ink: #0c0f14;
+  --ink-3: #5c5a56;
+  --muted: #8b8680;
+  --line: #ebe2d0;
+  --line-2: rgba(201,169,106,.35);
+  --gold: #a8874a;
+  --gold-bright: #d4af7a;
+  --gold-bg: rgba(201,169,106,.12);
+  --gold-border: rgba(201,169,106,.45);
+  --success: #10b981;
+  --danger: #dc2626;
+  --danger-bg: rgba(220,38,38,.06);
+  --shadow-card: 0 40px 100px -40px rgba(12,15,20,.22);
+  --shadow-hover: 0 20px 50px -25px rgba(12,15,20,.28);
+  --btn-bg: #0c0f14;
+  --btn-text: #faf6ef;
+  --overlay-grain: 0.28;
+  --ambient-1: rgba(201,169,106,.10);
+  --ambient-2: rgba(212,175,122,.07);
+}
+
+[data-theme="dark"] {
+  --bg: #08090d;
+  --surface: #0f1219;
+  --surface-2: #151922;
+  --ink: #f5efe4;
+  --ink-3: #a8a29a;
+  --muted: #8b8680;
+  --line: rgba(250,246,239,.08);
+  --line-2: rgba(201,169,106,.25);
+  --gold: #d4af7a;
+  --gold-bright: #e6c898;
+  --gold-bg: rgba(212,175,122,.14);
+  --gold-border: rgba(212,175,122,.35);
+  --success: #34d399;
+  --danger: #f87171;
+  --danger-bg: rgba(248,113,113,.10);
+  --shadow-card: 0 40px 100px -40px rgba(0,0,0,.75);
+  --shadow-hover: 0 20px 50px -20px rgba(212,175,122,.18);
+  --btn-bg: #d4af7a;
+  --btn-text: #08090d;
+  --overlay-grain: 0.16;
+  --ambient-1: rgba(212,175,122,.10);
+  --ambient-2: rgba(201,169,106,.06);
+}
+
+html, body { transition: background-color .5s ease, color .5s ease; }
+body { background: var(--bg); color: var(--ink); }
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(22px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fadeIn {
+  from { opacity: 0; } to { opacity: 1; }
+}
+
+::selection { background: var(--gold-bg); color: var(--ink); }
+html { scroll-behavior: smooth; }
+button, select { font-family: inherit; }
+*:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--gold-bg);
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    transition-duration: .01ms !important;
+  }
 }
