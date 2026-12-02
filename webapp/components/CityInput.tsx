@@ -198,7 +198,7 @@ export function CityInput({
             {suggestions.length > 0 ? (
               suggestions.map((suggestion, index) => (
                 <button
-                  key={suggestion.name}
+                  key={`${suggestion.name}-${suggestion.state}`}
                   onClick={() => handleSelect(suggestion)}
                   onMouseEnter={() => setHighlightedIndex(index)}
                   className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${

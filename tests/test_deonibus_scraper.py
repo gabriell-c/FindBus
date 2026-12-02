@@ -122,6 +122,23 @@ class TestDeOnibusScraper(unittest.TestCase):
             finally:
                 loop.close()
 
+    def test_booking_url_points_to_deonibus_not_foreign(self):
+        """Regressão: o botão 'comprar' de um trecho DeOnibus nunca pode apontar
+        para outra operadora (era o bug do 'deonibus' abrindo a ClickBus)."""
+        with patch.object(self.scraper, "_fetch_html", return_value=SAMPLE_CARD_HTML):
+            loop = asyncio.new_event_loop()
+            try:
+                trips = loop.run_until_complete(
+                    self.scraper._search(self.origin, self.destination, self.travel_date)
+                )
+                self.assertEqual(len(trips), 1)
+                url = trips[0].booking_url
+                self.assertIsNotNone(url, "trecho deonibus deve carregar booking_url")
+                self.assertIn("deonibus.com", url, f"URL deveria ser do DeOnibus, veio {url}")
+                self.assertNotIn("clickbus.com.br", url)
+            finally:
+                loop.close()
+
 
 if __name__ == "__main__":
     unittest.main()
