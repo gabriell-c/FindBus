@@ -5,7 +5,7 @@
 #   managed by the same `uv` workflow — if Dependabot's uv ecosystem support
 #   is enabled later, add a `uv` entry here to cover uv.lock as well.
 # * npm: tracks webapp/package-lock.json (Next.js frontend).
-# * github-actions: keeps actions/checkout, actions/setup-uv, ... current —
+# * github-actions: keeps actions/checkout, astral-sh/setup-uv, ... current —
 #   also the expected source of SHA-pinned action versions once we move
 #   off @vN tags.
 
