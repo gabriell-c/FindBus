@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Modal } from './Modal';
+import type { Trip } from '../types/trip';
 
 // Modern UI/UX icons
 const Bus = () => (
@@ -40,52 +41,6 @@ const ExternalLink = () => (
   </svg>
 );
 
-interface Leg {
-  origin: string;
-  destination: string;
-  departure: string;
-  arrival: string;
-  price_brl: number;
-  bus_company: string;
-  source: string;
-  booking_url?: string;
-  bus_type?: string;
-}
-
-interface ConnectionInfo {
-  hub_city: string;
-  waiting_minutes: number;
-  arrival_first_leg: string;
-  departure_second_leg: string;
-}
-
-interface Trip {
-  id?: string;
-  type?: string;
-  is_direct?: boolean;
-  is_hub?: boolean;
-  is_best_price?: boolean;
-  bus_company: string;
-  departure: string;
-  arrival: string;
-  price_brl: number;
-  total_price?: number;
-  savings_brl?: number;
-  savings_pct?: number;
-  direct_reference_price?: number;
-  source?: string;
-  booking_url?: string;
-  bus_type?: string;
-  duration_minutes?: number;
-  stops?: string[];
-  origin?: string;
-  destination?: string;
-  connection?: ConnectionInfo;
-  legs?: Leg[];
-  origin_city?: string;
-  destination_city?: string;
-}
-
 const formatTime = (isoString: string) => {
   if (!isoString) return '--:--';
   const date = new Date(isoString);
@@ -106,7 +61,7 @@ const formatDuration = (minutes: number) => {
   return `${hours}h ${mins}min`;
 };
 
-const isUsableBookingUrl = (url?: string): boolean => {
+const isUsableBookingUrl = (url?: string): url is string => {
   // Só aceitamos uma URL absoluta de produção, não localhost/dev nem query de busca
   // genérica que redireciona. O backend já entrega a URL no padrão exato do
   // provedor, então confiamos nela.
@@ -120,8 +75,8 @@ const isUsableBookingUrl = (url?: string): boolean => {
 // Fallback conservador: quando o backend NÃO enviou booking_url, leva o usuário
 // à página de busca da operadora (onde ele completa a busca), em vez de um
 // deep-link que pode não resolver. Cada provedor tem a sua.
-const operatorSearchHome = (source: string, origin: string, destination: string): string => {
-  const src = (source || '').toLowerCase();
+const operatorSearchHome = (source: string): string => {
+  const src = source.toLowerCase();
   if (src.includes('buser'))
     return 'https://www.buser.com.br/onibus';
   if (src.includes('flixbus'))
@@ -137,16 +92,11 @@ const operatorSearchHome = (source: string, origin: string, destination: string)
   return 'https://www.clickbus.com.br/onibus';
 };
 
-const bookingUrlFor = (
-  source?: string,
-  _origin?: string,
-  _destination?: string,
-  existing?: string,
-): string => {
+const bookingUrlFor = (source?: string, existing?: string): string => {
   // 1) Fonte da verdade: a URL que o backend já montou no padrão do provedor.
   if (isUsableBookingUrl(existing)) return existing;
   // 2) Ausente/inválida → home de busca da operadora (nunca deep-link cego).
-  return operatorSearchHome(source || '', _origin || '', _destination || '');
+  return operatorSearchHome(source || '');
 };
 
 
@@ -166,7 +116,8 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
   }, [open]);
 
   const price = trip.price_brl ?? trip.total_price ?? 0;
-  const hasConnectionLegs = (trip.legs?.length ?? 0) > 1;
+  const legs = trip.legs ?? [];
+  const hasConnectionLegs = legs.length > 1;
   const isDirect =
     trip.type === 'direct' ||
     trip.is_direct === true ||
@@ -175,11 +126,9 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
   const savingsPercent = trip.savings_pct ?? 0;
   const duration = trip.duration_minutes ?? 0;
 
-  const mainLeg = trip.legs?.[0];
+  const mainLeg = legs?.[0];
   const bookingUrl = bookingUrlFor(
     trip.source || mainLeg?.source,
-    trip.origin || mainLeg?.origin,
-    trip.destination || mainLeg?.destination,
     trip.booking_url
   );
 
@@ -209,11 +158,19 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
             }`}>
               {isDirect
                 ? 'DIRETO'
-                : `CONEXÃO VIA ${(trip.connection?.hub_city || trip.legs?.[0]?.destination || 'ESCALA').toUpperCase()}`}
+                : `CONEXÃO VIA ${(trip.connection?.hub_city || legs?.[0]?.destination || 'ESCALA').toUpperCase()}`}
             </span>
             {trip.source && (
               <span className="px-2 py-1 bg-slate-100 text-slate-600 rounded-full text-[10px] font-medium">
                 {trip.source}
+              </span>
+            )}
+            {trip.also_providers && trip.also_providers.length > 0 && (
+              <span
+                className="px-2 py-1 bg-amber-100 text-amber-800 rounded-full text-[10px] font-semibold"
+                title={`Também disponível em: ${trip.also_providers.join(', ')}`}
+              >
+                Também em: {trip.also_providers.join(', ')}
               </span>
             )}
             {trip.is_best_price && (
@@ -289,7 +246,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
         </div>
 
         {/* Visual Timeline Bar for Connections */}
-        {!isDirect && trip.legs && trip.legs.length > 1 && (
+        {!isDirect && legs && legs.length > 1 && (
           <div className="mt-3 pt-3 border-t border-slate-200/60">
             <div className="relative flex items-center justify-between px-2">
               {/* Connecting Line */}
@@ -330,7 +287,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           <span>Ver Detalhes e Timeline</span>
         </button>
 
-        {isDirect || !trip.legs || trip.legs.length <= 1 ? (
+        {isDirect || !legs || legs.length <= 1 ? (
           <a
             href={bookingUrl}
             target="_blank"
@@ -342,10 +299,10 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           </a>
         ) : (
           <div className="flex-1 flex gap-2">
-            {trip.legs.map((leg, i) => (
+            {legs.map((leg, i) => (
               <a
                 key={i}
-                href={bookingUrlFor(leg.source, leg.origin, leg.destination, leg.booking_url)}
+                href={bookingUrlFor(leg.source, leg.booking_url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex-1 py-2 px-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl font-bold text-xs hover:from-indigo-700 hover:to-purple-700 transition-all duration-200 flex items-center justify-center gap-1 shadow-sm hover:shadow-md text-center"
@@ -408,14 +365,14 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           </div>
 
           {/* Legs Details */}
-          {trip.legs && trip.legs.length > 0 && (
+          {legs && legs.length > 0 && (
             <div>
               <h3 className="font-bold text-slate-800 text-sm mb-3 flex items-center justify-between">
                 <span className="flex items-center gap-2">
                   <Bus />
-                  Passo a Passo da Viagem ({trip.legs.length} Trechos)
+                  Passo a Passo da Viagem ({legs.length} Trechos)
                 </span>
-                {trip.legs.length > 1 && (
+                {legs.length > 1 && (
                   <span className="text-xs text-purple-600 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
                     Rota com Escala em {trip.connection?.hub_city}
                   </span>
@@ -423,7 +380,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               </h3>
 
               <div className="space-y-4">
-                {trip.legs.map((leg, i) => (
+                {legs.map((leg, i) => (
                   <div key={i} className="relative bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
                     <div className="flex items-center justify-between mb-3">
                       <div className="flex items-center gap-2">
@@ -461,7 +418,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                         Vendido por: <strong className="text-slate-700 capitalize">{leg.source || 'Empresa'}</strong>
                       </span>
                       <a
-                        href={bookingUrlFor(leg.source, leg.origin, leg.destination, leg.booking_url)}
+                        href={bookingUrlFor(leg.source, leg.booking_url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:from-emerald-700 hover:to-teal-700 rounded-lg text-xs font-bold transition-all duration-200 shadow-sm hover:shadow active:scale-95"
@@ -472,7 +429,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                     </div>
 
                     {/* Layover Alert between legs */}
-                    {i < trip.legs.length - 1 && trip.connection && (
+                    {i < legs.length - 1 && trip.connection && (
                       <div className="mt-4 pt-3 border-t border-slate-200">
                         <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                           <div className="flex items-center gap-2 text-xs text-purple-900">
@@ -514,17 +471,17 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
 
           {/* Action Buttons */}
           <div className="flex flex-col sm:flex-row gap-3 pt-2">
-            {!isDirect && trip.legs && trip.legs.length > 1 ? (
+            {!isDirect && legs && legs.length > 1 ? (
               <button
                 onClick={() => {
-                  trip.legs.forEach((leg) => {
-                    const url = bookingUrlFor(leg.source, leg.origin, leg.destination, leg.booking_url);
+                  legs.forEach((leg) => {
+                    const url = bookingUrlFor(leg.source, leg.booking_url);
                     if (url) window.open(url, '_blank');
                   });
                 }}
                 className="flex-1 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl font-bold text-sm hover:from-indigo-700 hover:to-purple-700 transition-all duration-200 flex items-center justify-center gap-2 shadow-lg hover:shadow-xl active:scale-95"
               >
-                <span>Comprar Todos os Trechos (Abrir {trip.legs.length} Abas)</span>
+                <span>Comprar Todos os Trechos (Abrir {legs.length} Abas)</span>
                 <ExternalLink />
               </button>
             ) : (

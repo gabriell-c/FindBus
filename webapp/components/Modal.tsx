@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 interface ModalProps {
@@ -7,13 +8,31 @@ interface ModalProps {
   onClose?: () => void;
   onOpenChange?: (open: boolean) => void;
   title?: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }
 
-export const Modal: React.FC<ModalProps> = ({ open: openProp, isOpen, onClose, onOpenChange, title, children }) => {
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'textarea:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+export const Modal = ({ open: openProp, isOpen, onClose, onOpenChange, title, children }: ModalProps) => {
   const isOpenState = openProp !== undefined ? openProp : isOpen;
-  const close = onClose || (() => onOpenChange?.(false));
   const [mounted, setMounted] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+
+  // Semântica original: usa onClose se existir; senão, cai para onOpenChange.
+  const close = useCallback(() => {
+    if (onClose) onClose();
+    else onOpenChange?.(false);
+  }, [onClose, onOpenChange]);
+  const closeRef = useRef(close);
+  closeRef.current = close;
 
   useEffect(() => {
     setMounted(true);
@@ -21,17 +40,47 @@ export const Modal: React.FC<ModalProps> = ({ open: openProp, isOpen, onClose, o
 
   useEffect(() => {
     if (!isOpenState) return;
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const panel = panelRef.current;
+
+    const getFocusable = () =>
+      panel ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)) : [];
+
+    // Foca o primeiro elemento interativo (ou o painel) ao abrir.
+    const first = getFocusable()[0];
+    (first ?? panel)?.focus();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeRef.current();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      // Focus trap: mantém o Tab/Shift+Tab dentro do diálogo.
+      const items = getFocusable();
+      if (items.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const current = items.indexOf(document.activeElement as HTMLElement);
+      if (e.shiftKey && current <= 0) {
+        e.preventDefault();
+        items[items.length - 1].focus();
+      } else if (!e.shiftKey && current === items.length - 1) {
+        e.preventDefault();
+        items[0].focus();
+      }
     };
-    window.addEventListener('keydown', handleEsc);
+
+    document.addEventListener('keydown', handleKeyDown);
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
-      window.removeEventListener('keydown', handleEsc);
+      document.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = previousOverflow;
+      previousFocus?.focus();
     };
-  }, [isOpenState, close]);
+  }, [isOpenState]);
 
   if (!mounted || !isOpenState) return null;
 
@@ -46,9 +95,10 @@ export const Modal: React.FC<ModalProps> = ({ open: openProp, isOpen, onClose, o
         justifyContent: 'center',
         padding: '1rem',
       }}
-      onClick={onClose}
+      onClick={close}
     >
       <div
+        aria-hidden
         style={{
           position: 'absolute',
           inset: 0,
@@ -58,6 +108,11 @@ export const Modal: React.FC<ModalProps> = ({ open: openProp, isOpen, onClose, o
       />
 
       <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        tabIndex={-1}
         style={{
           position: 'relative',
           backgroundColor: 'white',
@@ -68,7 +123,7 @@ export const Modal: React.FC<ModalProps> = ({ open: openProp, isOpen, onClose, o
           maxHeight: '90vh',
           overflowY: 'auto',
         }}
-        onClick={e => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
       >
         {title && (
           <div
@@ -84,13 +139,14 @@ export const Modal: React.FC<ModalProps> = ({ open: openProp, isOpen, onClose, o
               zIndex: 10,
             }}
           >
-            <h2 style={{ fontSize: '1.125rem', fontWeight: 700, color: '#0f172a' }}>
+            <h2 id={titleId} style={{ fontSize: '1.125rem', fontWeight: 700, color: '#0f172a' }}>
               {title}
             </h2>
             <button
               type="button"
-              onClick={onClose}
+              onClick={close}
               aria-label="Fechar"
+              className="hover:bg-slate-100 transition-colors"
               style={{
                 padding: '0.5rem',
                 borderRadius: '0.5rem',
@@ -98,8 +154,6 @@ export const Modal: React.FC<ModalProps> = ({ open: openProp, isOpen, onClose, o
                 cursor: 'pointer',
                 backgroundColor: 'transparent',
               }}
-              onMouseEnter={e => ((e.currentTarget as HTMLElement).style.backgroundColor = '#f1f5f9')}
-              onMouseLeave={e => ((e.currentTarget as HTMLElement).style.backgroundColor = 'transparent')}
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                 <line x1="18" y1="6" x2="6" y2="18" />

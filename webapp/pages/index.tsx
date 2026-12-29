@@ -1,11 +1,34 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import type { ReactNode, KeyboardEvent as ReactKeyboardEvent, SVGProps } from 'react';
 import { CityInput } from '../components/CityInput';
 import { ResultCard } from '../components/ResultCard';
 import SkeletonCard from '../components/SkeletonCard';
 import { DateGrid } from '../components/DateGrid';
+import type { SearchBody, SearchResponse, Trip } from '../types/trip';
+
+/* P04 — endereço do backend no cliente. NEXT_PUBLIC_API_BASE é inlined no
+   build; sem a variável, cai no default de dev (documentado em .env.example). */
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? 'http://127.0.0.1:8000';
+
+/* P32 — o backend pode levar minutos; abortamos após 5 minutos. */
+const SEARCH_TIMEOUT_MS = 5 * 60 * 1000;
+const SEARCH_TIMEOUT_ERROR = 'A busca levou mais de 5 minutos e foi cancelada. Tente novamente.';
+
+/**
+ * P35 — key estável SEM índice de array: composta pelos campos da rota
+ * (URL de booking, preço, partida da 1ª perna e source).
+ */
+const routeKey = (route: Trip): string =>
+  [
+    route.booking_url ?? '',
+    String(route.price_brl ?? ''),
+    route.legs?.[0]?.departure ?? route.departure ?? '',
+    route.source ?? '',
+  ].join('|');
 
 /* ═══════════════════════════ ICONS ═══════════════════════════ */
-const I = ({ s = 18, children, ...rest }: any) => (
+type IconProps = { s?: number } & SVGProps<SVGSVGElement>;
+const I = ({ s = 18, children, ...rest }: IconProps) => (
   <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...rest}>
     {children}
   </svg>
@@ -41,10 +64,8 @@ const Moon = ({ s }: { s?: number }) => <I s={s}><path d="M21 12.79A9 9 0 1111.2
 const Filter = ({ s }: { s?: number }) => <I s={s}><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" /></I>;
 const SortAZ = ({ s }: { s?: number }) => <I s={s}><path d="M3 6h13M3 12h9M3 18h5M17 8l3-3 3 3M20 5v14" /></I>;
 const Ticket = ({ s }: { s?: number }) => <I s={s}><path d="M2 9a3 3 0 010 6v4a1 1 0 001 1h18a1 1 0 001-1v-4a3 3 0 010-6V5a1 1 0 00-1-1H3a1 1 0 00-1 1v4z" /><path d="M13 5v2M13 17v2M13 11v2" /></I>;
-const Star = ({ s }: { s?: number }) => <I s={s}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></I>;
 const Clock = ({ s }: { s?: number }) => <I s={s}><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></I>;
-const Users = ({ s }: { s?: number }) => <I s={s}><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" /></I>;
-const Globe = ({ s }: { s?: number }) => <I s={s}><circle cx="12" cy="12" r="10" /><path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z" /></I>;
+const XMark = ({ s }: { s?: number }) => <I s={s}><path d="M18 6L6 18M6 6l12 12" /></I>;
 const CreditCard = ({ s }: { s?: number }) => <I s={s}><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /></I>;
 const Kbd = ({ s }: { s?: number }) => <I s={s}><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M12 10h.01M17 10h.01M7 14h10" /></I>;
 
@@ -68,7 +89,13 @@ function AnimatedNumber({ value }: { value: number }) {
 }
 
 /* ═══════════════════ MAGNETIC BUTTON ═══════════════════ */
-function MagneticButton({ children, onClick, disabled, loading }: any) {
+interface MagneticButtonProps {
+  children: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  loading?: boolean;
+}
+function MagneticButton({ children, onClick, disabled, loading }: MagneticButtonProps) {
   const ref = useRef<HTMLButtonElement>(null);
   const [off, setOff] = useState({ x: 0, y: 0 });
   const [hv, setHv] = useState(false);
@@ -107,7 +134,7 @@ function MagneticButton({ children, onClick, disabled, loading }: any) {
 }
 
 /* ═══════════════════ SPOTLIGHT CARD ═══════════════════ */
-function Spotlight({ children, delay = 0 }: { children: React.ReactNode; delay?: number }) {
+function Spotlight({ children, delay = 0 }: { children: ReactNode; delay?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: 50, y: 50 });
   const [hv, setHv] = useState(false);
@@ -142,8 +169,11 @@ export default function Home() {
   const [roundTrip, setRoundTrip] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [results, setResults] = useState<any[]>([]);
+  const [canceled, setCanceled] = useState(false);
+  const [results, setResults] = useState<Trip[]>([]);
   const [total, setTotal] = useState(0);
+  const [returnResults, setReturnResults] = useState<Trip[]>([]);
+  const [returnTotal, setReturnTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
   const [sort, setSort] = useState('price');
@@ -151,17 +181,15 @@ export default function Home() {
   const [hasSearched, setHasSearched] = useState(false);
   const resultsRef = useRef<HTMLDivElement>(null);
 
-  /* Poppins */
-  useEffect(() => {
-    if (typeof document === 'undefined' || document.querySelector('link[data-poppins]')) return;
-    const p1 = Object.assign(document.createElement('link'), { rel: 'preconnect', href: 'https://fonts.googleapis.com' });
-    const p2 = Object.assign(document.createElement('link'), { rel: 'preconnect', href: 'https://fonts.gstatic.com' });
-    p2.crossOrigin = 'anonymous';
-    const l = Object.assign(document.createElement('link'), {
-      rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Poppins:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500&display=swap',
-    });
-    l.setAttribute('data-poppins', '1');
-    document.head.append(p1, p2, l);
+  /* P32 — cancelamento explícito + preempção de pedido anterior */
+  const abortRef = useRef<AbortController | null>(null);
+  const timeoutRef = useRef<number | null>(null);
+  const cancelSearch = useCallback(() => {
+    abortRef.current?.abort();
+    if (timeoutRef.current !== null) {
+      window.clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
   }, []);
 
   /* theme boot */
@@ -199,40 +227,97 @@ export default function Home() {
   const fetchTrips = async (pageO?: number, sortO?: string, compO?: string) => {
     const tp = pageO ?? page, ts = sortO ?? sort, tc = compO ?? companyFilter;
     const first = tp === 1;
-    if (first) setLoading(true);
-    setError(null); setPage(tp); setSort(ts); setCompanyFilter(tc);
-    if (first) setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+    if (first) {
+      setLoading(true);
+      setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+    }
+    setError(null);
+    setCanceled(false);
+    setPage(tp); setSort(ts); setCompanyFilter(tc);
+
+    /* P32 — aborta pedido pendente e registra o novo (cancel + timeout 5 min) */
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, SEARCH_TIMEOUT_MS);
+    timeoutRef.current = timeoutId;
+
     try {
-      const body: any = { origin, destination, date: departureDate };
-      if (roundTrip && returnDate) body.return_date = returnDate;
-      const url = new URL('http://127.0.0.1:8000/api/search');
+      const body: SearchBody = { origin, destination, date: departureDate };
+      if (returnDate) body.return_date = returnDate;
+      const url = new URL(`${API_BASE}/api/search`);
       url.searchParams.set('page', String(tp));
       url.searchParams.set('pageSize', String(pageSize));
       url.searchParams.set('sort', ts);
       if (tc) url.searchParams.set('filterCompany', tc);
-      const res = await fetch(url.toString(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const res = await fetch(url.toString(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
       if (!res.ok) throw new Error('Falha ao buscar passagens no servidor');
-      const data = await res.json();
-      if (data.error) { setError(data.error); setResults([]); setTotal(0); }
-      else { setResults(data.routes || []); setTotal(data.total || 0); }
-    } catch (e: any) {
-      setError(e.message || 'Erro de conexão com a API'); setResults([]); setTotal(0);
-    } finally { setLoading(false); }
+      const data: SearchResponse = await res.json();
+      if (data.error) {
+        setError(data.error);
+        setResults([]); setTotal(0);
+        setReturnResults([]); setReturnTotal(0);
+      } else {
+        setResults(data.routes ?? []);
+        setTotal(data.total ?? 0);
+        setReturnResults(data.return_routes ?? []);
+        setReturnTotal(data.return_total ?? 0);
+      }
+    } catch (e: unknown) {
+      if (controller.signal.aborted) {
+        if (timedOut) {
+          setError(SEARCH_TIMEOUT_ERROR);
+          setResults([]); setTotal(0);
+          setReturnResults([]); setReturnTotal(0);
+        } else if (abortRef.current === controller) {
+          // P32 — o usuário clicou em "Cancelar busca": sem erro, só estado de cancelado.
+          setCanceled(true);
+        }
+        // Pedido preempito por busca nova não muda nada (o novo fetch rege a UI).
+      } else {
+        setError(e instanceof Error ? e.message : 'Erro de conexão com a API');
+        setResults([]); setTotal(0);
+        setReturnResults([]); setReturnTotal(0);
+      }
+    } finally {
+      // Só o pedido mais recente (não preempto) limpa estado/loading.
+      const isCurrent = abortRef.current === controller;
+      window.clearTimeout(timeoutId);
+      if (timeoutRef.current === timeoutId) timeoutRef.current = null;
+      if (isCurrent) {
+        abortRef.current = null;
+        setLoading(false);
+      }
+    }
   };
 
   const handleSearch = () => {
     if (!origin || !destination) { setError('Por favor, preencha origem e destino.'); return; }
     setPage(1); setHasSearched(true); fetchTrips(1, sort, companyFilter);
   };
-  const onKey = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); handleSearch(); } };
+  const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => { if (e.key === 'Enter') { e.preventDefault(); handleSearch(); } };
 
-  const hasResults = !loading && results.length > 0;
-  const isEmpty = !loading && results.length === 0 && hasSearched;
-  const isIdle = !loading && results.length === 0 && !hasSearched;
+  const hasResults = !loading && !error && results.length > 0;
+  const isEmpty = !loading && !error && results.length === 0 && hasSearched;
+  const isIdle = !loading && !error && results.length === 0 && !hasSearched;
+  const showReturnSection = Boolean(returnDate) && (loading || hasSearched);
+
+  const returnDateLabel = returnDate
+    ? new Date(`${returnDate}T00:00:00`).toLocaleDateString('pt-BR')
+    : '';
 
   return (
     <div className="min-h-screen antialiased relative overflow-x-hidden transition-colors duration-500"
-      style={{ background: 'var(--bg)', color: 'var(--ink)', fontFamily: "'Poppins', ui-sans-serif, system-ui, sans-serif" }}>
+      style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
 
       {/* ── AMBIENT ── */}
       <div className="fixed inset-0 pointer-events-none z-0">
@@ -302,23 +387,8 @@ export default function Home() {
             <span className="font-light italic" style={{ color: 'var(--muted)' }}>começa aqui.</span>
           </h1>
           <p className="mt-5 text-[17px] max-w-md leading-relaxed font-light" style={{ color: 'var(--ink-3)' }}>
-            Compare passagens de 60+ empresas em segundos. Menos ruído, mais viajem.
+            Compare passagens de diversas empresas em segundos. Menos ruído, mais viajem.
           </p>
-        </div>
-
-        {/* ── LIVE ACTIVITY ── */}
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 mb-6 animate-[fadeUp_.7s_ease-out_.12s_both]">
-          <span className="flex items-center gap-2 text-[16px] font-medium" style={{ color: 'var(--ink-3)' }}>
-            <Users s={15} /> 247 pessoas buscando
-          </span>
-          <span className="w-1 h-1 rounded-full" style={{ background: 'var(--line-2)' }} />
-          <span className="flex items-center gap-2 text-[16px] font-medium" style={{ color: 'var(--ink-3)' }}>
-            <Star s={15} /> 4.8 avaliação
-          </span>
-          <span className="w-1 h-1 rounded-full" style={{ background: 'var(--line-2)' }} />
-          <span className="flex items-center gap-2 text-[16px] font-medium" style={{ color: 'var(--ink-3)' }}>
-            <Globe s={15} /> 60+ empresas
-          </span>
         </div>
 
         {/* ── SEARCH CARD ── */}
@@ -335,10 +405,10 @@ export default function Home() {
                   <Sparkles s={16} />
                   <span className="text-[16px] tracking-[0.18em] uppercase font-medium" style={{ color: 'var(--muted)' }}>Planejar viagem</span>
                 </div>
-                <button type="button" onClick={toggleRoundTrip} className="group flex items-center gap-3">
+                <button type="button" role="switch" aria-checked={roundTrip} onClick={toggleRoundTrip} className="group flex items-center gap-3">
                   <span className="text-[16px] tracking-[0.12em] uppercase font-medium transition-colors"
                     style={{ color: roundTrip ? 'var(--ink)' : 'var(--muted)' }}>Ida & volta</span>
-                  <div className="relative w-12 h-[26px] rounded-full transition-colors duration-300"
+                  <div aria-hidden className="relative w-12 h-[26px] rounded-full transition-colors duration-300"
                     style={{ background: roundTrip ? 'var(--btn-bg)' : 'var(--line)' }}>
                     <div className="absolute top-[3px] w-5 h-5 rounded-full transition-all duration-300"
                       style={{ left: roundTrip ? '25px' : '3px', background: roundTrip ? 'var(--gold)' : 'var(--surface)' }} />
@@ -349,10 +419,9 @@ export default function Home() {
               <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-3 items-center mb-4">
                 <CityInput label="Origem" value={origin} onChange={(v: string) => setOrigin(v)} placeholder="Ex: São Paulo" icon={<MapPinFill />} />
                 <button type="button" onClick={swapCities} aria-label="Inverter origem e destino"
-                  className="w-12 h-12 mx-auto md:mx-0 rounded-full grid place-items-center transition-all duration-500 ease-[cubic-bezier(.16,1,.3,1)] hover:rotate-180"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                  onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--btn-bg)'; e.currentTarget.style.color = 'var(--gold)'; e.currentTarget.style.borderColor = 'var(--btn-bg)'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--surface-2)'; e.currentTarget.style.color = 'var(--ink)'; e.currentTarget.style.borderColor = 'var(--line)'; }}>
+                  className="w-12 h-12 mx-auto md:mx-0 rounded-full grid place-items-center transition-all duration-500 ease-[cubic-bezier(.16,1,.3,1)] hover:rotate-180
+                    bg-[var(--surface-2)] border border-[var(--line)] text-[var(--ink)]
+                    hover:bg-[var(--btn-bg)] hover:border-[var(--btn-bg)] hover:text-[var(--gold)]">
                   <Swap s={18} />
                 </button>
                 <CityInput label="Destino" value={destination} onChange={(v: string) => setDestination(v)} placeholder="Ex: Curitiba" icon={<MapPin />} />
@@ -391,13 +460,24 @@ export default function Home() {
                   <Kbd s={12} /> ⏎
                 </span>
               </MagneticButton>
+
+              {/* P32 — cancelamento explícito enquanto a busca roda (até 5 min) */}
+              {loading && (
+                <button type="button" onClick={cancelSearch}
+                  className="mt-4 w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-[15px] font-medium transition-colors
+                    bg-[var(--surface-2)] border border-[var(--line)] text-[var(--ink)]
+                    hover:border-[var(--gold-border)] hover:text-[var(--gold)]">
+                  <XMark s={14} />
+                  Cancelar busca
+                </button>
+              )}
             </div>
           </div>
         </div>
 
         {/* ── ERROR ── */}
         {error && (
-          <div className="mt-5 rounded-2xl p-5 flex items-start gap-3 animate-[fadeUp_.4s]"
+          <div role="alert" className="mt-5 rounded-2xl p-5 flex items-start gap-3 animate-[fadeUp_.4s]"
             style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger)' }}>
             <div className="w-9 h-9 rounded-full grid place-items-center shrink-0"
               style={{ background: 'var(--danger)', color: 'var(--surface)' }}>
@@ -438,8 +518,7 @@ export default function Home() {
 
                   <div className="flex items-center gap-2 flex-wrap">
                     <div className="relative">
-                      <SortAZ s={15} />
-                      <select value={sort}
+                      <select value={sort} aria-label="Ordenar resultados"
                         onChange={(e) => { setSort(e.target.value); setPage(1); fetchTrips(1, e.target.value, companyFilter); }}
                         className="appearance-none pl-9 pr-9 py-2.5 rounded-xl text-[16px] font-medium cursor-pointer transition-colors focus:outline-none"
                         style={{ background: 'var(--surface)', border: '1px solid var(--line)', color: 'var(--ink)' }}>
@@ -454,7 +533,7 @@ export default function Home() {
                       <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted)' }}><ChevronD s={14} /></span>
                     </div>
                     <div className="relative">
-                      <select value={companyFilter}
+                      <select value={companyFilter} aria-label="Filtrar por empresa"
                         onChange={(e) => { setCompanyFilter(e.target.value); setPage(1); fetchTrips(1, sort, e.target.value); }}
                         className="appearance-none pl-9 pr-9 py-2.5 rounded-xl text-[16px] font-medium cursor-pointer transition-colors focus:outline-none"
                         style={{ background: 'var(--surface)', border: '1px solid var(--line)', color: 'var(--ink)' }}>
@@ -477,7 +556,7 @@ export default function Home() {
 
               <div className="space-y-3">
                 {results.map((route, idx) => (
-                  <Spotlight key={`${route.booking_url}-${route.price_brl}-${idx}`} delay={Math.min(idx * 55, 380)}>
+                  <Spotlight key={routeKey(route)} delay={Math.min(idx * 55, 380)}>
                     <ResultCard trip={route} />
                   </Spotlight>
                 ))}
@@ -508,6 +587,76 @@ export default function Home() {
           )}
         </div>
 
+        {/* ── P06 — SEÇÃO VOLTA (reusa ResultCard; loading/vazio/erro próprios) ── */}
+        {showReturnSection && (
+          <section aria-labelledby="secao-volta" className="mt-16">
+            <div className="flex items-center gap-3 mb-7 animate-[fadeUp_.6s] flex-wrap">
+              <div className="flex items-center gap-2.5">
+                <span className="w-2 h-2 rounded-full" style={{ background: 'var(--gold)' }} />
+                <h2 id="secao-volta" className="text-[16px] tracking-[0.18em] uppercase font-medium" style={{ color: 'var(--muted)' }}>
+                  Volta
+                </h2>
+              </div>
+              <p className="text-[16px] flex items-center gap-2 flex-wrap" style={{ color: 'var(--ink-3)' }}>
+                <span className="flex items-center gap-1.5"><MapPinFill s={14} /> {destination}</span>
+                <ArrowR s={13} />
+                <span className="flex items-center gap-1.5"><MapPin s={14} /> {origin}</span>
+                <span className="opacity-40">·</span>
+                <span className="flex items-center gap-1.5"><Calendar s={14} /> {returnDateLabel}</span>
+              </p>
+            </div>
+
+            {error ? (
+              <div role="alert" className="rounded-2xl p-5 flex items-start gap-3"
+                style={{ background: 'var(--danger-bg)', border: '1px solid var(--danger)' }}>
+                <Alert s={16} />
+                <div>
+                  <p className="text-[16px] font-medium" style={{ color: 'var(--danger)' }}>
+                    {error === SEARCH_TIMEOUT_ERROR ? 'A busca da volta levou mais de 5 minutos' : 'Não foi possível buscar a volta'}
+                  </p>
+                  <p className="text-[16px] mt-0.5 opacity-80" style={{ color: 'var(--danger)' }}>{error}</p>
+                </div>
+              </div>
+            ) : loading ? (
+              <div className="space-y-3" aria-busy="true" aria-label="Buscando rotas de volta">
+                {[0, 1].map((i) => (
+                  <div key={i} className="rounded-2xl overflow-hidden"
+                    style={{ background: 'var(--surface)', border: '1px solid var(--line)' }}>
+                    <SkeletonCard />
+                  </div>
+                ))}
+              </div>
+            ) : returnResults.length > 0 ? (
+              <>
+                <p className="text-[16px] mb-5 flex items-center gap-2" style={{ color: 'var(--ink-3)' }}>
+                  <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{returnTotal}</span>
+                  {returnTotal === 1 ? 'rota de volta encontrada' : 'rotas de volta encontradas'}
+                </p>
+                <div className="space-y-3">
+                  {returnResults.map((route, idx) => (
+                    <Spotlight key={routeKey(route)} delay={Math.min(idx * 55, 380)}>
+                      <ResultCard trip={route} />
+                    </Spotlight>
+                  ))}
+                </div>
+              </>
+            ) : canceled ? (
+              <div className="rounded-2xl p-8 text-center" style={{ background: 'var(--surface)', border: '1px solid var(--line)' }}>
+                <p className="text-[16px]" style={{ color: 'var(--ink-3)' }}>Busca cancelada — a volta não foi pesquisada.</p>
+              </div>
+            ) : (
+              <div className="rounded-2xl p-8 text-center" style={{ background: 'var(--surface)', border: '1px solid var(--line)' }}>
+                <p className="text-[16px] font-medium mb-1" style={{ color: 'var(--ink)' }}>Nenhuma rota de volta encontrada</p>
+                <p className="text-[16px]" style={{ color: 'var(--ink-3)' }}>
+                  Não encontramos passagens de <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{destination}</span> para{' '}
+                  <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{origin}</span> em{' '}
+                  <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{returnDateLabel}</span>.
+                </p>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* ── LOADING ── */}
         {loading && (
           <div className="mt-12">
@@ -526,7 +675,7 @@ export default function Home() {
           </div>
         )}
 
-        {/* ── EMPTY: NO RESULTS ── */}
+        {/* ── EMPTY: NO RESULTS / CANCELADO ── */}
         {isEmpty && (
           <div className="mt-12 animate-[fadeUp_.6s]">
             <div className="rounded-[26px] p-10 md:p-14 text-center"
@@ -535,20 +684,32 @@ export default function Home() {
                 style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--gold)' }}>
                 <Bus s={28} />
               </div>
-              <p className="text-[16px] tracking-[0.2em] uppercase font-medium mb-3" style={{ color: 'var(--muted)' }}>Sem resultados</p>
+              <p className="text-[16px] tracking-[0.2em] uppercase font-medium mb-3" style={{ color: 'var(--muted)' }}>
+                {canceled ? 'Busca cancelada' : 'Sem resultados'}
+              </p>
               <h3 className="text-[1.8rem] md:text-[2.2rem] font-semibold tracking-[-0.03em] leading-tight">
-                Nada por aqui <span className="font-light italic" style={{ color: 'var(--muted)' }}>— ainda</span>.
+                {canceled ? (
+                  <>Nada foi concluído <span className="font-light italic" style={{ color: 'var(--muted)' }}>por enquanto</span>.</>
+                ) : (
+                  <>Nada por aqui <span className="font-light italic" style={{ color: 'var(--muted)' }}>— ainda</span>.</>
+                )}
               </h3>
               <p className="text-[16px] mt-4 max-w-md mx-auto leading-relaxed" style={{ color: 'var(--ink-3)' }}>
-                Não encontramos rotas de <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{origin}</span> para{' '}
-                <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{destination}</span> em{' '}
-                <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{new Date(departureDate + 'T00:00:00').toLocaleDateString('pt-BR')}</span>.
+                {canceled ? (
+                  'Você cancelou a busca antes do fim. Pode tentar de novo quando quiser.'
+                ) : (
+                  <>
+                    Não encontramos rotas de <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{origin}</span> para{' '}
+                    <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{destination}</span> em{' '}
+                    <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{new Date(departureDate + 'T00:00:00').toLocaleDateString('pt-BR')}</span>.
+                  </>
+                )}
               </p>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 mt-8">
                 <button onClick={() => { setPage(1); fetchTrips(1, sort, companyFilter); }}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-[16px] font-medium transition-all"
                   style={{ background: 'var(--btn-bg)', color: 'var(--btn-text)' }}>
-                  <Refresh s={15} /> Tentar novamente
+                  <Refresh s={15} /> {canceled ? 'Tentar de novo' : 'Tentar novamente'}
                 </button>
                 <button onClick={() => {
                   setOrigin(''); setDestination('');
@@ -579,12 +740,12 @@ export default function Home() {
               {[
                 { n: '01', icon: <Route s={22} />, title: 'Escolha as cidades', desc: 'Informe a origem e o destino da sua viagem.', hint: <MapPinFill s={12} /> },
                 { n: '02', icon: <Calendar s={22} />, title: 'Selecione as datas', desc: 'Ida simples ou ida e volta — você decide.', hint: <Clock s={12} /> },
-                { n: '03', icon: <Wallet s={22} />, title: 'Compare e viaje', desc: 'Veja as melhores ofertas de 60+ empresas.', hint: <Coins s={12} /> },
+                { n: '03', icon: <Wallet s={22} />, title: 'Compare e viaje', desc: 'Veja as melhores ofertas das principais empresas.', hint: <Coins s={12} /> },
               ].map((s, i) => (
-                <div key={s.n} className="group relative rounded-2xl p-6 transition-all duration-400"
-                  style={{ background: 'var(--surface)', border: '1px solid var(--line)', animationDelay: `${i * 90 + 200}ms` }}
-                  onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--gold-border)'; e.currentTarget.style.boxShadow = 'var(--shadow-hover)'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--line)'; e.currentTarget.style.boxShadow = 'none'; }}>
+                <div key={s.n} className="group relative rounded-2xl p-6 transition-all duration-400
+                  bg-[var(--surface)] border border-[var(--line)]
+                  group-hover:border-[var(--gold-border)] group-hover:[box-shadow:var(--shadow-hover)]"
+                  style={{ animationDelay: `${i * 90 + 200}ms` }}>
                   <div className="flex items-start justify-between mb-5">
                     <div className="w-11 h-11 rounded-xl grid place-items-center transition-all duration-400"
                       style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--gold)' }}>

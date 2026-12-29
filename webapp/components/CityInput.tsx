@@ -3,7 +3,8 @@
  * Suporta correspondência exata, substring, sinônimos e fuzzy matching
  * com tolerância a erros de digitação e navegação por teclado
  */
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useId } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 interface CitySuggestion {
@@ -18,7 +19,7 @@ interface CityInputProps {
   value: string;
   onChange: (value: string, city?: CitySuggestion) => void;
   placeholder?: string;
-  icon?: React.ReactNode;
+  icon?: ReactNode;
   debounceMs?: number;
 }
 
@@ -36,7 +37,7 @@ export function CityInput({
   label,
   value,
   onChange,
-  placeholder = '输入城市名...',
+  placeholder = 'Digite o nome da cidade...',
   icon,
   debounceMs = 200,
 }: CityInputProps) {
@@ -46,6 +47,10 @@ export function CityInput({
   const [portalRect, setPortalRect] = useState<DOMRect | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const inputId = useId();
+  const listboxId = `${inputId}-sugestoes`;
+  const activeDescendantId =
+    isOpen && highlightedIndex >= 0 ? `${listboxId}-opcao-${highlightedIndex}` : undefined;
 
   const debouncedValue = useDebounce(value, debounceMs);
 
@@ -105,7 +110,7 @@ export function CityInput({
   );
 
   const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLInputElement>) => {
+    (e: KeyboardEvent<HTMLInputElement>) => {
       if (!isOpen) return;
 
       if (e.key === 'ArrowDown') {
@@ -164,20 +169,27 @@ export function CityInput({
 
   return (
     <div className="flex flex-col gap-2 w-full" ref={containerRef}>
-      <label className="text-sm font-medium text-slate-600 ml-1">{label}</label>
+      <label htmlFor={inputId} className="text-sm font-medium text-slate-600 ml-1">{label}</label>
       <div className="relative flex items-center">
-        {icon && <div className="absolute left-3.5 text-slate-400 z-10">{icon}</div>}
+        {icon && <div className="absolute left-3.5 text-slate-400 z-10" aria-hidden>{icon}</div>}
         <input
           ref={inputRef}
           type="text"
+          id={inputId}
           value={value}
           onChange={(e) => {
             onChange(e.target.value);
             setHighlightedIndex(-1);
           }}
-          onFocus={() => suggestions.length > 0 && setIsOpen(true)}
+          onFocus={() => { if (suggestions.length > 0) setIsOpen(true); }}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
+          role="combobox"
+          aria-expanded={isOpen}
+          aria-controls={listboxId}
+          aria-activedescendant={activeDescendantId}
+          aria-autocomplete="list"
+          autoComplete="off"
           className="w-full border border-slate-200 rounded-xl py-3 pl-11 pr-4 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all bg-white text-slate-900 placeholder:text-slate-400 shadow-sm"
         />
       </div>
@@ -196,26 +208,34 @@ export function CityInput({
         >
           <div className="max-h-64 overflow-y-auto">
             {suggestions.length > 0 ? (
-              suggestions.map((suggestion, index) => (
-                <button
-                  key={`${suggestion.name}-${suggestion.state}`}
-                  onClick={() => handleSelect(suggestion)}
-                  onMouseEnter={() => setHighlightedIndex(index)}
-                  className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${
-                    index === highlightedIndex
-                      ? 'bg-indigo-50'
-                      : 'hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="flex flex-col">
-                    <span className="font-medium text-slate-900">{suggestion.name}</span>
-                    <span className="text-xs text-slate-500">{suggestion.state}</span>
-                  </div>
-                  <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getMethodColor(suggestion.method)}`}>
-                    {getMethodLabel(suggestion.method)}
-                  </span>
-                </button>
-              ))
+              <ul role="listbox" id={listboxId} aria-label={`${label}: sugestões`} className="m-0 p-0 list-none">
+                {suggestions.map((suggestion, index) => (
+                  <li
+                    key={`${suggestion.name}-${suggestion.state}`}
+                    role="option"
+                    id={`${listboxId}-opcao-${index}`}
+                    aria-selected={index === highlightedIndex}
+                  >
+                    <button
+                      onClick={() => handleSelect(suggestion)}
+                      onMouseEnter={() => setHighlightedIndex(index)}
+                      className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${
+                        index === highlightedIndex
+                          ? 'bg-indigo-50'
+                          : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex flex-col">
+                        <span className="font-medium text-slate-900">{suggestion.name}</span>
+                        <span className="text-xs text-slate-500">{suggestion.state}</span>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getMethodColor(suggestion.method)}`}>
+                        {getMethodLabel(suggestion.method)}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
             ) : (
               <div className="px-4 py-3 text-sm text-slate-500">
                 Nenhuma cidade encontrada, tente outra ortografia

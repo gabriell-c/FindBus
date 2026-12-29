@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { FC } from 'react';
 
 interface DateGridProps {
   onDateSelect: (date: string) => void;

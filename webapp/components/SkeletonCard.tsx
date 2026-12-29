@@ -3,7 +3,7 @@
  * Substitui o indicador de carregamento genérico por cards skeleton
  * no formato dos ResultCards.
  */
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 const SKELETON_STEPS = 3
 
