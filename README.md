@@ -125,9 +125,9 @@ findbus/
 ├── data/
 │   ├── cidades_brazil.json   # base de cidades com slugs
 │   ├── stealth_state/        # estado do stealth (gerado, não versionado)
-│   ├── rotation_events.jsonl # histórico de rotações (gerado)
+│   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
-└── tests/                    # 125 testes (unit + integração, 4 marcados `integration` p/ rede)
+└── tests/                    # 132 testes rápidos + 4 marcados `integration` (rede real)
 ```
 
 ---
@@ -223,6 +223,20 @@ não-bloqueante) deixa o pool quente e a busca sai rápida.
 | `coffee_break_every` | 8 | buscas por rajada antes da pausa |
 | `coffee_break_min/max_minutes` | 2 / 5 | duração aleatória da pausa de café |
 
+### Avisos e riscos (leia antes de usar)
+
+FindBus é um **projeto pessoal local-first** — os riscos abaixo são do usuário:
+
+- **ToS das operadoras**: os sites-alvo (ClickBus, Buser, FlixBus e demais) proíbem
+  automatização/scraping em seus termos de uso. Use com moderação e por sua conta
+  e risco; não transforme o fluxo em produto comercial.
+- **Proxies públicos não autenticados**: as saídas do pool vêm de listas públicas
+  de proxies abertos. **O seu IP de origem é visível para o relé**, que pode
+  registrá-lo e usá-lo livremente — não encaminhe dados sensíveis por esse caminho.
+- **Risco de bloqueio do IP residencial**: sem saída limpa no pool, a busca sai
+  pelo IP direto da sua máquina (`direct_ip_fallback`). As operadoras podem
+  **bloquear esse IP**, afetando inclusive seu uso normal dos sites.
+
 ---
 
 ## Requisitos
@@ -253,9 +267,13 @@ python -m venv .venv
 source .venv/bin/activate
 
 # dependências (pyproject.toml é a fonte da verdade; uv.lock trava as versões)
-uv sync                      # recomendado
-# ou:
-pip install -e ".[dev]"
+# o extra `backend` traz fastapi, uvicorn, requests e beautifulsoup4
+# (API FastAPI + import na coleta de testes)
+uv sync --extra backend      # recomendado
+# suíte de desenvolvimento/testes:
+uv sync --extra dev
+# equivalente via pip:
+pip install -e ".[dev,backend]"
 ```
 
 ### 3. Browsers
@@ -319,13 +337,15 @@ cd webapp && npm run dev                          # terminal 2
 
 ## Testes
 
-O projeto possui **125 testes** (exceto E2E), em dois níveis:
+O projeto possui **132 testes rápidos + 4 de integração** (rede real), em dois níveis:
 
 **Suíte rápida** (~9s, roda sempre — mocks e lógica pura):
 
 ```bash
-python -m pytest tests/ -q
+python -m pytest tests/ -q \
+  --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py
 # o addopts do pyproject já exclui os testes de rede real automaticamente
+# (os scripts E2E exigem servidores locais — iguais ao job `fast` do CI)
 ```
 
 **Suíte de integração** (rede real — browser + orquestrador + pool de saídas; roda no CI diário):
@@ -345,7 +365,10 @@ e 3 buscas reais do `test_flixbus_scraper.py`. O restante cobre:
 **Lint:** `ruff check src/ tests/` (config em `pyproject.toml`, `select = E,F,I,UP,B`). O
 CI (job `fast`) roda a suíte rápida + ruff.
 
-> E2E (`tests/test_e2e*.py`) abre navegador real — roda só no CI diário.
+> E2E (`tests/test_e2e*.py`) é manual: abre navegador real (ou `TestClient`) contra
+> a webapp + API rodando localmente — **não faz parte da suíte do CI** (não tem
+> marker `integration`, e o job `e2e` do CI diário está desabilitado de propósito;
+> veja `docs/ci.md`).
 
 ---
 

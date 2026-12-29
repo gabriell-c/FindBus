@@ -1,3 +1,12 @@
+> **[OBSOLETO — arquivado em 2026-12-28]** Plano válido em 2026-09-20. As fases
+> descritas foram concluídas e o estado real mudou: a base tem **5.570 cidades**
+> (não 118), `max_route_deviation_factor` já está em **2.0** no
+> `config/default_settings.yaml` (não "a mudar"), os 4 scrapers novos
+> (QueroPassagem, DeOnibus, Buson, BlaBlaCar) estão prontos e testados, e
+> `backend/synthetic_generator.py` não existe mais. Mantido apenas para
+> histórico de decisão. Estado atual: `README.md` (seções "Progresso atual" e
+> "Arquitetura").
+
 # Expansion Plan: FindBus — Full Scale
 
 **Date**: 2026-09-20
