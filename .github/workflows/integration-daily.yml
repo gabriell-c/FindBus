@@ -57,7 +57,7 @@ jobs:
         with:
           version: "0.12.x"
           python-version: "3.13"
-          cache: true
+          enable-cache: true
 
       - name: Install locked environment (project + dev + backend extras)
         run: uv sync --locked --extra dev --extra backend
@@ -110,7 +110,7 @@ jobs:
         with:
           version: "0.12.x"
           python-version: "3.13"
-          cache: true
+          enable-cache: true
 
       - name: Install locked environment (project + dev + backend extras)
         run: uv sync --locked --extra dev --extra backend
