@@ -8,6 +8,8 @@ usa por padrão) trechos de ônibus sintéticos, determinísticos e cobertos por
 TTL, para as rotas/datas que ``tests/test_e2e_browser.py`` exerce:
 
 * ``São Paulo -> Curitiba`` e ``São Paulo -> Rio de Janeiro``
+* As pernas de VOLTA (``Curitiba -> São Paulo`` e ``Rio de Janeiro -> São
+  Paulo``) nas mesmas datas — o fluxo ida & volta (P06) também fica offline
 * data de HOJE (o front usa ``new Date()`` como default de partida e o teste
   não toca na grade de datas) + AMANHÃ (se a execução do CI estourar a
   meia-noite UTC, o browser passa a buscar a data seguinte — o seed cobre)
@@ -57,11 +59,16 @@ from src.scrapers import (
     QueroPassagemScraper,
 )
 
-# Rotas buscadas pelo teste browser (tests/test_e2e_browser.py): origem/destino
-# preenchidos via JS, data = default do front ("hoje").
+# Rotas buscadas pelo e2e browser (tests/test_e2e_browser.py + fluxo de ida &
+# volta P06 no webapp): origem/destino preenchidos via JS, data = default do
+# front ("hoje"). As pernas de volta (rota invertida) mantêm a busca de
+# return_date 100% offline.
 E2E_ROUTES: tuple[tuple[str, str], ...] = (
     ("São Paulo", "Curitiba"),
     ("São Paulo", "Rio de Janeiro"),
+    # Pernas de VOLTA (return_date do fluxo ida & volta):
+    ("Curitiba", "São Paulo"),
+    ("Rio de Janeiro", "São Paulo"),
 )
 
 # 3 trechos diretos por provider, por rota (21 no total por rota — o
