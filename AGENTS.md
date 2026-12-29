@@ -40,10 +40,10 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 ## Plano de Expansão (Fases)
 1. ✅ Fase 1: Expandir DB de cidades — **concluído** (`data/cidades_brazil.json` tem 5.570 cidades)
 2. ✅ Fase 2: Melhorias no routing — **concluído** (BBOX pré-filtrado + desvio de rota em `distance.py`)
-3. Fase 3: Remover fallback sintético
+3. ✅ Fase 3: Remover fallback sintético — **concluído** (onda de 2026-12-28, commit 18cdc23: fluxo interativo do `src/main.py` removido; sem mocks nos resultados)
 4. Fase 4a: Scraper QueroPassagem, DeOnibus
 5. Fase 4b: Hydra Scraper (Buson, BlaBlaCar)
-6. ✅ Fase 5: Atualizar testes — **concluído** (125 testes + marker `integration` + ruff)
+6. ✅ Fase 5: Atualizar testes — **concluído** (145 testes rápidos + 4 marcados `integration` + ruff)
 
 **Adicionados nesta onda:**
 - Operação do stealth: `doctor`, `prewarm`, `audit` (JSONL)
@@ -59,7 +59,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - Testes core: `test_graph.py`, `test_cache.py`, `test_scraper_cache_integration.py`
 - Testes anti-detecção: `test_stealth_system.py` (pool, identidades, pacer diário, prewarm, auditoria, doctor, captcha)
 - Testes de scrapers: `test_clickbus_scraper.py`, `test_buser_scraper.py`, `test_flixbus_scraper.py`
-- **Total: 132 testes rápidos + 4 marcados `integration` (rede real)**
+- **Total: 145 testes rápidos + 4 marcados `integration` (rede real)**
   - Rápida: `python -m pytest tests/ -q` (o `addopts` do pyproject já exclui `integration`)
   - Integração (CI): `python -m pytest tests/ -m integration -v`
 - **Lint**: `python -m ruff check src/ tests/` (config em `pyproject.toml`)

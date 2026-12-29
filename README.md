@@ -127,7 +127,7 @@ findbus/
 │   ├── stealth_state/        # estado do stealth (gerado, não versionado)
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
-└── tests/                    # 132 testes rápidos + 4 marcados `integration` (rede real)
+└── tests/                    # 145 testes rápidos + 4 marcados `integration` (rede real)
 ```
 
 ---
@@ -337,7 +337,7 @@ cd webapp && npm run dev                          # terminal 2
 
 ## Testes
 
-O projeto possui **132 testes rápidos + 4 de integração** (rede real), em dois níveis:
+O projeto possui **145 testes rápidos + 4 de integração** (rede real), em dois níveis:
 
 **Suíte rápida** (~9s, roda sempre — mocks e lógica pura):
 
