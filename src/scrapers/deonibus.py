@@ -11,6 +11,8 @@ from camoufox.sync_api import Camoufox
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
 from src.scrapers.utils.slugify import slugify_city
+from src.scrapers.stealth.block_detector import detect_challenge
+from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 from src.config import settings
 
 log = logging.getLogger(__name__)
@@ -127,42 +129,94 @@ class DeOnibusScraper(BaseScraper):
     def _build_search_url(self, origin: City, destination: City, travel_date: date) -> str:
         return build_deonibus_url(origin, destination, travel_date)
 
-    def _fetch_html(self, url: str) -> str:
-        """Camoufox sync para buscar HTML.
+    def _scrape_camoufox(
+        self, session: SearchSession, origin: City, destination: City,
+        travel_date: date, url: str,
+    ) -> tuple:
+        """Passada Camoufox pela saída do par. Retorna (trechos, sinais).
 
-        Usa o idiom ``with Camoufox(...) as browser:`` — obrigatório: só o
+        O idiom ``fox.start()`` + ``fox.__exit__()`` é obrigatório: só o
         ``__exit__`` para o driver sync do Playwright. O padrão antigo
-        (``fox.start()`` + ``browser.close()``) vazava o event loop na thread
+        (``with Camoufox(...) as browser:``) vazava o event loop na thread
         reutilizável do backend e quebrava toda Camoufox seguinte no processo
         com "Sync API inside the asyncio loop" (camoufox#82).
         """
-        with Camoufox(headless=True) as browser:
-            page = browser.new_context().new_page()
+        signals = {"http_error": False, "challenge": False, "timeout": False, "zero_results": True}
+        launch_opts: dict = {"headless": not settings.stealth.headed}
+        if session.proxy_url:
+            launch_opts["proxy"] = {"server": session.proxy_url}
+        fox = Camoufox(**launch_opts)
+        fox.start()
+        browser = fox.browser
+
+        # Locale/timezone/viewport do contexto vêm da identidade (coerência com o
+        # par da saída); sem identidade, o contexto padrão do Camoufox vale.
+        context_kwargs: dict = {}
+        if session.identity is not None:
+            ident = session.identity
+            context_kwargs = {
+                "locale": ident.locale,
+                "timezone_id": ident.timezone,
+                "viewport": {"width": ident.viewport_width, "height": ident.viewport_height},
+                "extra_http_headers": {"Accept-Language": ", ".join(ident.languages)},
+            }
+        context = browser.new_context(**context_kwargs)
+        page = context.new_page()
+
+        try:
             try:
-                page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                try:
-                    page.wait_for_selector(_TRIP_SELECTOR, timeout=40000)
-                except Exception as e:
-                    log.warning(f"DeOnibus: cards não apareceram em {url}: {e}")
-                page.wait_for_timeout(2000)
-                return page.content()
-            finally:
-                page.close()
+                resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                signals["http_error"] = resp is not None and resp.status >= 400
+            except Exception as e:
+                signals["timeout"] = True
+                log.debug(f"DeOnibus: {url} não carregou ({type(e).__name__}: {e})")
+            try:
+                page.wait_for_selector(_TRIP_SELECTOR, timeout=40000)
+            except Exception as e:
+                log.warning(f"DeOnibus: cards não apareceram em {url}: {e}")
+            page.wait_for_timeout(2000)
+            html = page.content()
+            signals["challenge"] = detect_challenge(html)
+
+            trips = parse_deonibus_html(html, origin, destination, travel_date)
+            log.info(f"DeOnibus: {len(trips)} trechos extraídos via {session.exit_key}")
+            if trips:
+                signals["zero_results"] = False
+            return trips, signals
+        finally:
+            page.close()
+            context.close()
+            fox.__exit__(None, None, None)
 
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
-        """Executado em thread separada."""
+        """Executado em thread separada — Camoufox sync + par (saída, identidade)
+        via orquestrador."""
         url = self._build_search_url(origin, destination, travel_date)
         log.info(f"DeOnibus: acessando {url}")
 
+        session = orchestrator.begin_search(self.source_name)
         try:
-            html = self._fetch_html(url)
+            trips, signals = self._scrape_camoufox(session, origin, destination, travel_date, url)
+            if trips:
+                session.report(**signals)
+                return trips
+
+            # Saída do par falhou (proxy grátis é instável): retry por IP direto
+            if session.exit_key != "direct":
+                retry = orchestrator.retry_direct(self.source_name)
+                if retry is not None:
+                    retry_trips, retry_signals = self._scrape_camoufox(retry, origin, destination, travel_date, url)
+                    if retry_trips:
+                        retry.report(**retry_signals)
+                        return retry_trips
+                    retry.report(**retry_signals)
+
+            session.report(**signals)
+            return trips
         except Exception as e:
             log.error(f"DeOnibus: erro Camoufox: {e}")
+            session.report(timeout=True, zero_results=True)
             return []
-
-        trips = parse_deonibus_html(html, origin, destination, travel_date)
-        log.info(f"DeOnibus: {len(trips)} trechos extraídos de {origin.name} -> {destination.name}")
-        return trips
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""

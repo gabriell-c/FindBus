@@ -14,6 +14,29 @@ from src.scrapers.deonibus import (
     build_deonibus_url,
     parse_deonibus_html,
 )
+from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
+
+
+class _FakeSession:
+    """Sessão sem rede: saída direta, report no-op."""
+    exit_key = "direct"
+    proxy_url = None
+    identity = None
+
+    @property
+    def proxies(self):
+        return None
+
+    def report(self, **kwargs):
+        pass
+
+
+def _patch_orchestrator():
+    """Desativa o orquestrador real (rede/pacing) nos testes de browser."""
+    return [
+        patch.object(_stealth_orch, "begin_search", return_value=_FakeSession()),
+        patch.object(_stealth_orch, "retry_direct", return_value=None),
+    ]
 
 
 SAMPLE_CARD_HTML = """
@@ -98,46 +121,71 @@ class TestDeOnibusScraper(unittest.TestCase):
         self.assertEqual(trips, [])
 
     def test_fetch_failure_returns_empty(self):
-        with patch.object(self.scraper, "_fetch_html", side_effect=RuntimeError("blocked")):
-            loop = asyncio.new_event_loop()
-            try:
-                trips = loop.run_until_complete(
-                    self.scraper._search(self.origin, self.destination, self.travel_date)
-                )
-                self.assertEqual(len(trips), 0)
-            finally:
-                loop.close()
+        patches = _patch_orchestrator()
+        for p in patches:
+            p.start()
+        try:
+            with patch.object(self.scraper, "_scrape_camoufox", side_effect=RuntimeError("blocked")):
+                loop = asyncio.new_event_loop()
+                try:
+                    trips = loop.run_until_complete(
+                        self.scraper._search(self.origin, self.destination, self.travel_date)
+                    )
+                    self.assertEqual(len(trips), 0)
+                finally:
+                    loop.close()
+        finally:
+            for p in reversed(patches):
+                p.stop()
 
     def test_search_parses_html_into_segments(self):
-        with patch.object(self.scraper, "_fetch_html", return_value=SAMPLE_CARD_HTML):
-            loop = asyncio.new_event_loop()
-            try:
-                trips = loop.run_until_complete(
-                    self.scraper._search(self.origin, self.destination, self.travel_date)
-                )
-                self.assertEqual(len(trips), 1)
-                self.assertEqual(trips[0].source, "deonibus")
-                self.assertEqual(trips[0].price_brl, 343.97)
-                self.assertEqual(trips[0].bus_company, "Princesa do Paraná")
-            finally:
-                loop.close()
+        parsed = parse_deonibus_html(SAMPLE_CARD_HTML, self.origin, self.destination, self.travel_date)
+        signals = {"http_error": False, "challenge": False, "timeout": False, "zero_results": False}
+        patches = _patch_orchestrator()
+        for p in patches:
+            p.start()
+        try:
+            with patch.object(self.scraper, "_scrape_camoufox", return_value=(parsed, signals)):
+                loop = asyncio.new_event_loop()
+                try:
+                    trips = loop.run_until_complete(
+                        self.scraper._search(self.origin, self.destination, self.travel_date)
+                    )
+                    self.assertEqual(len(trips), 1)
+                    self.assertEqual(trips[0].source, "deonibus")
+                    self.assertEqual(trips[0].price_brl, 343.97)
+                    self.assertEqual(trips[0].bus_company, "Princesa do Paraná")
+                finally:
+                    loop.close()
+        finally:
+            for p in reversed(patches):
+                p.stop()
 
     def test_booking_url_points_to_deonibus_not_foreign(self):
         """Regressão: o botão 'comprar' de um trecho DeOnibus nunca pode apontar
         para outra operadora (era o bug do 'deonibus' abrindo a ClickBus)."""
-        with patch.object(self.scraper, "_fetch_html", return_value=SAMPLE_CARD_HTML):
-            loop = asyncio.new_event_loop()
-            try:
-                trips = loop.run_until_complete(
-                    self.scraper._search(self.origin, self.destination, self.travel_date)
-                )
-                self.assertEqual(len(trips), 1)
-                url = trips[0].booking_url
-                self.assertIsNotNone(url, "trecho deonibus deve carregar booking_url")
-                self.assertIn("deonibus.com", url, f"URL deveria ser do DeOnibus, veio {url}")
-                self.assertNotIn("clickbus.com.br", url)
-            finally:
-                loop.close()
+        parsed = parse_deonibus_html(SAMPLE_CARD_HTML, self.origin, self.destination, self.travel_date)
+        signals = {"http_error": False, "challenge": False, "timeout": False, "zero_results": False}
+        patches = _patch_orchestrator()
+        for p in patches:
+            p.start()
+        try:
+            with patch.object(self.scraper, "_scrape_camoufox", return_value=(parsed, signals)):
+                loop = asyncio.new_event_loop()
+                try:
+                    trips = loop.run_until_complete(
+                        self.scraper._search(self.origin, self.destination, self.travel_date)
+                    )
+                    self.assertEqual(len(trips), 1)
+                    url = trips[0].booking_url
+                    self.assertIsNotNone(url, "trecho deonibus deve carregar booking_url")
+                    self.assertIn("deonibus.com", url, f"URL deveria ser do DeOnibus, veio {url}")
+                    self.assertNotIn("clickbus.com.br", url)
+                finally:
+                    loop.close()
+        finally:
+            for p in reversed(patches):
+                p.stop()
 
 
 if __name__ == "__main__":

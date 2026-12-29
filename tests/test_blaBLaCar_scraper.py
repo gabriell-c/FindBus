@@ -12,9 +12,33 @@ from unittest.mock import patch
 from src.core.models import City
 from src.scrapers.blablacar import (
     BlaBlaCarScraper,
+    build_blablacar_segments,
     build_blablacar_url,
     parse_blablacar_html,
 )
+from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
+
+
+class _FakeSession:
+    """Sessão sem rede: saída direta, report no-op."""
+    exit_key = "direct"
+    proxy_url = None
+    identity = None
+
+    @property
+    def proxies(self):
+        return None
+
+    def report(self, **kwargs):
+        pass
+
+
+def _patch_orchestrator():
+    """Desativa o orquestrador real (rede/pacing) nos testes de browser."""
+    return [
+        patch.object(_stealth_orch, "begin_search", return_value=_FakeSession()),
+        patch.object(_stealth_orch, "retry_direct", return_value=None),
+    ]
 
 
 def make_city(name: str, state: str) -> City:
@@ -100,15 +124,22 @@ class TestBlaBlaCarScraper(unittest.TestCase):
         self.assertEqual(helper_url, scraper_url)
 
     def test_fetch_failure_returns_empty(self):
-        with patch.object(self.scraper, "_fetch_html", side_effect=RuntimeError("blocked")):
-            loop = asyncio.new_event_loop()
-            try:
-                trips = loop.run_until_complete(
-                    self.scraper._search(self.origin, self.destination, self.travel_date)
-                )
-                self.assertEqual(len(trips), 0)
-            finally:
-                loop.close()
+        patches = _patch_orchestrator()
+        for p in patches:
+            p.start()
+        try:
+            with patch.object(self.scraper, "_scrape_camoufox", side_effect=RuntimeError("blocked")):
+                loop = asyncio.new_event_loop()
+                try:
+                    trips = loop.run_until_complete(
+                        self.scraper._search(self.origin, self.destination, self.travel_date)
+                    )
+                    self.assertEqual(len(trips), 0)
+                finally:
+                    loop.close()
+        finally:
+            for p in reversed(patches):
+                p.stop()
 
     def test_overnight_arrival_rolls_to_next_day(self):
         html = """
@@ -118,18 +149,28 @@ class TestBlaBlaCarScraper(unittest.TestCase):
             <span data-testid="e2e-tripcard-price-price-value">R$ 90,00</span>
         </article>
         """
-
-        with patch.object(self.scraper, "_fetch_html", return_value=html):
-            loop = asyncio.new_event_loop()
-            try:
-                trips = loop.run_until_complete(
-                    self.scraper._search(self.origin, self.destination, self.travel_date)
-                )
-                self.assertEqual(len(trips), 1)
-                self.assertEqual(trips[0].arrival.day, 1)
-                self.assertEqual(trips[0].arrival.month, 10)
-            finally:
-                loop.close()
+        segments = build_blablacar_segments(
+            parse_blablacar_html(html), self.origin, self.destination, self.travel_date
+        )
+        signals = {"http_error": False, "challenge": False, "timeout": False, "zero_results": False}
+        patches = _patch_orchestrator()
+        for p in patches:
+            p.start()
+        try:
+            with patch.object(self.scraper, "_scrape_camoufox", return_value=(segments, signals)):
+                loop = asyncio.new_event_loop()
+                try:
+                    trips = loop.run_until_complete(
+                        self.scraper._search(self.origin, self.destination, self.travel_date)
+                    )
+                    self.assertEqual(len(trips), 1)
+                    self.assertEqual(trips[0].arrival.day, 1)
+                    self.assertEqual(trips[0].arrival.month, 10)
+                finally:
+                    loop.close()
+        finally:
+            for p in reversed(patches):
+                p.stop()
 
     def test_search_parses_html_into_segments(self):
         html = """
@@ -140,20 +181,30 @@ class TestBlaBlaCarScraper(unittest.TestCase):
             <span data-testid="e2e-tripcard-price-price-value">R$ 120,00</span>
         </article>
         """
-
-        with patch.object(self.scraper, "_fetch_html", return_value=html):
-            loop = asyncio.new_event_loop()
-            try:
-                trips = loop.run_until_complete(
-                    self.scraper._search(self.origin, self.destination, self.travel_date)
-                )
-                self.assertEqual(len(trips), 1)
-                self.assertEqual(trips[0].bus_company, "Cometa")
-                self.assertEqual(trips[0].price_brl, 120.00)
-                self.assertEqual(trips[0].departure.strftime("%H:%M"), "06:00")
-                self.assertEqual(trips[0].arrival.strftime("%H:%M"), "14:30")
-            finally:
-                loop.close()
+        segments = build_blablacar_segments(
+            parse_blablacar_html(html), self.origin, self.destination, self.travel_date
+        )
+        signals = {"http_error": False, "challenge": False, "timeout": False, "zero_results": False}
+        patches = _patch_orchestrator()
+        for p in patches:
+            p.start()
+        try:
+            with patch.object(self.scraper, "_scrape_camoufox", return_value=(segments, signals)):
+                loop = asyncio.new_event_loop()
+                try:
+                    trips = loop.run_until_complete(
+                        self.scraper._search(self.origin, self.destination, self.travel_date)
+                    )
+                    self.assertEqual(len(trips), 1)
+                    self.assertEqual(trips[0].bus_company, "Cometa")
+                    self.assertEqual(trips[0].price_brl, 120.00)
+                    self.assertEqual(trips[0].departure.strftime("%H:%M"), "06:00")
+                    self.assertEqual(trips[0].arrival.strftime("%H:%M"), "14:30")
+                finally:
+                    loop.close()
+        finally:
+            for p in reversed(patches):
+                p.stop()
 
 
 if __name__ == "__main__":

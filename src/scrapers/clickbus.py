@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -324,8 +325,10 @@ class ClickBusScraper(BaseScraper):
                         parsed = json.loads(resp.text())
                         if isinstance(parsed, dict) and parsed.get("trips"):
                             bff_data = parsed
-                except Exception:
-                    pass
+                except Exception as e:
+                    # resposta não-JSON/ilegível: ignora a captura, o HTML segue
+                    log.debug(f"ClickBus: resposta da BFF interceptada ignorada "
+                              f"({type(e).__name__}) em {resp.url[:120]}")
 
             page.on("response", on_response)
 
@@ -342,8 +345,9 @@ class ClickBusScraper(BaseScraper):
                 try:
                     resp = page.goto(result_url, wait_until="domcontentloaded", timeout=60000)
                     signals["http_error"] = resp is not None and resp.status >= 400
-                except Exception:
+                except Exception as e:
                     signals["timeout"] = True
+                    log.debug(f"ClickBus: deep-link de fallback não carregou ({type(e).__name__}: {e})")
 
             page.wait_for_timeout(human_delay_ms())
             simulate_human_activity(page)
@@ -373,7 +377,7 @@ class ClickBusScraper(BaseScraper):
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""
-        loop = __import__('asyncio').get_event_loop()
+        loop = asyncio.get_event_loop()
         return await loop.run_in_executor(_executor, self._search_sync, origin, destination, travel_date)
 
     @staticmethod

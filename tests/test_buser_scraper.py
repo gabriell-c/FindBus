@@ -4,7 +4,7 @@ Uses sync API (run_in_executor) to avoid Windows asyncio subprocess issues.
 """
 import asyncio
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from datetime import date
 from src.core.models import City
 from src.scrapers.buser import BuserScraper
@@ -45,75 +45,6 @@ def make_city(name: str, state: str, slug: str = None) -> City:
         slug_flixbus=None,
         aliases=[],
     )
-
-
-class _AsyncContextManager:
-    """Helper to make any object behave as an async context manager."""
-    def __init__(self, value):
-        self.value = value
-
-    async def __aenter__(self):
-        return self.value
-
-    async def __aexit__(self, exc_type, exc, tb):
-        pass
-
-
-def _mock_playwright_sync(html: str = "<html><body></body></html>"):
-    """Build mock objects that mimic Playwright's sync API."""
-    mock_page = MagicMock()
-    mock_page.goto = MagicMock(return_value=None)
-    mock_page.wait_for_timeout = MagicMock(return_value=None)
-    mock_page.evaluate = MagicMock(return_value=[])
-    mock_page.query_selector = MagicMock(return_value=None)
-    mock_page.query_selector_all = MagicMock(return_value=[])
-
-    class MockLocator:
-        def __init__(self, count=0):
-            self._count = count
-        def count(self):
-            return self._count
-        def is_disabled(self):
-            return False
-        def click(self):
-            pass
-        def fill(self, *args, **kwargs):
-            pass
-        @property
-        def first(self):
-            return self
-
-    mock_page.locator = MagicMock(side_effect=lambda *args, **kwargs: MockLocator())
-    mock_page.on = MagicMock()
-
-    mock_browser = MagicMock()
-    mock_browser.new_page = MagicMock(return_value=mock_page)
-    mock_browser.close = MagicMock(return_value=None)
-
-    mock_context = MagicMock()
-    mock_context.set_extra_http_headers = MagicMock(return_value=None)
-    mock_page.context = mock_context
-
-    class MockPlaywrightManager:
-        class Chromium:
-            def __init__(self, browser):
-                self._browser = browser
-            def launch(self, **kwargs):
-                return self._browser
-
-        def __init__(self, browser):
-            self._browser = browser
-            self.chromium = self.Chromium(browser)
-
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            pass
-
-    def sync_playwright_mock():
-        return _AsyncContextManager(MockPlaywrightManager(mock_browser))
-
-    return sync_playwright_mock, mock_browser, mock_page
 
 
 class TestBuserScraper(unittest.TestCase):
@@ -186,6 +117,50 @@ class TestBuserScraper(unittest.TestCase):
         self.assertEqual(len(trips), 2)
         self.assertEqual(trips[0].price_brl, 200.0)
         self.assertEqual(trips[1].price_brl, 180.0)
+
+    def test_parse_results_real_datetimes_take_precedence_over_fallback(self):
+        """Caminho 1 (P10): datetime real da API é usado; o fallback
+        08:00/+4h só aparece quando o campo falta."""
+        sample_data = {
+            "groups_by_date": [
+                {
+                    "grupos": [
+                        {
+                            "extra_mkp_extra": {"preco_final": 99.00},
+                            "company_name": "Flecha Limpa",
+                            "datetime_ida": "2026-09-25T10:05:00-03:00",
+                            "chegada_ida": "2026-09-25T13:20:00-03:00",
+                        }
+                    ]
+                }
+            ]
+        }
+        trips = self.scraper._parse_results(sample_data, self.origin, self.destination, self.travel_date)
+        self.assertEqual(len(trips), 1)
+        self.assertEqual(trips[0].departure.strftime("%H:%M"), "10:05")
+        self.assertEqual(trips[0].arrival.strftime("%H:%M"), "13:20")
+        self.assertEqual(trips[0].bus_company, "Flecha Limpa")
+
+    def test_parse_results_missing_datetimes_use_conditional_fallback(self):
+        """Caminho 2 (P10): sem datetime/chegada, o fallback condicional preenche
+        08:00 (saída) e +4h (chegada) no dia da viagem — e não zera o trecho."""
+        sample_data = {
+            "groups_by_date": [
+                {
+                    "grupos": [
+                        {
+                            "extra_mkp_extra": {"preco_final": 77.00},
+                            # datetime_ida/chegada_ida ausentes de propósito
+                        }
+                    ]
+                }
+            ]
+        }
+        trips = self.scraper._parse_results(sample_data, self.origin, self.destination, self.travel_date)
+        self.assertEqual(len(trips), 1)
+        self.assertEqual(trips[0].departure.date(), self.travel_date)
+        self.assertEqual(trips[0].departure.hour, 8)
+        self.assertEqual(trips[0].arrival.hour, 12)  # 08:00 + 4h
 
     def test_http_429_raises(self):
         """Test that HTTP 429 (Too Many Requests) is handled gracefully."""

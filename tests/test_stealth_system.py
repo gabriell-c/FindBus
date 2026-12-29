@@ -281,6 +281,32 @@ def test_detect_challenge_markers():
     assert not detect_challenge("<html>normal results</html>")
 
 
+def test_detect_challenge_high_confidence_markers_hit():
+    """P12: os marcadores ancorados de alta confiança continuam disparando."""
+    assert detect_challenge('<html>redirect to https://challenges.cloudflare.com/cdn-cgi/challenge-platform</html>')
+    assert detect_challenge('<div class="cf-turnstile"></div>')
+    assert detect_challenge('<script src="https://www.google.com/recaptcha/api.js"></script>')
+    assert detect_challenge('<script src="https://js.hcaptcha.com/1/api.js"></script>')
+    assert detect_challenge('Set-Cookie: __ddg=eyJ; Path=/')
+    assert detect_challenge('<script>__pxvid=1</script>')
+    assert detect_challenge('<html>Verificando se voc\u00ea \u00e9 um humano</html>')
+    assert detect_challenge("<html>nojavascript</html>")
+
+
+def test_detect_challenge_innocent_cdn_pages_not_flagged():
+    """P12: p\u00e1gina normal servida por CDN Akamai ('akamai' em scripts,
+    vari\u00e1vel com sufixo _px) N\u00c3O pode disparar \u2014 substring solta
+    era o falso positivo que inflava o EWMA e queimava identidade \u00e0 toa."""
+    html = """
+    <html><body>
+      <script src="https://scripts.akamaihd.net/hosted-scripts/akamai-analytics.js"></script>
+      <script>var _px = 0; var edge = 'akamai-edge-server';</script>
+      <div>Resultados de passagens: 12 trechos encontrados</div>
+    </body></html>
+    """
+    assert not detect_challenge(html)
+
+
 def test_block_detector_ewma(tmp_path):
     det = BlockDetector(state_file=tmp_path / "susp.json")
     s1, sus1 = det.record("ip", 1.0)   # 0.5*1.0 + 0.5*0 = 0.5
@@ -326,6 +352,57 @@ def test_pacer_quiet_hours(monkeypatch):
     monkeypatch.setattr(settings.scraping, "quiet_hours_end", 5)
     monkeypatch.setattr(su, "datetime", _FakeClock(3))
     assert not pacer._in_quiet_hours()
+
+
+def test_pacer_second_search_terminates(monkeypatch):
+    """Regressão P02: a 2ª e 3ª busca da MESMA fonte terminam.
+
+    Antes da correção, o caminho de "slot livre" com timestamps já preenchidos
+    (gap mínimo cumprido) deixava sleep_s == 0.0 sem append nem return — o
+    'while True' girava em CPU 100% até os timestamps saírem da janela de 1h.
+    Relógio e sleep são fake; o teto de leituras de time.time() faz o teste
+    FALHAR em vez de travar se o busy loop voltar.
+    """
+    import src.scrapers.utils.stealth as su
+    from src.config import settings
+
+    # horas mudas desligadas: o teste não depende do relógio real
+    monkeypatch.setattr(settings.scraping, "quiet_hours_start", 5)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_end", 5)
+
+    pacer = su.SearchPacer()
+    fake = {"now": 1_000_000.0, "sleeps": 0, "time_calls": 0}
+
+    def fake_time() -> float:
+        fake["time_calls"] += 1
+        if fake["time_calls"] > 100:
+            raise AssertionError("SearchPacer: busy loop suspeito (>100 leituras do relógio)")
+        return fake["now"]
+
+    def fake_sleep(seconds: float) -> None:
+        fake["sleeps"] += 1
+        fake["now"] += seconds
+
+    monkeypatch.setattr(su.time, "time", fake_time)
+    monkeypatch.setattr(su.time, "sleep", fake_sleep)
+
+    # 1ª busca: slot livre de primeira, sem esperar
+    pacer.wait_for_slot("clickbus")
+    assert len(pacer._timestamps["clickbus"]) == 1
+    assert fake["sleeps"] == 0
+
+    # 2ª busca em sequência: o gap mínimo não está cumprido — dorme o que falta
+    # e TERMINA (é neste caminho livre seguinte que o busy loop morava)
+    pacer.wait_for_slot("clickbus")
+    assert len(pacer._timestamps["clickbus"]) == 2
+    assert fake["sleeps"] >= 1
+
+    # 3ª busca com o gap já cumprido: slot livre, zero sleep novo
+    fake["now"] += 10.0
+    sleeps_before = fake["sleeps"]
+    pacer.wait_for_slot("clickbus")
+    assert fake["sleeps"] == sleeps_before
+    assert len(pacer._timestamps["clickbus"]) == 3
 
 
 def test_simulate_human_activity_uses_mouse(monkeypatch):

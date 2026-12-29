@@ -11,6 +11,9 @@ from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
+from src.scrapers.stealth.block_detector import detect_challenge
+from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
+from src.config import settings
 
 log = logging.getLogger(__name__)
 
@@ -84,6 +87,42 @@ def parse_blablacar_html(html: str) -> list[dict]:
     return trips
 
 
+def build_blablacar_segments(
+    raw_trips: list[dict], origin: City, destination: City, travel_date: date,
+    booking_url: str | None = None,
+) -> list[TripSegment]:
+    """Converte os dicts do parser (HH:MM) em TripSegments datados.
+
+    ``booking_url``: fallback de URL de compra (a URL de busca) quando o card
+    não expõe a própria URL de reserva.
+    """
+    trips: list[TripSegment] = []
+    for item in raw_trips:
+        dep_hour, dep_min = map(int, item["departure"].split(":"))
+        arr_hour, arr_min = map(int, item["arrival"].split(":"))
+        departure = datetime(
+            travel_date.year, travel_date.month, travel_date.day, dep_hour, dep_min
+        )
+        arrival = datetime(
+            travel_date.year, travel_date.month, travel_date.day, arr_hour, arr_min
+        )
+        if arrival <= departure:
+            arrival += timedelta(days=1)
+
+        trips.append(TripSegment(
+            origin_city=origin,
+            destination_city=destination,
+            departure=departure,
+            arrival=arrival,
+            price_brl=round(float(item["price"]), 2),
+            bus_company=item["company"],
+            source="blablacar",
+            bus_type=item.get("bus_type"),
+            booking_url=item.get("booking_url") or booking_url,
+        ))
+    return trips
+
+
 class BlaBlaCarScraper(BaseScraper):
     """Scraper BlaBlaCar: Camoufox abre a busca de ônibus e lê os cards."""
 
@@ -92,69 +131,96 @@ class BlaBlaCarScraper(BaseScraper):
     def _build_search_url(self, origin: City, destination: City, travel_date: date) -> str:
         return build_blablacar_url(origin, destination, travel_date)
 
-    def _fetch_html(self, url: str) -> str:
-        """Camoufox sync para buscar HTML.
+    def _scrape_camoufox(
+        self, session: SearchSession, origin: City, destination: City,
+        travel_date: date, url: str,
+    ) -> tuple:
+        """Passada Camoufox na URL de busca pela saída do par.
+        Retorna (trechos, sinais).
 
-        ``with Camoufox(...) as browser:`` é obrigatório: só o ``__exit__``
-        para o driver sync do Playwright. O padrão antigo (``fox.start()`` +
-        ``browser.close()``) vazava o event loop na thread reutilizável do
-        backend e quebrava toda Camoufox seguinte no processo com
-        "Sync API inside the asyncio loop" (camoufox#82).
+        O idiom ``fox.start()`` + ``fox.__exit__()`` é obrigatório: só o
+        ``__exit__`` para o driver sync do Playwright. O padrão antigo
+        (``with Camoufox(...) as browser:``) vazava o event loop na thread
+        reutilizável do backend e quebrava toda Camoufox seguinte no processo
+        com "Sync API inside the asyncio loop" (camoufox#82).
         """
-        with Camoufox(headless=True) as browser:
-            page = browser.new_context().new_page()
+        signals = {"http_error": False, "challenge": False, "timeout": False, "zero_results": True}
+        launch_opts: dict = {"headless": not settings.stealth.headed}
+        if session.proxy_url:
+            launch_opts["proxy"] = {"server": session.proxy_url}
+        fox = Camoufox(**launch_opts)
+        fox.start()
+        browser = fox.browser
+
+        # Locale/timezone/viewport do contexto vêm da identidade (coerência com o
+        # par da saída); sem identidade, o contexto padrão do Camoufox vale.
+        context_kwargs: dict = {}
+        if session.identity is not None:
+            ident = session.identity
+            context_kwargs = {
+                "locale": ident.locale,
+                "timezone_id": ident.timezone,
+                "viewport": {"width": ident.viewport_width, "height": ident.viewport_height},
+                "extra_http_headers": {"Accept-Language": ", ".join(ident.languages)},
+            }
+        context = browser.new_context(**context_kwargs)
+        page = context.new_page()
+
+        try:
             try:
-                page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                try:
-                    page.wait_for_selector(_TRIP_SELECTOR, timeout=40000)
-                except Exception as e:
-                    log.warning(f"BlaBlaCar: cards não apareceram em {url}: {e}")
-                page.wait_for_timeout(2000)
-                return page.content()
-            finally:
-                page.close()
+                resp = page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                signals["http_error"] = resp is not None and resp.status >= 400
+            except Exception as e:
+                signals["timeout"] = True
+                log.debug(f"BlaBlaCar: {url} não carregou ({type(e).__name__}: {e})")
+            try:
+                page.wait_for_selector(_TRIP_SELECTOR, timeout=40000)
+            except Exception as e:
+                log.warning(f"BlaBlaCar: cards não apareceram em {url}: {e}")
+            page.wait_for_timeout(2000)
+            html = page.content()
+            signals["challenge"] = detect_challenge(html)
+
+            raw_trips = parse_blablacar_html(html)
+            trips = build_blablacar_segments(raw_trips, origin, destination, travel_date, url)
+            log.info(f"BlaBlaCar: {len(trips)} trechos extraídos via {session.exit_key}")
+            if trips:
+                signals["zero_results"] = False
+            return trips, signals
+        finally:
+            page.close()
+            context.close()
+            fox.__exit__(None, None, None)
 
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
-        """Executado em thread separada."""
+        """Executado em thread separada — Camoufox sync + par (saída, identidade)
+        via orquestrador."""
         url = self._build_search_url(origin, destination, travel_date)
         log.info(f"BlaBlaCar: acessando {url}")
 
+        session = orchestrator.begin_search(self.source_name)
         try:
-            html = self._fetch_html(url)
+            trips, signals = self._scrape_camoufox(session, origin, destination, travel_date, url)
+            if trips:
+                session.report(**signals)
+                return trips
+
+            # Saída do par falhou (proxy grátis é instável): retry por IP direto
+            if session.exit_key != "direct":
+                retry = orchestrator.retry_direct(self.source_name)
+                if retry is not None:
+                    retry_trips, retry_signals = self._scrape_camoufox(retry, origin, destination, travel_date, url)
+                    if retry_trips:
+                        retry.report(**retry_signals)
+                        return retry_trips
+                    retry.report(**retry_signals)
+
+            session.report(**signals)
+            return trips
         except Exception as e:
             log.error(f"BlaBlaCar: erro Camoufox: {e}")
+            session.report(timeout=True, zero_results=True)
             return []
-
-        raw_trips = parse_blablacar_html(html)
-        log.info(
-            f"BlaBlaCar: {len(raw_trips)} trechos extraídos de {origin.name} -> {destination.name}"
-        )
-
-        trips: list[TripSegment] = []
-        for item in raw_trips:
-            dep_hour, dep_min = map(int, item["departure"].split(":"))
-            arr_hour, arr_min = map(int, item["arrival"].split(":"))
-            departure = datetime(
-                travel_date.year, travel_date.month, travel_date.day, dep_hour, dep_min
-            )
-            arrival = datetime(
-                travel_date.year, travel_date.month, travel_date.day, arr_hour, arr_min
-            )
-            if arrival <= departure:
-                arrival += timedelta(days=1)
-
-            trips.append(TripSegment(
-                origin_city=origin,
-                destination_city=destination,
-                departure=departure,
-                arrival=arrival,
-                price_brl=round(float(item["price"]), 2),
-                bus_company=item["company"],
-                source=self.source_name,
-                bus_type=item.get("bus_type"),
-                booking_url=item.get("booking_url") or url,
-            ))
-        return trips
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""

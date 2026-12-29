@@ -74,6 +74,7 @@ def type_like_human(page, selector: str, text: str) -> None:
 
 def click_like_human(page, selector: str) -> None:
     """Clica em ``selector`` movendo o mouse em 2–4 passos (não teleporta)."""
+    log = logging.getLogger(__name__)
     try:
         box = page.locator(selector).bounding_box()
         if box:
@@ -82,8 +83,9 @@ def click_like_human(page, selector: str) -> None:
             page.mouse.move(tx, ty, steps=random.randint(2, 4))
             page.mouse.click(tx, ty)
             return
-    except Exception:
-        pass
+    except Exception as e:
+        # sem bounding box (elemento invisível/desapareceu) — clique direto no seletor
+        log.debug(f"click_like_human: bounding_box de '{selector}' falhou ({type(e).__name__}) — clique direto")
     page.click(selector, timeout=10000)
 
 
@@ -265,8 +267,6 @@ class SearchPacer:
 
     def wait_for_slot(self, source: str) -> None:
         """Bloqueia até ser "legal" buscar da fonte."""
-        import logging
-
         log = logging.getLogger(__name__)
         while True:
             # 1) horas mudas: dorme em blocos até a janela abrir
@@ -310,7 +310,12 @@ class SearchPacer:
                     if gap < min_gap:
                         sleep_s = min_gap - gap
 
-                else:
+                # Slot livre (1ª busca da fonte, gap mínimo cumprido, pausa de
+                # café encerrada ou teto da hora liberado): registra a busca e
+                # solta. Sem o append + return aqui, a próxima iteração
+                # volta com sleep_s == 0.0 e o loop gira em CPU 100% até os
+                # timestamps saírem da janela de 1h (busy loop).
+                if sleep_s == 0.0:
                     stamps.append(now)
                     return
 

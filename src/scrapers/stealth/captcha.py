@@ -83,7 +83,8 @@ def _two_captcha(task_payload: dict) -> str | None:
             status = r.json().get("status")
             if status == "1":  # resolvido
                 return r.json().get("request")
-        except Exception:
+        except Exception as e:
+            log.debug(f"captcha: resposta do poll ilegível ({type(e).__name__}) — tenta de novo")
             continue
     log.warning("captcha: 2captcha não resolveu no tempo limite")
     return None

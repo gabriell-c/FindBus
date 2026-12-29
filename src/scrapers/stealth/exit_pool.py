@@ -167,7 +167,8 @@ class ExitPool:
                 if r.status_code == 200:
                     passed += 1
                     latencies.append(time.time() - t0)
-            except Exception:
+            except Exception as e:
+                log.debug(f"exit_pool: validação de '{key}' falhou ({type(e).__name__}) — tenta a próxima")
                 continue
         if passed == 0:
             return None

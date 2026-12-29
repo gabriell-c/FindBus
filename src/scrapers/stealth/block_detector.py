@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 
 from src.config import BASE_DIR, settings
@@ -26,24 +27,58 @@ _STATE_FILE = BASE_DIR / "data" / "stealth_state" / "suspicion.json"
 _DECAY_FACTOR = 0.5  # sucesso: suspeita cai pela metade
 _SMOOTHING = 0.5     # EWMA: peso do sinal novo
 
+# Marcadores de challenge com confiança alta, ANCORADOS (aplicados ao HTML em
+# minúsculas). Substrings soltas foram retiradas de propósito: "akamai" e
+# "_px" aparecem em páginas inocentes servidas por CDN (scripts de estatística
+# do Akamai, variáveis de telemetria com sufixo _px) e disparam spike de
+# suspeita à toa, queimando identidade e saída válidas.
+_CHALLENGE_PATTERNS: tuple[re.Pattern, ...] = tuple(re.compile(p) for p in (
+    # Cloudflare: domínio de challenge, Turnstile, cookies/página de challenge
+    r"challenges\.cloudflare\.com",
+    r"\bcf-chl",
+    r"__cf_chl\w*",
+    r"\bcf-turnstile\b",
+    r"\bturnstile\b",
+    r"challenge-platform",
+    r"challenge-form",
+    r"managed challenge",
+    r"just a moment",
+    # DataDome
+    r"\bdatadome",
+    r"__dd\w*",
+    # PerimeterX
+    r"\bpx-cdn\b",
+    r"\bpx-captcha\b",
+    r"\bperimeterx\b",
+    r"__px\w+",
+    # Imperva / Akamai: só os artefatos de bot-manager (não a palavra "akamai")
+    r"__akam\w*",
+    r"\bincapsula\b",
+    r"\barbor\.js\b",
+    # widgets de captcha
+    r"\brecaptcha\b",
+    r"\bhcaptcha\b",
+    r"\bgeetest\b",
+    r"\bcaptcha\b",
+    # variações pt-BR / texto de challenge
+    r"verificando se voc",
+    r"\bhuman verification\b",
+    r"\bnojavascript\b",
+    r"are you a robot",
+))
+
 
 def detect_challenge(html: str) -> bool:
     """Heurística: página é um challenge/anti-bot.
 
-    Marca o mais comum (Cloudflare, Turnstile, DataDome, PerimeterX,
-    Akamai/Imperva, reCAPTCHA, hCaptcha, GeeTest) + variações em pt-BR.
+    Marcadores ancorados de alta confiança (Cloudflare/Turnstile, DataDome,
+    PerimeterX, Imperva/Akamai, reCAPTCHA, hCaptcha, GeeTest) + variações em
+    pt-BR. Substring solta ("akamai", "_px") não é usada: uma página normal
+    servida por CDN Akamai contém a marca em scripts e virava falso
+    positivo — o spike de suspeita queimava identidade indevidamente.
     """
-    markers = (
-        "cf-chl", "challenges.cloudflare", "challenge-platform", "challenge-form",
-        "turnstile", "cf-turnstile", "managed challenge", "just a moment",
-        "datadome", "px-captcha", "px-cdn", "perimeterx", "_px",
-        "akamai", "incapsula", "arbor.js", "persistence-link", "dmcau",
-        "g-recaptcha", "recaptcha", "hcaptcha", "geetest", "captcha",
-        "verificando se voc",  # "verificando se você é um humano" (pt-BR)
-        "human verification", "nojavascript", "are you a robot",
-    )
     low = html.lower()
-    return any(m in low for m in markers)
+    return any(p.search(low) for p in _CHALLENGE_PATTERNS)
 
 
 class BlockDetector:

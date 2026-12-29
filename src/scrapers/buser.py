@@ -251,18 +251,26 @@ class BuserScraper(BaseScraper):
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(_executor, self._search_sync, origin, destination, travel_date)
 
-    def _parse_datetime(self, dt_str: str) -> datetime | None:
-        """Parsear string de datetime ISO."""
+    def _parse_datetime(self, dt_str: str | None) -> datetime | None:
+        """Parsear string de datetime ISO. Devolve None (o caller decide o
+        fallback condicional) quando o campo falta ou não é parseável."""
         if not dt_str:
             return None
         try:
             dt = datetime.fromisoformat(dt_str.replace('Z', '+00:00'))
             return dt.replace(tzinfo=None)
-        except Exception:
+        except (AttributeError, TypeError, ValueError) as e:
+            log.debug(f"Buser: datetime inválido {dt_str!r} ignorado ({type(e).__name__})")
             return None
 
     def _parse_results(self, data: dict, origin: City, destination: City, travel_date: datetime) -> list[TripSegment]:
-        """Parsear dados da API (para compatibilidade com testes)."""
+        """Parsear dados da API (mantido para compatibilidade com testes).
+
+        O tempo real do trecho vem de ``datetime_ida``/``chegada_ida``. Quando
+        o campo falta ou não dá parse, um FALLBACK CONDICIONAL preenche a
+        lacuna (saída 08:00 do dia da viagem, chegada = saída + 4h) — não é
+        horário real, e o uso do fallback é sinalizado com log.debug.
+        """
         trips: list[TripSegment] = []
         if not isinstance(data, dict):
             return trips
@@ -282,11 +290,13 @@ class BuserScraper(BaseScraper):
                 arr_dt = self._parse_datetime(arr_str)
 
                 if not dep_dt:
+                    log.debug(f"Buser: trecho sem datetime_ida válido ({dep_str!r}) — fallback de saída 08:00")
                     dep_dt = datetime.combine(
                         travel_date.date() if isinstance(travel_date, datetime) else travel_date,
                         datetime.min.time().replace(hour=8)
                     )
                 if not arr_dt:
+                    log.debug(f"Buser: trecho sem chegada_ida válido ({arr_str!r}) — fallback de chegada = saída + 4h")
                     arr_dt = dep_dt + timedelta(hours=4)
 
                 company = g.get("company_name") or g.get("company_friendly_name") or "Buser"

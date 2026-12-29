@@ -1,8 +1,11 @@
 import abc
+import logging
 from datetime import date
 from src.core.models import City, TripSegment
 
 import src.cache.sqlite_cache as cache_module
+
+log = logging.getLogger(__name__)
 
 class BaseScraper(abc.ABC):
     """Interface abstrata para todos os scrapers de fontes de passagens."""
@@ -56,11 +59,9 @@ class BaseScraper(abc.ABC):
 
         cached = cache_module.cache.get(self.source_name, *key)
         if cached is not None:
-            print(f"{self.source_name}: cache hit")
-        else:
-            print(f"{self.source_name}: cache miss")
-        if cached is not None:
+            log.info("%s: cache hit", self.source_name)
             return cached
+        log.debug("%s: cache miss", self.source_name)
         trips = await self._search(origin, destination, travel_date)
         # Lista vazia = scrape falhou ou não há oferta. Não cachear, senão
         # um 404/timeout envenena a busca por horas.
