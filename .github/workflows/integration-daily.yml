@@ -48,7 +48,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # uv provides the Python toolchain and the project venv; the cache
       # (keyed on uv.lock) makes installs fast on the nightly run too.
@@ -100,7 +100,7 @@ jobs:
     # (tests/e2e_seed_cache.py) — no OTA network, no proxy pool burn.
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Same uv pattern as the fast/integration jobs: Python 3.13 + the
       # locked environment (dev + backend extras carry pytest, uvicorn,

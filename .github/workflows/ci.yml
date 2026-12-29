@@ -43,7 +43,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # uv provides the Python toolchain (3.13) and the project venv.
       # `enable-cache: true` (input do setup-uv v5) caches o download directory, keyed on uv.lock,
@@ -87,7 +87,7 @@ jobs:
     # Windows, so a platform-specific failure there must be caught here.
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up uv (Python 3.13)
         uses: astral-sh/setup-uv@v5
@@ -114,7 +114,7 @@ jobs:
     # the committed package-lock.json, production build, then eslint.
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Node 24 LTS: alinhado com @types/node ^24 do webapp/package.json
       # (Next.js engines floor: >=20.9.0).
