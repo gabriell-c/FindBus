@@ -1,0 +1,47 @@
+"""Probe de invariantes (property-style) sobre parsers/builders, sem rede.
+
+Não é teste permanente — serve à esteira de full-teste. Invariantes:
+1. Builders de URL nunca produzem slug sem UF (clickbus/buser).
+2. Parser DeOnibus com HTML malformado/parcial nunca quebra (retorna []).
+3. Trecho válido: duração >= 0; chegada +1 dia propagada.
+4. Booking URL do DeOnibus aponta sempre para deonibus.com (atribuição).
+"""
+from datetime import date, datetime
+
+from src.core.models import City, TripSegment
+from src.scrapers.deonibus import build_deonibus_url, parse_deonibus_html
+from src.utils.booking_urls import build_buser_url, build_clickbus_url
+
+o = City(name="A", state="MS", latitude=0, longitude=0,
+         slug_clickbus="a-ms", slug_buser="a-ms")
+d = City(name="B", state="SP", latitude=0, longitude=0,
+         slug_clickbus="b-sp", slug_buser="b-sp")
+
+# 1) builders: slugs SEMPRE com UF (é o UF que salva — sem UF a ClickBus
+#    redireciona pra home; ?data= funciona, verificado ao vivo 2026-12-02)
+assert build_clickbus_url(o, d, date(2026, 12, 29)) == \
+    "https://www.clickbus.com.br/onibus/a-ms/b-sp?data=2026-12-29"
+assert build_buser_url(o, d, date(2026, 12, 29)) == \
+    "https://www.buser.com.br/onibus/a-ms/b-sp?data=2026-12-29"
+
+# 2) parser deonibus: entradas adversas não quebram
+for bad in ["", "<html></html>",
+            "<li data-gtm-travel-price='abc'></li>",
+            '<li itemprop="x"><span itemprop="arrivalTime">garbage</span></li>',
+            '<li data-gtm-travel-price="10.00" data-gtm-travel-date="notadate"></li>']:
+    assert parse_deonibus_html(bad, o, d, date(2026, 12, 29)) == []
+
+# 3) HTML válido mínimo: preço/empresa/chegada +1 dia
+good = ('<li itemtype="https://schema.org/BusTrip" data-gtm-travel-price="100.00" '
+        'data-gtm-travel-date="2026-12-29T20:00:00-03:00" data-gtm-travel-brand="X">'
+        '<span itemprop="arrivalTime">14:45+1</span></li>')
+ts = parse_deonibus_html(good, o, d, date(2026, 12, 29))
+assert len(ts) == 1 and ts[0].price_brl == 100.0 and ts[0].source == "deonibus"
+assert ts[0].arrival.date() == date(2026, 12, 30)
+assert ts[0].duration_minutes >= 0
+
+# 4) atribuição: booking_url do trecho deonibus aponta p/ deonibus.com
+assert build_deonibus_url(o, d, date(2026, 12, 29)) == \
+    "https://deonibus.com/passagens-de-onibus/a-ms-todos-para-b-sp-todos"
+
+print("TODAS AS INVARIANTES OK (5 checks)")
