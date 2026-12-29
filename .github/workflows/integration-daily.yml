@@ -40,7 +40,10 @@ permissions:
 jobs:
   integration:
     name: integration — real-network tests
-    runs-on: ubuntu-latest
+    # Pinned: `patchright install-deps chromium` resolves `libasound2`
+    # (plain name), which no longer exists on ubuntu-latest (Ubuntu 26.04,
+    # now provided by `libasound2t64`). Noble still carries the plain name.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
