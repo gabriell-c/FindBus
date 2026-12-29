@@ -24,6 +24,12 @@ concurrency:
   group: integration-daily
   cancel-in-progress: false
 
+# The repo only reads itself and runs checks — no write token needed.
+# SHA-pinning of actions/checkout & friends is delegated to Dependabot's
+# github-actions ecosystem (see .github/dependabot.yml).
+permissions:
+  read-all
+
 jobs:
   integration:
     name: integration — real-network tests
@@ -43,13 +49,8 @@ jobs:
           python-version: "3.13"
           cache: true
 
-      - name: Install locked environment (project + dev extras)
-        run: uv sync --locked --extra dev
-
-      # Same backend-only deps as the fast job, needed at collection time
-      # (tests/test_api_search.py imports fastapi).
-      - name: Install backend deps (requirements.txt)
-        run: uv pip install -r requirements.txt
+      - name: Install locked environment (project + dev + backend extras)
+        run: uv sync --locked --extra dev --extra backend
 
       # The integration tests drive the stealth orchestrator, whose
       # fallbacks use real browser binaries:
@@ -80,23 +81,23 @@ jobs:
   # e2e — intentionally NOT enabled.
   #
   # tests/test_e2e_browser.py is a script-style browser test that drives the
-  # Next.js frontend (frontend_next/) against http://localhost:3000 while the
+  # Next.js frontend (webapp/) against http://localhost:3000 while the
   # backend API is up. It is not marked `integration`, and enabling it here
-  # would require a Node.js toolchain, `npm install` in frontend_next/,
+  # would require a Node.js toolchain, `npm ci` in webapp/,
   # starting both servers, and waiting for the dev server to stabilize —
   # a pipeline with no current value (the flow it covers is validated
   # manually). Re-enable it only when that pipeline is actually built, e.g.:
   #
   #   e2e:
-  #     name: e2e — browser flow (frontend_next + API)
+  #     name: e2e — browser flow (webapp + API)
   #     runs-on: ubuntu-latest
   #     timeout-minutes: 30
   #     steps:
   #       - uses: actions/checkout@v4
   #       - uses: actions/setup-node@v4
-  #         with: { node-version: 22 }
-  #       - run: cd frontend_next && npm install
-  #       - run: uv sync --locked --extra dev && uv pip install -r requirements.txt
+  #         with: { node-version: 26 }
+  #       - run: cd webapp && npm ci
+  #       - run: uv sync --locked --extra dev --extra backend
   #       - run: uv run python -m patchright install chromium
   #       # start backend API + `next dev`, wait for :3000, then:
   #       - run: uv run pytest tests/test_e2e_browser.py -q

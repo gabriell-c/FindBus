@@ -23,7 +23,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-web = ["streamlit>=1.31.0"]
+# Servidor da API (backend/ + tests que importam fastapi na coleta de pytest):
+# versões-piso do freeze local (.venv). CI instala com `--extra backend`.
+backend = ["fastapi>=0.141.1", "uvicorn[standard]>=0.52.4", "requests>=2.34.2", "beautifulsoup4>=4.15.0"]
 dev = ["pytest>=8.0.0", "black>=24.1.0", "ruff>=0.2.0"]
 
 [project.scripts]

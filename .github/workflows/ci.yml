@@ -1,15 +1,19 @@
 # FindBus — fast CI gates.
 #
 # Runs on every push / PR to `main`:
-#   1. Lint (ruff, correctness subset — see the step comment)
-#   2. Fast test suite (no real network; ~120 tests, <15s)
+#   1. fast          — lint (ruff) + fast test suite (no real network) on linux
+#   2. fast-windows  — same gates on windows-latest (dev happens on Windows)
+#   3. webapp        — npm ci + next build + eslint for webapp/
 #
 # Design notes (kept in sync with docs/ci.md):
 #   * Single Python version (3.13). The repo requires >=3.11; a matrix would
 #     just burn minutes for identical results.
 #   * No `continue-on-error` anywhere: a failed gate must fail the run.
-#   * Dependencies come from the committed `uv.lock` (reproducible), plus
-#     `requirements.txt` for the backend-only deps (fastapi & friends).
+#   * All Python dependencies come from the committed `uv.lock`
+#     (reproducible): `uv sync --locked` installs project + `dev` +
+#     `backend` extras (fastapi, uvicorn, requests, beautifulsoup4 — needed
+#     even at pytest *collection* time: tests/test_api_search.py imports
+#     fastapi).
 
 name: CI
 
@@ -24,6 +28,12 @@ on:
 concurrency:
   group: ci-fast-${{ github.ref }}
   cancel-in-progress: true
+
+# The repo only reads itself and runs checks — no write token needed.
+# SHA-pinning of actions/checkout & friends is delegated to Dependabot's
+# github-actions ecosystem (see .github/dependabot.yml).
+permissions:
+  read-all
 
 jobs:
   fast:
@@ -45,33 +55,86 @@ jobs:
           python-version: "3.13"
           cache: true
 
-      # `--locked` fails the job if uv.lock is out of sync with pyproject.toml,
-      # so a stale lock file can never merge silently.
-      - name: Install locked environment (project + dev extras)
-        run: uv sync --locked --extra dev
+      # `--locked` fails the job if uv.lock is out of sync with
+      # pyproject.toml, so a stale lock file can never merge silently.
+      # The `backend` extra carries fastapi/uvicorn/requests/
+      # beautifulsoup4 (declared in pyproject.toml, resolved through the
+      # same uv.lock).
+      - name: Install locked environment (project + dev + backend extras)
+        run: uv sync --locked --extra dev --extra backend
 
-      # Backend-only dependencies (fastapi, uvicorn, ...) are declared in
-      # requirements.txt, not in pyproject.toml. They are needed at pytest
-      # *collection* time: tests/test_api_search.py imports fastapi even
-      # though the test itself is excluded from the fast suite by marker.
-      - name: Install backend deps (requirements.txt)
-        run: uv pip install -r requirements.txt
-
-      # Lint gate. Intentionally narrowed to a correctness-only subset:
-      # the repository has no [tool.ruff] configuration yet, and the full
-      # default rule set reports ~400 pre-existing style violations.
-      # Until a project-wide ruff config is adopted (and/or `ruff --fix`
-      # is committed), CI enforces only real bugs:
-      #   E9   — syntax / runtime errors
-      #   F821 — undefined name
-      #   F63  — invalid comparisons (F631-F634)
+      # Lint gate with the repository's [tool.ruff] configuration
+      # (select E,F,I,UP,B + curated ignore list). The full configured rule
+      # set is clean locally, so there is no narrowed subset to fall back to.
       # `uv run` uses the ruff pinned in uv.lock (reproducible version).
-      - name: Lint (ruff — correctness subset)
-        run: uv run ruff check src/ tests/ --select "E9,F821,F63"
+      - name: Lint (ruff, repo config)
+        run: uv run ruff check src/ tests/
 
       # Fast suite: everything except real-network integration tests
       # (excluded by the `-m 'not integration'` addopt in pyproject.toml)
-      # and the manual e2e scripts, which need running servers (see
-      # integration-daily.yml / docs/ci.md).
+      # and the manual e2e scripts, which are script-style (not pytest
+      # marked) and need running servers (see integration-daily.yml /
+      # docs/ci.md).
       - name: Run fast test suite
         run: uv run pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py
+
+  fast-windows:
+    name: fast — lint + unit tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 10
+
+    # Same gates as `fast` on a Windows runner: development happens on
+    # Windows, so a platform-specific failure there must be caught here.
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv (Python 3.13)
+        uses: actions/setup-uv@v4
+        with:
+          version: "0.12.x"
+          python-version: "3.13"
+          cache: true
+
+      - name: Install locked environment (project + dev + backend extras)
+        run: uv sync --locked --extra dev --extra backend
+
+      - name: Lint (ruff, repo config)
+        run: uv run ruff check src/ tests/
+
+      - name: Run fast test suite
+        run: uv run pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py
+
+  webapp:
+    name: webapp — npm ci + build + lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # The Next.js frontend in webapp/ must keep building: `npm ci` against
+    # the committed package-lock.json, production build, then eslint.
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # Node 26: webapp/package.json pins @types/node 26.x.
+      - name: Set up Node.js (26)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: webapp/package-lock.json
+
+      - name: Install webapp dependencies
+        run: npm ci
+        working-directory: webapp
+
+      - name: Build webapp (Next.js)
+        run: npm run build
+        working-directory: webapp
+
+      # eslint is being wired up in parallel on the webapp track; the
+      # integration agent aligns this step once `npm run lint` exists in
+      # webapp/package.json.
+      - name: Lint webapp (eslint)
+        run: npm run lint
+        working-directory: webapp

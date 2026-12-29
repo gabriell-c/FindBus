@@ -49,6 +49,8 @@ cache/scraper_cache.db
 # ============================================
 # 4. DADOS E CONFIGURAÇÕES
 # ============================================
+# Variáveis de ambiente locais (segredos) — apenas o .env.example é versionado
+.env
 data/nominatim_cache.json
 data/cities_raw.json
 data/*.csv
@@ -195,6 +197,8 @@ tests/test_comprehensive_routes.py
 webapp/.next/
 webapp/node_modules/
 webapp/out/
+# Build info incremental do TypeScript (gerado pelo tsc)
+webapp/tsconfig.tsbuildinfo
 
 # Backend scripts (temporary probes)
 backend/scripts/
@@ -203,9 +207,8 @@ backend/scripts/
 data/*.db
 data/*.json
 data/malhas_cache.json
-
-# New requirements file
-requirements.txt
+# Progresso da expansão de cidades (estado de trabalho, gerado em runtime)
+data/.expansion_progress.json
 
 # OS files
 .DS_Store
@@ -214,6 +217,10 @@ Thumbs.db:encryption
 
 # Artefatos de ferramentas/IDE locais
 .trae/
+.agents/
+.codex/
+# Lock de agendamentos locais do Claude Code
+.claude/scheduled_tasks.lock
 
 # Artefatos de debug do browser (MCP)
 .playwright-mcp/
