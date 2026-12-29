@@ -405,6 +405,63 @@ def test_pacer_second_search_terminates(monkeypatch):
     assert len(pacer._timestamps["clickbus"]) == 3
 
 
+def test_pacer_disabled_bypasses_quiet_hours(monkeypatch):
+    """pacing_disabled=true: mesmo dentro das horas mudas, registra a busca e
+    solta na hora — nenhum time.sleep é chamado."""
+    import src.scrapers.utils.stealth as su
+    from src.config import settings
+
+    monkeypatch.setattr(settings.scraping, "pacing_disabled", True)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_start", 1)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_end", 6)
+    monkeypatch.setattr(su, "datetime", _FakeClock(3))
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(su.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    pacer = su.SearchPacer()
+    pacer.wait_for_slot("clickbus")
+
+    assert sleeps == []
+    assert len(pacer._timestamps["clickbus"]) == 1
+
+
+def test_pacer_enabled_still_blocks_in_quiet_hours(monkeypatch):
+    """pacing_disabled=false (default): dentro das horas mudas o pacer continua
+    bloqueando (time.sleep é chamado) — caminho de produção preservado."""
+    import src.scrapers.utils.stealth as su
+    from src.config import settings
+
+    monkeypatch.setattr(settings.scraping, "pacing_disabled", False)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_start", 1)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_end", 6)
+    monkeypatch.setattr(su, "datetime", _FakeClock(3))
+
+    class _QuietHoursBlock(Exception):
+        """Marcador único: só é lançada se o time.sleep real for atingido."""
+
+    def _deny_sleep(seconds: float) -> None:
+        raise _QuietHoursBlock(f"time.sleep({seconds}) com pacer habilitado")
+
+    monkeypatch.setattr(su.time, "sleep", _deny_sleep)
+
+    pacer = su.SearchPacer()
+    with pytest.raises(_QuietHoursBlock):
+        pacer.wait_for_slot("clickbus")
+
+
+def test_load_from_yaml_env_override_pacing(monkeypatch):
+    """Sem a env: pacing_disabled fica false (produção inalterada). Com
+    FINDBUS_PACING_DISABLED=1: o load_from_yaml sobe a flag para true."""
+    from src.config import Settings
+
+    monkeypatch.delenv("FINDBUS_PACING_DISABLED", raising=False)
+    assert Settings.load_from_yaml().scraping.pacing_disabled is False
+
+    monkeypatch.setenv("FINDBUS_PACING_DISABLED", "1")
+    assert Settings.load_from_yaml().scraping.pacing_disabled is True
+
+
 def test_simulate_human_activity_uses_mouse(monkeypatch):
     import src.scrapers.utils.stealth as su
     calls = {"move": 0, "wheel": 0}

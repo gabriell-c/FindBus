@@ -25,6 +25,8 @@ scraping:
   coffee_break_every: 8
   coffee_break_min_minutes: 2.0
   coffee_break_max_minutes: 5.0
+  # CI: quando true, o pacer não espera (horas mudas/café/teto/gap) — default false mantém o ritmo humano em produção
+  pacing_disabled: false
 
 # Sistema anti-detecção: saídas IP grátis + identidades sintéticas + rotação
 stealth:

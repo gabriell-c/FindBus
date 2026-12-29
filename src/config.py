@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import yaml
@@ -33,6 +34,9 @@ class ScrapingConfig(BaseModel):
     coffee_break_every: int = 8
     coffee_break_min_minutes: float = 2.0
     coffee_break_max_minutes: float = 5.0
+    # CI: quando true, o pacer não espera (horas mudas/café/teto/gap) — usado
+    # em testes de rede real no CI. Default false mantém o ritmo humano em produção.
+    pacing_disabled: bool = False
 
 
 class HarvestSource(BaseModel):
@@ -113,7 +117,12 @@ class Settings(BaseSettings):
             raise FileNotFoundError(f"Arquivo de configuração não encontrado em: {yaml_file}")
         with open(yaml_file, encoding="utf-8") as f:
             data = yaml.safe_load(f)
-        return cls(**data)
+        settings_obj = cls(**data)
+        # Override p/ CI: FINDBUS_PACING_DISABLED=1 desliga o ritmo humano do pacer,
+        # evitando que testes de rede real bloqueiem horas na janela de horas mudas.
+        if os.environ.get("FINDBUS_PACING_DISABLED") == "1":
+            settings_obj.scraping.pacing_disabled = True
+        return settings_obj
 
 
 settings = Settings.load_from_yaml()

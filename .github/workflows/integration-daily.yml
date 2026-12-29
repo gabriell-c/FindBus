@@ -12,10 +12,12 @@
 # have different concurrency rules, and the nightly jobs may not be
 # cancelled just because a push landed.
 #
-# Why it can be slow (timeout-minutes: 30): the integration job hits the
-# real network (ClickBus/FlixBus/etc. through the stealth orchestrator,
+# Why it can be slow (timeout-minutes: 60 on the integration job): it hits
+# the real network (ClickBus/FlixBus/etc. through the stealth orchestrator,
 # plus a real scraper search via the API). Network flakiness is expected
-# on a daily job; a single red run does not block merges.
+# on a daily job; a single red run does not block merges. Both jobs set
+# FINDBUS_PACING_DISABLED=1 so the human pacer (quiet hours/coffee breaks)
+# can't block the run when it lands in the 01–06 UTC quiet window.
 
 name: Integration (daily)
 
@@ -44,7 +46,13 @@ jobs:
     # (plain name), which no longer exists on ubuntu-latest (Ubuntu 26.04,
     # now provided by `libasound2t64`). Noble still carries the plain name.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
+
+    # CI: desliga o ritmo humano do pacer (horas mudas/café) — o run diário
+    # pode cair na janela muda (01–06 UTC), onde a suíte de rede real
+    # bloquearia por horas até ser cancelada.
+    env:
+      FINDBUS_PACING_DISABLED: "1"
 
     steps:
       - name: Check out repository
@@ -94,6 +102,11 @@ jobs:
     name: e2e (diário, offline/determinístico)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+
+    # Mesma flag do job integration: o fluxo webapp -> API pode acionar o
+    # SearchPacer; não deve bloquear se o run cair na janela de horas mudas.
+    env:
+      FINDBUS_PACING_DISABLED: "1"
 
     # Deterministic OFFLINE e2e: the browser flow is REAL (webapp + API +
     # Chromium) but the search results come from a seeded scraper cache

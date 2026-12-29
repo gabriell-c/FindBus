@@ -268,6 +268,16 @@ class SearchPacer:
     def wait_for_slot(self, source: str) -> None:
         """Bloqueia até ser "legal" buscar da fonte."""
         log = logging.getLogger(__name__)
+        # Pacer desligado (CI/tests via FINDBUS_PACING_DISABLED): registra a busca e
+        # solta o slot imediatamente, sem espera de horas mudas/café/teto/gap mínimo.
+        if settings.scraping.pacing_disabled:
+            now = time.time()
+            with self._lock:
+                stamps = self._timestamps[source]
+                while stamps and now - stamps[0] > 3600:
+                    stamps.popleft()
+                stamps.append(now)
+            return
         while True:
             # 1) horas mudas: dorme em blocos até a janela abrir
             if self._in_quiet_hours():
