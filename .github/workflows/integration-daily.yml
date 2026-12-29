@@ -76,10 +76,12 @@ jobs:
           uv run python -m patchright install chromium
           uv run python -m camoufox fetch
           # Firefox-family runtime libs for camoufox (headless runner).
-          # Plain (non-t64) names resolve to the distro's current packages.
+          # `libasound2` (plain) no longer resolves on recent GH images —
+          # it is a virtual with no installable candidate on noble/resolute;
+          # the real package is `libasound2t64` (present on both).
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libdbus-1-3 libgtk-3-0 libx11-xcb1 libasound2
+            libdbus-1-3 libgtk-3-0 libx11-xcb1 libasound2t64
 
       # Only the tests explicitly marked `integration` (real network).
       # The manual e2e scripts stay excluded from this job: they are not
