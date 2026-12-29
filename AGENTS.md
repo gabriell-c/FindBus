@@ -13,9 +13,11 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 
 ## Arquitetura Atual
 - **Core**: `src/core/graph.py` (cálculo de rotas), `src/core/distance.py` (distâncias + BBOX + desvio de rota)
-- **Scrapers**: `src/scrapers/` (ClickBus, Buser, FlixBus, +4)
+- **Scrapers**: `src/scrapers/` (7 fontes: ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBlaCar)
   - ClickBus/Buser: BFF direta + browser stealth + **formulário humano** (digitação) com fallback deep-link
   - FlixBus: Camoufox + identidade + formulário
+  - QueroPassagem/DeOnibus/Buson/BlaBlaCar: scrapers próprios — Fase 4b implementada **sem** o pacote hydra (dependência removida)
+- **API/Web**: `backend/main.py` (FastAPI, CORS restrito a localhost; extra `backend`) + `webapp/` (Next.js 16, Pages Router)
 - **Anti-detecção (100% grátis, do zero)**: `src/scrapers/stealth/`
   - `exit_pool.py` — pool de proxies grátis (colheita + validação + pontuação + rotação + GC)
   - `identity.py` — identidades sintéticas (UA/viewport/WebGL/locale/sec-ch-ua/hardware coerentes)
@@ -27,27 +29,40 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   - `captcha.py` — resolução opcional (2captcha via `CAPTCHA_API_KEY`); sem chave, só detecta e rotaciona
   - `src/scrapers/utils/stealth.py` — pacer (ritmo humano + horas mudas + pausa de café) + BFF direta + comportamento (home, digitação, mouse/scroll)
 - **Cache**: `src/cache/sqlite_cache.py`
-- **Config**: `config/default_settings.yaml` (seções `stealth:` e `scraping:` de ritmo)
-- **Dados**: `data/cidades_brazil.json` (5.570 cidades)
-- **Estado stealth**: `data/stealth_state/` (pool/identidades/suspeitas/pares/eventos) + `data/browser_profile/`
-- **CI/CD**: `.github/workflows/` (`fast` no PR + `integration` diário), `docs/ci.md`
+- **Config**: `config/default_settings.yaml` (seções `stealth:` e `scraping:` de ritmo), `config/hubs_coordenadas.json`
+- **Dados**: `data/cidades_brazil.json` (5.570 cidades), `data/nominatim_cache.json`
+- **Estado stealth**: `data/stealth_state/` (pool/identidades/suspeitas/pares/eventos) + `data/browser_profile/` (ambos gerados, gitignored)
+- **CI/CD**: `.github/workflows/` (`fast`, `fast-windows` e `webapp` no PR; `integration` + `e2e offline` diários), `docs/ci.md`
 
 > Stealth é 100% grátis e construído do zero. CLI: `findbus doctor` (diagnóstico) e
-> `findbus prewarm` (pool quente). Para rodar interativo/mais difícil de detectar:
-> `stealth.headed: true`. Para resolver captcha: `stealth.captcha_solver: "2captcha"` +
-> env `CAPTCHA_API_KEY`.
+> `findbus prewarm` (pool quente). O modo interativo de busca foi **removido** (Fase 3):
+> a busca sai pela API (`backend/main.py`) + webapp. Para rodar o browser de forma
+> mais difícil de detectar: `stealth.headed: true`. Para resolver captcha:
+> `stealth.captcha_solver: "2captcha"` + env `CAPTCHA_API_KEY`.
+
+## Backend e Webapp
+- O extra `[backend]` (fastapi, uvicorn, requests, beautifulsoup4) é necessário para a API e
+  para a coleta dos testes que importam fastapi: `uv sync --extra backend`
+  (fallback: `pip install -e ".[backend]"`).
+- Subir a API: `uv run uvicorn backend.main:app --port 8000`, ou
+  `python backend/main.py` / `backend/run_server.bat` (Windows) / `run_server.sh`
+  (fixam 127.0.0.1:8000). CORS é restrito a localhost/127.0.0.1 nas portas 3000/8000.
+- Webapp: `cd webapp && npm ci && npm run dev` (ou `npm run build && npm start`).
+  Env vars (exemplo em `webapp/.env.example`): `NEXT_PUBLIC_API_BASE` (fetch do browser,
+  inlined no build) e `API_BASE_INTERNAL` (rewrites do `next.config.js`) — ambas com
+  default `http://127.0.0.1:8000`.
 
 ## Plano de Expansão (Fases)
 1. ✅ Fase 1: Expandir DB de cidades — **concluído** (`data/cidades_brazil.json` tem 5.570 cidades)
 2. ✅ Fase 2: Melhorias no routing — **concluído** (BBOX pré-filtrado + desvio de rota em `distance.py`)
-3. ✅ Fase 3: Remover fallback sintético — **concluído** (onda de 2026-12-28, commit 18cdc23: fluxo interativo do `src/main.py` removido; sem mocks nos resultados)
-4. Fase 4a: Scraper QueroPassagem, DeOnibus
-5. Fase 4b: Hydra Scraper (Buson, BlaBlaCar)
-6. ✅ Fase 5: Atualizar testes — **concluído** (145 testes rápidos + 4 marcados `integration` + ruff)
+3. ✅ Fase 3: Remover fallback sintético — **concluído** (fluxo interativo do `src/main.py` removido; CLI ficou só com `doctor`/`prewarm`; sem mocks nos resultados)
+4. ✅ Fase 4a: Scraper QueroPassagem, DeOnibus — **concluído** (scrapers próprios em `src/scrapers/`, testados)
+5. ✅ Fase 4b: Buson, BlaBlaCar — **concluído** (implementado **sem** o pacote hydra — a dependência foi removida; scrapers próprios em `src/scrapers/`)
+6. ✅ Fase 5: Atualizar testes — **concluído** (147 testes rápidos + 4 marcados `integration` + ruff)
 
 **Adicionados nesta onda:**
 - Operação do stealth: `doctor`, `prewarm`, `audit` (JSONL)
-- CI/CD: GitHub Actions (`fast` + `integration` diário) + dependabot
+- CI/CD: GitHub Actions (`fast` + `fast-windows` + `webapp` no PR; `integration` + `e2e offline` diários) + dependabot
 - Ruff como padrão de lint (`[tool.ruff]` no `pyproject.toml`)
 
 ## Hooks Configurados
@@ -58,15 +73,24 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 ## Qualidade
 - Testes core: `test_graph.py`, `test_cache.py`, `test_scraper_cache_integration.py`
 - Testes anti-detecção: `test_stealth_system.py` (pool, identidades, pacer diário, prewarm, auditoria, doctor, captcha)
-- Testes de scrapers: `test_clickbus_scraper.py`, `test_buser_scraper.py`, `test_flixbus_scraper.py`
-- **Total: 145 testes rápidos + 4 marcados `integration` (rede real)**
-  - Rápida: `python -m pytest tests/ -q` (o `addopts` do pyproject já exclui `integration`)
-  - Integração (CI): `python -m pytest tests/ -m integration -v`
+- Testes de scrapers: `test_clickbus_scraper.py`, `test_buser_scraper.py`, `test_flixbus_scraper.py`,
+  `test_queropassagem_scraper.py`, `test_deonibus_scraper.py`, `test_buson_scraper.py`,
+  `test_blaBLaCar_scraper.py`, `test_booking_urls.py`
+- E2E: `test_e2e.py` (pipeline via TestClient) + `test_e2e_browser.py` (fluxo completo no browser),
+  ambos manuais por padrão; o CI diário roda o fluxo offline com cache semeada
+  (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
+- **Total: 147 testes rápidos (suíte fast) + 4 marcados `integration` (rede real) + 18 testes nos 2 arquivos manuais de e2e**
+  - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py`
+    (o `addopts` do pyproject já exclui `integration`)
+  - Integração (CI diário): `python -m pytest tests/ -m integration -q`
+  - E2E offline (CI diário): `python tests/e2e_seed_cache.py` + `python -m pytest tests/test_e2e.py tests/test_e2e_browser.py -v`
 - **Lint**: `python -m ruff check src/ tests/` (config em `pyproject.toml`)
 - A suíte rápida + ruff devem passar antes de considerar qualquer tarefa concluída
 
 ## CI
-- `.github/workflows/ci.yml` — job `fast` (push/PR): ruff + suíte rápida
-- `.github/workflows/integration-daily.yml` — job `integration` (cron diário + dispatch): suíte de rede real
-- `.github/dependabot.yml` — atualizações semanais (pip + github-actions)
+- `.github/workflows/ci.yml` — jobs `fast` (ubuntu), `fast-windows` (windows) e `webapp`
+  (npm ci + next build + eslint), a cada push/PR em `main`
+- `.github/workflows/integration-daily.yml` — jobs `integration` (suíte de rede real) e
+  `e2e` (offline/determinístico, cache semeada), cron diário (`0 12 * * *` UTC) + dispatch
+- `.github/dependabot.yml` — atualizações semanais (pip + npm + github-actions)
 - `docs/ci.md` — como o CI roda + equivalentes locais
