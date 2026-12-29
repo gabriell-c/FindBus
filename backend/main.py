@@ -109,6 +109,12 @@ async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: flo
     """Runs scraper with timeout + retries.
     Retries avoid transient network hiccups and give Playwright a chance to load slow sites.
     Uses a semaphore to limit concurrent browser instances (critical on Windows).
+
+    Usa o método público ``search`` (com cache) em vez do ``_search`` cru:
+    trechos já raspados ficam em data/scraper_cache.db (TTL em
+    ``settings.scraping.cache_ttl_hours``) e a busca NÃO toca a rede quando
+    há entrada válida — é assim que o e2e offline do CI (seed do cache)
+    funciona. Cache vazio/expirado segue o caminho original (scrape).
     """
     import inspect
     logger.debug("safe_search: starting %s for %s -> %s", scraper.source_name, origin_city.name, dest_city.name)
@@ -117,7 +123,9 @@ async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: flo
     date_obj = travel_date if isinstance(travel_date, datetime) else datetime.combine(travel_date, datetime.min.time())
     for attempt in range(1, retries + 2):  # 1 initial + retries retries
         try:
-            coro = scraper._search(origin_city, dest_city, date_obj)
+            # ``search`` é sempre um coroutine (herdado de BaseScraper); a
+            # branch sync abaixo é legado para um scraper síncrono hipotético.
+            coro = scraper.search(origin_city, dest_city, date_obj)
             if inspect.iscoroutine(coro):
                 async with _BROWSER_SEMAPHORE:
                     logger.debug("safe_search: %s acquired semaphore, running...", scraper.source_name)
@@ -127,7 +135,7 @@ async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: flo
             async with _BROWSER_SEMAPHORE:
                 logger.debug("safe_search: %s acquired semaphore (sync), running...", scraper.source_name)
                 result = await asyncio.wait_for(
-                    asyncio.to_thread(lambda: scraper._search(origin_city, dest_city, date_obj)),
+                    asyncio.to_thread(lambda: scraper.search(origin_city, dest_city, date_obj)),
                     timeout=timeout,
                 )
                 logger.debug("safe_search: %s returned %d trips (sync)", scraper.source_name, len(result))

@@ -139,6 +139,8 @@ _add_cities.py
 add_cities.py
 reproduce_*.py
 e2e_*.py
+# Script de seed do e2e offline do CI (roda no runner; versionado de propósito)
+!tests/e2e_seed_cache.py
 run_*.bat
 run_*.py
 scraper_debug*.py
