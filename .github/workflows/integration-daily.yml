@@ -1,14 +1,21 @@
-# FindBus — nightly integration suite.
+# FindBus — nightly suites.
 #
-# Runs the real-network tests (`pytest -m integration`) on a daily cron and
-# on manual dispatch. It is split from ci.yml on purpose: the PR flow
-# (fast gates) and the cron flow have different concurrency rules, and the
-# integration job may not be cancelled just because a push landed.
+# Two jobs, both on the daily cron + manual dispatch:
+#   * integration — real-network tests (`pytest -m integration`)
+#   * e2e         — REAL but DETERMINISTIC and OFFLINE browser flow: the
+#                  scraper cache is seeded (tests/e2e_seed_cache.py) so no
+#                  scraper touches the OTAs or the proxy pool on the runner;
+#                  both servers + a headless Chromium exercise the full
+#                  user flow (webapp -> API -> browser).
 #
-# Why it can be slow (timeout-minutes: 30): the tests hit the real network
-# (ClickBus/FlixBus/etc. through the stealth orchestrator, plus a real
-# scraper search via the API). Network flakiness is expected on a daily
-# job; a single red run does not block merges.
+# Split from ci.yml on purpose: the PR flow (fast gates) and the cron flow
+# have different concurrency rules, and the nightly jobs may not be
+# cancelled just because a push landed.
+#
+# Why it can be slow (timeout-minutes: 30): the integration job hits the
+# real network (ClickBus/FlixBus/etc. through the stealth orchestrator,
+# plus a real scraper search via the API). Network flakiness is expected
+# on a daily job; a single red run does not block merges.
 
 name: Integration (daily)
 
@@ -72,33 +79,110 @@ jobs:
             libdbus-1-3 libgtk-3-0 libx11-xcb1 libasound2
 
       # Only the tests explicitly marked `integration` (real network).
-      # The manual e2e scripts stay excluded: they are not marked and need
-      # running servers (see docs/ci.md).
+      # The manual e2e scripts stay excluded from this job: they are not
+      # marked, and the offline browser flow has its own dedicated job
+      # below (`e2e`).
       - name: Run integration suite
         run: uv run pytest tests/ -m integration -q
 
-  # ---------------------------------------------------------------------------
-  # e2e — intentionally NOT enabled.
-  #
-  # tests/test_e2e_browser.py is a script-style browser test that drives the
-  # Next.js frontend (webapp/) against http://localhost:3000 while the
-  # backend API is up. It is not marked `integration`, and enabling it here
-  # would require a Node.js toolchain, `npm ci` in webapp/,
-  # starting both servers, and waiting for the dev server to stabilize —
-  # a pipeline with no current value (the flow it covers is validated
-  # manually). Re-enable it only when that pipeline is actually built, e.g.:
-  #
-  #   e2e:
-  #     name: e2e — browser flow (webapp + API)
-  #     runs-on: ubuntu-latest
-  #     timeout-minutes: 30
-  #     steps:
-  #       - uses: actions/checkout@v4
-  #       - uses: actions/setup-node@v4
-  #         with: { node-version: 26 }
-  #       - run: cd webapp && npm ci
-  #       - run: uv sync --locked --extra dev --extra backend
-  #       - run: uv run python -m patchright install chromium
-  #       # start backend API + `next dev`, wait for :3000, then:
-  #       - run: uv run pytest tests/test_e2e_browser.py -q
-  # ---------------------------------------------------------------------------
+  e2e:
+    name: e2e (diário, offline/determinístico)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    # Deterministic OFFLINE e2e: the browser flow is REAL (webapp + API +
+    # Chromium) but the search results come from a seeded scraper cache
+    # (tests/e2e_seed_cache.py) — no OTA network, no proxy pool burn.
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # Same uv pattern as the fast/integration jobs: Python 3.13 + the
+      # locked environment (dev + backend extras carry pytest, uvicorn,
+      # fastapi and the scraper stack).
+      - name: Set up uv (Python 3.13)
+        uses: actions/setup-uv@v4
+        with:
+          version: "0.12.x"
+          python-version: "3.13"
+          cache: true
+
+      - name: Install locked environment (project + dev + backend extras)
+        run: uv sync --locked --extra dev --extra backend
+
+      # tests/test_e2e_browser.py drives Chromium via `playwright.sync_api`;
+      # install the system libs + the browser binary the same way the
+      # integration job does for patchright (same dependency set;
+      # `install-deps` handles sudo itself, as on that job).
+      - name: Install Playwright Chromium
+        run: |
+          uv run python -m playwright install-deps chromium
+          uv run python -m playwright install chromium
+
+      # Seed data/scraper_cache.db so every search the flow performs is a
+      # cache hit (TTL 6h, timestamps written now). Deterministic: fixed
+      # routes/dates, no network.
+      - name: Seed deterministic scraper cache
+        run: uv run python tests/e2e_seed_cache.py
+
+      # Backend API on :8000 — the direct `.venv/bin/uvicorn` binary keeps
+      # the PID exact (a `uv run` wrapper would make teardown ambiguous).
+      # `PYTHONPATH=.` makes `backend`/`src` importable regardless of how
+      # the console script builds its sys.path (the editable install only
+      # exposes the CONTENTS of src/).
+      - name: Start backend API (:8000)
+        run: |
+          PYTHONPATH=. .venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000 &
+          echo $! > .e2e_backend.pid
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/docs > /dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8000/docs > /dev/null
+
+      # Webapp on :3000 — `npm ci` against the committed lockfile, prod
+      # build, then `next start` (default port 3000; the browser test uses
+      # http://localhost:3000). `next start` must run with CWD=webapp/
+      # (it locates the `.next` build from there); the PID file is written
+      # to the repo root so the teardown below finds it. Direct `node`
+      # launch keeps the PID exact (an `npm run` wrapper would be a
+      # wrapper whose child outlives the kill).
+      - name: Set up Node.js (26)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: webapp/package-lock.json
+
+      - name: Install webapp dependencies
+        run: npm ci
+        working-directory: webapp
+
+      - name: Build webapp
+        run: npm run build
+        working-directory: webapp
+
+      - name: Start webapp (:3000)
+        run: |
+          cd webapp
+          node node_modules/next/dist/bin/next start -p 3000 &
+          echo $! > ../.e2e_webapp.pid
+          for _ in $(seq 1 45); do
+            curl -fsS http://127.0.0.1:3000 > /dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:3000 > /dev/null
+
+      # test_e2e.py = API pipeline via TestClient (hermetic, no servers
+      # needed); test_e2e_browser.py = the full browser flow against both
+      # servers started above.
+      - name: Run e2e suite (TestClient + browser)
+        run: uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v
+
+      # Teardown: kill ONLY the PIDs this job registered.
+      - name: Stop servers
+        if: always()
+        run: |
+          [ -f .e2e_backend.pid ] && kill "$(cat .e2e_backend.pid)" 2>/dev/null || true
+          [ -f .e2e_webapp.pid ] && kill "$(cat .e2e_webapp.pid)" 2>/dev/null || true
+          rm -f .e2e_backend.pid .e2e_webapp.pid

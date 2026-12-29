@@ -5,7 +5,7 @@ GitHub Actions pipelines for FindBus. Files:
 | File | Triggers | Purpose |
 |---|---|---|
 | `.github/workflows/ci.yml` | push / PR to `main` | Fast gates: lint + no-network test suite (linux + windows), webapp build |
-| `.github/workflows/integration-daily.yml` | daily cron (`0 12 * * *` UTC) + manual dispatch | Real-network tests (`-m integration`) |
+| `.github/workflows/integration-daily.yml` | daily cron (`0 12 * * *` UTC) + manual dispatch | Real-network tests (`-m integration`) + offline/deterministic browser e2e |
 | `.github/dependabot.yml` | weekly | Dependency updates (pip + npm + github-actions) |
 
 ## Design principles
@@ -48,18 +48,22 @@ same ref are cancelled by newer pushes).
    — everything except real-network tests (excluded by the
    `-m 'not integration'` addopt in `pyproject.toml`) and the two manual
    e2e scripts (script-style, not pytest-marked; they need running
-   servers). ~120 tests, seconds on a runner.
+   servers). **147 tests** (plus 4 `integration`-marked ones, run by the
+   nightly job instead), seconds on a runner.
 
 ### `webapp` (ubuntu-latest)
 
-Node 26 toolchain (matches `@types/node` 26.x in `webapp/package.json`):
+Node 26 runner (Next.js `engines` floor from the lock: `>=20.9.0`; the
+lock carries `@types/node` 24.19.5 — type definitions only, no runtime
+constraint):
 
 1. `npm ci` in `webapp/` — installs against the committed
    `webapp/package-lock.json` (npm cache keyed on that file).
 2. `npm run build` — production Next.js build (`next build`).
-3. `npm run lint` — eslint step. The `lint` script is being added in
-   parallel on the webapp track; this CI step is already in place and will
-   turn green as soon as the script lands.
+3. `npm run lint` — `eslint .` (ESLint 9 flat config in
+   `webapp/eslint.config.mjs`). The `lint` script is present in
+   `webapp/package.json`, so this step runs for real; a `typecheck`
+   script (`tsc --noEmit`) also exists but is not part of the CI gate.
 
 ## Job: `integration` (integration-daily.yml)
 
@@ -80,15 +84,38 @@ in-flight nightly run (different concurrency groups).
    the real network through the scrapers; a single red daily run does not
    block merges.
 
-### `e2e` job — intentionally not enabled
+### `e2e` job — offline/deterministic browser flow
 
 `tests/test_e2e_browser.py` is a script-style browser test that drives the
 Next.js frontend (`webapp/`) against `http://localhost:3000` while the
-backend API is up. It is **not** marked `integration`, and running it
-on CI would need a Node.js toolchain, `npm ci` in `webapp/`,
-both servers started, and dev-server stabilization — a pipeline with no
-current value. It is documented as a commented-out job inside
-`integration-daily.yml`; re-enable it only when that pipeline is built.
+backend API is up on `:8000`. It runs on the **same daily cron + manual
+dispatch** as `integration`, but it is **offline and deterministic**: no
+scraper touches the real OTAs and the proxy pool is never burned.
+
+How it stays offline — the search results come from a **seeded scraper
+cache** (`data/scraper_cache.db`), not from the network:
+
+1. `uv run python tests/e2e_seed_cache.py` inserts deterministic
+   `TripSegment`s for the routes/dates the browser test exercises
+   (`São Paulo → Curitiba` and `São Paulo → Rio de Janeiro`, for *today*
+   and *tomorrow* — the front defaults its departure date to "today" via
+   `new Date()`, and the extra day covers a runner that rolls over UTC
+   midnight). Timestamps are written "now", so they are fresh within the
+   cache TTL (`settings.scraping.cache_ttl_hours`, 6h). The seed covers
+   direct legs for every enabled provider **and** the legs of the top hub
+   (the API only checks the closest hub once it has ≥15 direct trips, and
+   the seed provides 21), so even the combined-route path is a cache hit.
+2. Both servers start: `uvicorn backend.main:app` on `:8000` and
+   `next start` on `:3000`, each with its PID registered in
+   `.e2e_backend.pid` / `.e2e_webapp.pid` and a short curl health retry.
+3. `uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v` runs the
+   hermetic TestClient pipeline test plus the full browser flow.
+4. An `always()` teardown kills **only** the two registered PIDs.
+
+Job steps: check out → `setup-uv` (Python 3.13, same pattern as the fast
+job) → `uv sync --locked --extra dev --extra backend` → Playwright
+Chromium (`install-deps` + `install`) → seed → backend → webapp
+(`npm ci` + `npm run build` + `next start`) → e2e suite → teardown.
 
 ## Local equivalents
 
@@ -109,6 +136,16 @@ cd webapp && npm ci && npm run build && npm run lint
 uv run python -m patchright install chromium   # if available locally
 uv run python -m camoufox fetch
 uv run pytest tests/ -m integration -q
+
+# 6. Offline/deterministic e2e (mirrors the `e2e` CI job, no real network):
+#    seed the cache, then run the two test files with no servers up.
+uv run python tests/e2e_seed_cache.py
+uv run pytest tests/test_e2e.py tests/test_e2e_seed_cache.py -q
+# The browser half needs both servers running locally:
+#   uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000 &   # API
+#   cd webapp && npm ci && npm run build && npm run start -p 3000 &  # front
+#   uv run python -m playwright install chromium   # one-time
+#   uv run pytest tests/test_e2e_browser.py -v
 ```
 
 ## Dependabot
