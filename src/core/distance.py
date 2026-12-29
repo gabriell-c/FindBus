@@ -1,10 +1,13 @@
 """Distance calculations and hub filtering for FindBus."""
 import json
+import logging
 import math
 import unicodedata
 from pathlib import Path
 from src.config import settings
 from src.core.models import City
+
+log = logging.getLogger(__name__)
 
 DATA_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "cidades_brazil.json"
 HUBS_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "hubs_coordenadas.json"
@@ -209,14 +212,17 @@ def filter_viable_hubs_bounded(
     origin: City,
     destination: City,
     all_cities: list[City],
-    min_population: int = 60_000,
+    min_population: int | None = None,
     max_radius_km: int = 200,
 ) -> list[City]:
     """Filtro de hubs com pré-filtro BBOX: 5.570 cidades → centenas de candidatas.
 
     Recupera da grade coarse cacheada só as cidades dentro do corredor
     origem→destino expandido (route_bbox) e aplica a mesma lógica exata de hoje.
+    `min_population=None` usa settings.rules.min_population_for_hub.
     """
+    if min_population is None:
+        min_population = settings.rules.min_population_for_hub
     grid = _get_city_grid(all_cities)
     bbox = route_bbox(origin, destination, expansion_km=max_radius_km)
     candidates: list[City] = []
@@ -231,12 +237,13 @@ def filter_viable_hubs(
     origin: City,
     destination: City,
     all_cities: list[City],
-    min_population: int = 60_000,
+    min_population: int | None = None,
     max_radius_km: int = 200,
 ) -> list[City]:
     """
     Filtra cidades-hub viáveis com base em:
-    1. População mínima (escalada por distância para rotas longas)
+    1. População mínima (escalada por distância para rotas longas;
+       `min_population=None` usa settings.rules.min_population_for_hub)
     2. Distância perpendicular à linha origem-destino
     3. Distância máxima do raio
 
@@ -253,23 +260,46 @@ class CityRepository:
         self._load_hub_ids()
 
     def _load_cities(self):
+        """Carrega data/cidades_brazil.json.
+
+        Arquivo inexistente → aviso + lista vazia (repositório não quebra).
+        JSON corrompido → raise explícito: o repositório não pode operar cego.
+        """
+        if not DATA_PATH.exists():
+            log.warning("Arquivo de cidades não encontrado em %s — repositório segue vazio.", DATA_PATH)
+            return
         try:
             with open(DATA_PATH, encoding="utf-8") as f:
                 data = json.load(f)
-            self.cities = [City(**city) for city in data]
-            print(f"[CityRepo] Loaded {len(self.cities)} cities from {DATA_PATH}")
-        except Exception as e:
-            print(f"[CityRepo] Error loading cities: {e}")
+        except json.JSONDecodeError as e:
+            raise RuntimeError(f"Arquivo de cidades corrompido (JSON inválido) em {DATA_PATH}: {e}") from e
+        self.cities = [City(**city) for city in data]
+        log.info("CityRepository: %d cidades carregadas de %s", len(self.cities), DATA_PATH)
 
     def _load_hub_ids(self):
+        """Carrega config/hubs_coordenadas.json (opcional; inexistente → aviso).
+
+        O arquivo pode ser um objeto {"hub_ids": [...]} ou a lista atual de
+        hubs (cada registro com "ibge_id"). JSON corrompido → raise explícito.
+        """
+        if not HUBS_PATH.exists():
+            log.warning("Arquivo de hubs não encontrado em %s — seguindo sem hubs extraídos.", HUBS_PATH)
+            return
         try:
-            if HUBS_PATH.exists():
-                with open(HUBS_PATH, encoding="utf-8") as f:
-                    data = json.load(f)
-                self.hub_ids = set(data.get("hub_ids", []))
-                print(f"[CityRepo] Loaded {len(self.hub_ids)} hub IDs")
-        except Exception:
-            pass
+            with open(HUBS_PATH, encoding="utf-8") as f:
+                data = json.load(f)
+        except json.JSONDecodeError as e:
+            raise RuntimeError(f"Arquivo de hubs corrompido (JSON inválido) em {HUBS_PATH}: {e}") from e
+        if isinstance(data, dict):
+            ids = data.get("hub_ids", [])
+        elif isinstance(data, list):
+            ids = [entry.get("ibge_id") for entry in data if isinstance(entry, dict)]
+        else:
+            raise RuntimeError(
+                f"Formato inesperado em {HUBS_PATH}: esperado objeto com 'hub_ids' ou lista de hubs."
+            )
+        self.hub_ids = {i for i in ids if i is not None}
+        log.info("CityRepository: %d hub IDs carregados de %s", len(self.hub_ids), HUBS_PATH)
 
     def resolve(self, query: str) -> City | None:
         search_term = _normalize_string(query)

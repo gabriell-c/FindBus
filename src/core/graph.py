@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from src.config import settings
 from src.core.models import City, TripSegment, ConnectionInfo, RouteOption
@@ -5,6 +6,8 @@ from src.core.models import City, TripSegment, ConnectionInfo, RouteOption
 # (geometria pura, vizinha do haversine) — re-exportado aqui para evitar
 # import circular, já que o filtro de hubs em distance.py consome a função.
 from src.core.distance import route_deviation_factor
+
+log = logging.getLogger(__name__)
 
 __all__ = [
     "calculate_savings",
@@ -52,6 +55,15 @@ def meets_savings_threshold(direct_price: float, combined_price: float) -> bool:
             savings_brl >= settings.rules.min_savings_brl)
 
 
+def _is_hub_city(city: City, hub_city: City) -> bool:
+    """Se a cidade é o hub: por ibge_id quando os dois lados têm; senão, nome + UF."""
+    if city is hub_city:
+        return True
+    if city.ibge_id and hub_city.ibge_id:
+        return city.ibge_id == hub_city.ibge_id
+    return (city.name, city.state) == (hub_city.name, hub_city.state)
+
+
 def build_combined_routes(
     first_legs: list[TripSegment],
     second_legs: list[TripSegment],
@@ -61,6 +73,10 @@ def build_combined_routes(
     """Cruza todas as combinações de primeira perna (O->H) com segunda perna (H->D).
 
     Para cada par (leg1, leg2):
+    0. Coerência com o hub: leg1 tem que terminar em `hub_city` e leg2 tem que
+       partir dele (ibge_id, ou nome + UF quando faltante). Par incoerente é
+       pulado com log.debug — quem chama pode passar pernas puras O→H/H→D
+       malformadas sem estourar a função.
     1. Verifica se a janela de conexão é viável
        (``min_connection_minutes`` <= delta <= ``max_connection_minutes``).
     2. Calcula o preço total combinado.
@@ -74,7 +90,20 @@ def build_combined_routes(
     combined_routes: list[RouteOption] = []
 
     for leg1 in first_legs:
+        if not _is_hub_city(leg1.destination_city, hub_city):
+            log.debug(
+                "Perna O->H fora do hub descartada: termina em %s, hub esperado %s",
+                leg1.destination_city.name, hub_city.name,
+            )
+            continue
         for leg2 in second_legs:
+            if not _is_hub_city(leg2.origin_city, hub_city):
+                log.debug(
+                    "Perna H->D fora do hub descartada: parte de %s, hub esperado %s",
+                    leg2.origin_city.name, hub_city.name,
+                )
+                continue
+
             if not is_connection_viable(leg1.arrival, leg2.departure):
                 continue
 

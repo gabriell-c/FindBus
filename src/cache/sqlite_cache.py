@@ -1,11 +1,15 @@
 import json
+import logging
 import sqlite3
 import time
 from pathlib import Path
 
+from pydantic import ValidationError
 
 from src.core.models import TripSegment
 from src.config import settings
+
+log = logging.getLogger(__name__)
 
 
 class ScraperCache:
@@ -18,14 +22,11 @@ class ScraperCache:
 
     def __init__(self, ttl_hours: int, db_path: Path | None = None):
         self.ttl_seconds = ttl_hours * 3600
-        if db_path is not None:
-            db_path = Path(db_path)
-        elif Path(__file__).resolve().parent.parent.parent == Path(__file__).resolve().parent.parent.parent:
-            # Default to data/scraper_cache.db in project root
+        if db_path is None:
+            # Caminho fixo do projeto: data/scraper_cache.db na raiz.
+            # O cache nunca é :memory: — ele precisa sobreviver entre execuções.
             db_path = Path(__file__).resolve().parent.parent.parent / "data" / "scraper_cache.db"
-        else:
-            db_path = ":memory:"
-        self.db_path = db_path
+        self.db_path = Path(db_path)
         self.conn = sqlite3.connect(self.db_path, detect_types=sqlite3.PARSE_DECLTYPES, check_same_thread=False)
         self._ensure_table()
 
@@ -50,6 +51,10 @@ class ScraperCache:
 
     def get(self, source: str, origin: str, destination: str, travel_date: str) -> list[TripSegment] | None:
         """Return cached ``TripSegment`` list if present and not expired.
+
+        Linha corrompida (JSON inválido ou registro fora do schema) vira miss
+        parcial: o registro ruim é descartado com log.warning e nunca propaga
+        exceção para o chamador.
         """
         now = int(time.time())
         cur = self.conn.execute(
@@ -71,9 +76,25 @@ class ScraperCache:
             )
             self.conn.commit()
             return None
-        # deserialize
-        dicts = json.loads(data_json)
-        return [TripSegment.parse_obj(d) for d in dicts]
+        try:
+            dicts = json.loads(data_json)
+        except json.JSONDecodeError:
+            # Corrupção total da linha → trata a chave como miss.
+            log.warning(
+                "Linha de cache com JSON inválido descartada como miss: %s/%s/%s/%s",
+                source, origin, destination, travel_date,
+            )
+            return None
+        segments: list[TripSegment] = []
+        for item in dicts:
+            try:
+                segments.append(TripSegment.model_validate(item))
+            except ValidationError:
+                log.warning(
+                    "Registro de cache fora do schema descartado: %s/%s/%s/%s (registro: %r)",
+                    source, origin, destination, travel_date, item,
+                )
+        return segments
 
     def set(self, source: str, origin: str, destination: str, travel_date: str, trips: list[TripSegment]):
         """Store a list of ``TripSegment`` objects in the cache.

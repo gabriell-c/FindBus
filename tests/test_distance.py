@@ -1,5 +1,6 @@
 import time
 import unittest
+import pytest
 from src.config import settings
 from src.core.distance import (
     CityRepository,
@@ -304,6 +305,64 @@ class TestDistance(unittest.TestCase):
             [c.ibge_id for c in bounded_result],
             [c.ibge_id for c in legacy_result],
         )
+
+
+# ---------------------------------------------------------------------------
+# P23: filtro de hubs lê min_population_for_hub da config (não do hardcode)
+# ---------------------------------------------------------------------------
+
+def test_filter_viable_hubs_uses_config_min_population_for_hub(monkeypatch):
+    """Mudar settings.rules.min_population_for_hub muda o comportamento do filtro."""
+    repo = CityRepository()
+    rp = repo.resolve("Ribeirão Preto")
+    curitiba = repo.resolve("Curitiba")
+    all_cities = repo.get_all_cities()
+
+    baseline = [c.ibge_id for c in filter_viable_hubs(rp, curitiba, all_cities)]
+    assert len(baseline) > 0
+    # O baseline carrega hubs com população real (80-150 mil) — abaixo de 1e9.
+    assert any(c.population for c in filter_viable_hubs(rp, curitiba, all_cities))
+
+    # População mínima absurda: nenhuma cidade com população real passa no filtro
+    # (só restariam cidades com population nula, que o filtro não alcança).
+    monkeypatch.setattr(settings.rules, "min_population_for_hub", 10**9)
+    for hub in filter_viable_hubs(rp, curitiba, all_cities):
+        assert hub.population is None or hub.population >= 10**9
+
+
+# ---------------------------------------------------------------------------
+# P27: CityRepository com arquivo inexistente/corrompido
+# ---------------------------------------------------------------------------
+
+def test_city_repository_missing_files_yield_empty_repository(monkeypatch, tmp_path):
+    import src.core.distance as distance_module
+    monkeypatch.setattr(distance_module, "DATA_PATH", tmp_path / "cidades_inexistentes.json")
+    monkeypatch.setattr(distance_module, "HUBS_PATH", tmp_path / "hubs_inexistentes.json")
+    repo = CityRepository()
+    assert repo.cities == []
+    assert repo.hub_ids == set()
+
+
+def test_city_repository_corrupted_cities_file_raises(monkeypatch, tmp_path):
+    import src.core.distance as distance_module
+    cities_file = tmp_path / "cidades.json"
+    cities_file.write_text("{json corrompido", encoding="utf-8")
+    monkeypatch.setattr(distance_module, "DATA_PATH", cities_file)
+    monkeypatch.setattr(distance_module, "HUBS_PATH", tmp_path / "hubs_inexistentes.json")
+    with pytest.raises(RuntimeError, match="cidades corrompido"):
+        CityRepository()
+
+
+def test_city_repository_corrupted_hubs_file_raises(monkeypatch, tmp_path):
+    import src.core.distance as distance_module
+    cities_file = tmp_path / "cidades.json"
+    cities_file.write_text("[]", encoding="utf-8")
+    hubs_file = tmp_path / "hubs.json"
+    hubs_file.write_text("{hubs corrompidos", encoding="utf-8")
+    monkeypatch.setattr(distance_module, "DATA_PATH", cities_file)
+    monkeypatch.setattr(distance_module, "HUBS_PATH", hubs_file)
+    with pytest.raises(RuntimeError, match="hubs corrompido"):
+        CityRepository()
 
 
 if __name__ == "__main__":

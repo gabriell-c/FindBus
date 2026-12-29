@@ -4,10 +4,14 @@ URLs de busca dos sites de ônibus.
 Buser só aceita /onibus/{origem-uf}/{destino-uf}?data=YYYY-MM-DD.
 /busca?from=... dá 404.
 """
+import logging
 import unicodedata
 from datetime import date, datetime
 from typing import Union
+
 from src.core.models import City
+
+log = logging.getLogger(__name__)
 
 
 DateLike = Union[datetime, date, str]
@@ -68,7 +72,29 @@ def build_flixbus_url(origin: City, destination: City, travel_date: DateLike) ->
     )
 
 
-def get_booking_url(source: str, origin: City, destination: City, travel_date: DateLike) -> str:
+def build_deonibus_url(origin: City, destination: City) -> str:
+    """URL de busca DeOnibus: {origem}-todos-para-{destino}-todos (sem data na URL).
+
+    Mesmo padrão que o scraper deonibus e o backend/main.py usam.
+    """
+
+    def deonibus_slug(city: City) -> str:
+        if city.slug_deonibus:
+            return city.slug_deonibus
+        base = _ascii_slug(city.name)
+        state = (city.state or "").lower()
+        return f"{base}-{state}" if state else base
+
+    return f"https://deonibus.com/passagens-de-onibus/{deonibus_slug(origin)}-todos-para-{deonibus_slug(destination)}-todos"
+
+
+def get_booking_url(source: str, origin: City, destination: City, travel_date: DateLike) -> str | None:
+    """URL de booking por fonte.
+
+    Fonte desconhecida → None (com log.warning nomeando a source): quem chama
+    decide o fallback (ex.: a webapp leva à home de busca da operadora). Nunca
+    caímos silenciosamente em uma URL errada de outra operadora.
+    """
     source_lower = (source or "").lower()
     if "buser" in source_lower:
         return build_buser_url(origin, destination, travel_date)
@@ -76,4 +102,7 @@ def get_booking_url(source: str, origin: City, destination: City, travel_date: D
         return build_clickbus_url(origin, destination, travel_date)
     if "flixbus" in source_lower:
         return build_flixbus_url(origin, destination, travel_date)
-    return build_clickbus_url(origin, destination, travel_date)
+    if "deonibus" in source_lower:
+        return build_deonibus_url(origin, destination)
+    log.warning("Fonte desconhecida '%s' para URL de booking — retornando None.", source)
+    return None

@@ -82,6 +82,40 @@ class TestGraph(unittest.TestCase):
         # Verify waiting minutes ~45
         self.assertAlmostEqual(route.connection.waiting_minutes, 45, delta=1)
 
+    def _leg(self, origin, destination, dep, arr, price=150.0):
+        return TripSegment(
+            origin_city=origin,
+            destination_city=destination,
+            departure=dep,
+            arrival=arr,
+            price_brl=price,
+            bus_company="ClickBus",
+            source="clickbus",
+        )
+
+    def test_build_combined_routes_skips_malformed_legs(self):
+        """Perna malformada (não fecha no hub) não produz RouteOption (P28)."""
+        hub = City(ibge_id="3552906", name="São Paulo", state="SP", lat=-23.55, lon=-46.63)
+        other = City(ibge_id="4106902", name="Curitiba", state="PR", lat=-25.43, lon=-49.27)
+        end_city = City(ibge_id="3519101", name="Franca", state="SP", lat=-20.94, lon=-47.31)
+        origin = City(ibge_id="3548507", name="Ribeirão Preto", state="SP", lat=-21.18, lon=-47.81)
+
+        bad_leg1 = self._leg(origin, other, datetime(2026, 9, 20, 8, 0), datetime(2026, 9, 20, 10, 30))
+        good_leg2 = self._leg(hub, end_city, datetime(2026, 9, 20, 11, 15), datetime(2026, 9, 20, 14, 0), price=120.0)
+        bad_leg2 = self._leg(other, end_city, datetime(2026, 9, 20, 11, 15), datetime(2026, 9, 20, 14, 0), price=120.0)
+
+        # O->H malformada (termina em outra cidade) + perna boa -> nada
+        self.assertEqual(build_combined_routes([bad_leg1], [good_leg2], hub, self.direct_price), [])
+        # O->H boa + H->D malformada (parte de outra cidade) -> nada
+        good_leg1 = self._leg(origin, hub, datetime(2026, 9, 20, 8, 0), datetime(2026, 9, 20, 10, 30))
+        self.assertEqual(build_combined_routes([good_leg1], [bad_leg2], hub, self.direct_price), [])
+        # As duas malformadas -> nada
+        self.assertEqual(build_combined_routes([bad_leg1], [bad_leg2], hub, self.direct_price), [])
+        # Controle: perna coerente com o hub continua gerando rota
+        routes = build_combined_routes([good_leg1], [good_leg2], hub, self.direct_price)
+        self.assertEqual(len(routes), 1)
+        self.assertEqual(routes[0].connection.hub_city.ibge_id, "3552906")
+
     def test_route_deviation_factor_straight_line(self):
         """Hub sobre o eixo O-D: fator ≈ 1.0 (rota retilínea)."""
         o = City(ibge_id="1", name="O", state="SP", lat=-20.0, lon=-40.0)

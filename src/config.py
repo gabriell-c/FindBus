@@ -81,6 +81,8 @@ class RulesConfig(BaseModel):
     max_route_deviation_factor: float
     min_savings_percentage: float
     min_savings_brl: float
+    # População mínima para uma cidade entrar como hub (escalada p/ rotas longas).
+    min_population_for_hub: int = 60_000
 
 
 class SourceConfig(BaseModel):

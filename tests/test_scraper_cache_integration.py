@@ -8,29 +8,30 @@ from src.core.models import TripSegment, City
 
 
 def make_trip():
+    # Campos reais do modelo: 60 min de duração via departure/arrival
+    # (duration_minutes/waiting_minutes/total_price são computed fields).
     origin = City(id=1, name="A", state="ST", lat=0.0, lon=0.0, slug_clickbus=None, slug_buser=None, slug_flixbus=None, aliases=[])
     destination = City(id=2, name="B", state="ST", lat=1.0, lon=1.0, slug_clickbus=None, slug_buser=None, slug_flixbus=None, aliases=[])
+    departure = datetime(2026, 9, 13, 8, 0)
     return TripSegment(
         origin_city=origin,
         destination_city=destination,
-        departure=datetime.now(),
-        arrival=datetime.now(),
+        departure=departure,
+        arrival=departure + timedelta(minutes=60),
         price_brl=10.0,
         bus_company="TestCo",
         source="buser",
-        duration_minutes=60,
-        waiting_minutes=0,
-        total_price=10.0,
     )
 
 
-async def async_test_cache_integration(tmp_path):
+async def async_test_cache_integration(tmp_path, monkeypatch):
     # Use a fresh cache for the test
     test_db = tmp_path / "integration_cache.db"
     test_cache = ScraperCache(ttl_hours=1, db_path=test_db)
-    # Replace the global cache used by BaseScraper
+    # Substitui o cache global usado por BaseScraper; monkeypatch restaura o
+    # original ao final do teste (antes da conexão ser fechada, ver finally).
     import src.cache.sqlite_cache as cache_module
-    cache_module.cache = test_cache
+    monkeypatch.setattr(cache_module, "cache", test_cache)
 
     origin = City(id=1, name="Ribeirao Preto", state="SP", lat=0.0, lon=0.0, slug_clickbus=None, slug_buser="ribeirao-preto", slug_flixbus=None, aliases=[])
     destination = City(id=2, name="Curitiba", state="PR", lat=1.0, lon=1.0, slug_clickbus=None, slug_buser="curitiba", slug_flixbus=None, aliases=[])
@@ -45,21 +46,24 @@ async def async_test_cache_integration(tmp_path):
 
     scraper = BuserScraper()
     # Patch the concrete scraper's _search method
-    with patch.object(BuserScraper, "_search", fake_search):
-        # First call should miss cache and invoke fake_search
-        trips1 = await scraper.search(origin, destination, travel_date)
-        assert call_counter["count"] == 1
-        assert len(trips1) == 1
-        # Second call should hit cache and NOT invoke fake_search again
-        trips2 = await scraper.search(origin, destination, travel_date)
-        assert call_counter["count"] == 1  # unchanged
-        assert len(trips2) == 1
-        # Ensure the data returned is the same object values
-        assert trips2[0].price_brl == trips1[0].price_brl
+    try:
+        with patch.object(BuserScraper, "_search", fake_search):
+            # First call should miss cache and invoke fake_search
+            trips1 = await scraper.search(origin, destination, travel_date)
+            assert call_counter["count"] == 1
+            assert len(trips1) == 1
+            # Second call should hit cache and NOT invoke fake_search again
+            trips2 = await scraper.search(origin, destination, travel_date)
+            assert call_counter["count"] == 1  # unchanged
+            assert len(trips2) == 1
+            # Ensure the data returned is the same object values
+            assert trips2[0].price_brl == trips1[0].price_brl
+            assert trips2[0].duration_minutes == 60.0
+    finally:
+        # Fecha a conexão do cache de teste; o monkeypatch restaura o cache
+        # global original no teardown (antes que o tmp_path seja apagado).
+        test_cache.close()
 
-    # Clean up
-    test_cache.close()
 
-
-def test_cache_integration(tmp_path):
-    return asyncio.run(async_test_cache_integration(tmp_path))
+def test_cache_integration(tmp_path, monkeypatch):
+    return asyncio.run(async_test_cache_integration(tmp_path, monkeypatch))
