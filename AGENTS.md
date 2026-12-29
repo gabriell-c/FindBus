@@ -83,7 +83,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`)
   - Integração (CI diário): `python -m pytest tests/ -m integration -q`
-  - E2E offline (CI diário): `python tests/e2e_seed_cache.py` + `python -m pytest tests/test_e2e.py tests/test_e2e_browser.py -v`
+  - E2E offline (CI diário): `python tests/e2e_seed_cache.py` (seed determinístico, rotas de ida **e** volta) → sobe a API em `:8000` e a webapp em `:3000` → `python -m pytest tests/test_e2e.py tests/test_e2e_browser.py -v`
 - **Lint**: `python -m ruff check src/ tests/` (config em `pyproject.toml`)
 - A suíte rápida + ruff devem passar antes de considerar qualquer tarefa concluída
 
@@ -91,6 +91,9 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - `.github/workflows/ci.yml` — jobs `fast` (ubuntu), `fast-windows` (windows) e `webapp`
   (npm ci + next build + eslint), a cada push/PR em `main`
 - `.github/workflows/integration-daily.yml` — jobs `integration` (suíte de rede real) e
-  `e2e` (offline/determinístico, cache semeada), cron diário (`0 12 * * *` UTC) + dispatch
+  `e2e` (offline/determinístico, cache semeada, PIDs registrados em `.e2e_backend.pid`/
+  `.e2e_webapp.pid` + teardown `always()`), cron diário (`0 12 * * *` UTC) + dispatch
+- Jobs Python usam `astral-sh/setup-uv@v5` (uv 0.12.x, Python 3.13) + `uv sync --locked`;
+  jobs webapp/e2e usam `actions/setup-node@v4` (Node 24 LTS)
 - `.github/dependabot.yml` — atualizações semanais (pip + npm + github-actions)
 - `docs/ci.md` — como o CI roda + equivalentes locais

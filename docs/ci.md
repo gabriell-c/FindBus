@@ -34,7 +34,9 @@ same ref are cancelled by newer pushes).
 
 ### `fast` (ubuntu-latest) / `fast-windows` (windows-latest)
 
-1. `uv sync --locked --extra dev --extra backend` — locked env + dev extras
+1. `astral-sh/setup-uv@v5` (uv `0.12.x`, Python `3.13`, `cache: true` keyed
+   on `uv.lock`), then `uv sync --locked --extra dev --extra backend` —
+   locked env + dev extras
    (pytest, ruff, black) + backend extra (fastapi & friends). Needed even at
    collection time: `tests/test_api_search.py` imports `fastapi` (the test
    itself is marker-excluded from the fast suite, but pytest still imports
@@ -96,7 +98,9 @@ cache** (`data/scraper_cache.db`), not from the network:
 
 1. `uv run python tests/e2e_seed_cache.py` inserts deterministic
    `TripSegment`s for the routes/dates the browser test exercises
-   (`São Paulo → Curitiba` and `São Paulo → Rio de Janeiro`, for *today*
+   (`São Paulo → Curitiba` and `São Paulo → Rio de Janeiro`, plus their
+   return legs `Curitiba → São Paulo` and `Rio de Janeiro → São Paulo` —
+   the round-trip flow, P06, `return_date`, stays offline), for *today*
    and *tomorrow* — the front defaults its departure date to "today" via
    `new Date()`, and the extra day covers a runner that rolls over UTC
    midnight). Timestamps are written "now", so they are fresh within the
@@ -111,8 +115,9 @@ cache** (`data/scraper_cache.db`), not from the network:
    hermetic TestClient pipeline test plus the full browser flow.
 4. An `always()` teardown kills **only** the two registered PIDs.
 
-Job steps: check out → `setup-uv` (Python 3.13, same pattern as the fast
-job) → `uv sync --locked --extra dev --extra backend` → Playwright
+Job steps: check out → `astral-sh/setup-uv@v5` (Python 3.13, same pattern
+as the fast job) → `uv sync --locked --extra dev --extra backend` →
+Playwright
 Chromium (`install-deps` + `install`) → seed → backend → webapp
 (`npm ci` + `npm run build` + `next start`) → e2e suite → teardown.
 
@@ -137,14 +142,14 @@ uv run python -m camoufox fetch
 uv run pytest tests/ -m integration -q
 
 # 6. Offline/deterministic e2e (mirrors the `e2e` CI job, no real network):
-#    seed the cache, then run the two test files with no servers up.
-uv run python tests/e2e_seed_cache.py
-uv run pytest tests/test_e2e.py tests/test_e2e_seed_cache.py -q
-# The browser half needs both servers running locally:
-#   uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000 &   # API
-#   cd webapp && npm ci && npm run build && npm run start -p 3000 &  # front
-#   uv run python -m playwright install chromium   # one-time
-#   uv run pytest tests/test_e2e_browser.py -v
+#    seed the cache, start both servers, then run the suite.
+uv run python tests/e2e_seed_cache.py                      # a) deterministic seed
+uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000 &  # b) API on :8000
+cd webapp && npm ci && npm run build && npm run start -p 3000 & # c) front on :3000
+uv run python -m playwright install chromium   # one-time (browser half)
+uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v  # d) suite (repo root)
+# The CI job registers the two server PIDs in `.e2e_backend.pid` /
+# `.e2e_webapp.pid` and an `always()` teardown kills only those PIDs.
 ```
 
 ## Dependabot
@@ -156,6 +161,6 @@ Weekly checks:
   not covered by the pip ecosystem; add a `uv` ecosystem entry to
   `dependabot.yml` if Dependabot's uv support is enabled later.
 - **npm** — `webapp/package-lock.json` (Next.js frontend).
-- **github-actions** — keeps `actions/checkout`, `actions/setup-uv`,
+- **github-actions** — keeps `actions/checkout`, `astral-sh/setup-uv`,
   `actions/setup-node` current; also the expected source for SHA-pinned
   action versions once we move off the `@vN` tags.

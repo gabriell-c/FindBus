@@ -402,19 +402,26 @@ e 3 buscas reais do `test_flixbus_scraper.py`. O restante cobre:
 **E2E offline/determinístico** (roda no job diário `e2e` do CI, sem tocar nas OTAs):
 
 ```bash
-python tests/e2e_seed_cache.py          # semeia data/scraper_cache.db (rotas/datas fixas)
-python -m pytest tests/test_e2e.py tests/test_e2e_browser.py -v
+uv run python tests/e2e_seed_cache.py                  # a) semeia data/scraper_cache.db (rotas/datas fixas, ida + pernas de volta)
+uv run uvicorn backend.main:app --port 8000 &          # b) API em :8000 (no CI, PID registrado em .e2e_backend.pid)
+cd webapp && npm ci && npm run build && npm run start -p 3000 &  # c) front em :3000 (.e2e_webapp.pid no CI)
+uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v   # d) suíte e2e (raiz do repositório)
 ```
 
-Os 2 arquivos de e2e (18 testes) são script-style: o `test_e2e_browser.py` precisa da
-API em `:8000` e da webapp em `:3000` no ar; por isso ficam de fora da suíte rápida.
+Os 2 arquivos de e2e (18 testes: 13 no `test_e2e.py`, pipeline hermético via
+TestClient + 5 no `test_e2e_browser.py`, fluxo completo no browser) são
+script-style: o `test_e2e_browser.py` precisa da API em `:8000` e da webapp
+em `:3000` no ar; por isso ficam de fora da suíte rápida.
 
 **Lint:** `ruff check src/ tests/` (config em `pyproject.toml`, `select = E,F,I,UP,B`). O
 CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 
-> O job `e2e` diário é **offline**: os resultados vêm de um cache de scraper semeado
-> (`tests/e2e_seed_cache.py`) — nenhum scraper toca as OTAs nem o pool de proxies.
-> Detalhes em `docs/ci.md`.
+> O job `e2e` diário é **offline/determinístico**: os resultados vêm de um
+> cache de scraper semeado (`tests/e2e_seed_cache.py`, rotas de ida **e**
+> volta — o fluxo ida & volta também fica offline) — nenhum scraper toca as
+> OTAs nem o pool de proxies. O job registra os PIDs dos dois servidores em
+> `.e2e_backend.pid`/`.e2e_webapp.pid` e o teardown (`if: always()`) mata
+> **somente** esses PIDs. Detalhes em `docs/ci.md`.
 
 ---
 
