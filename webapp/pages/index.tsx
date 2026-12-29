@@ -14,6 +14,16 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? 'http://127.0.0.1:8000';
 const SEARCH_TIMEOUT_MS = 5 * 60 * 1000;
 const SEARCH_TIMEOUT_ERROR = 'A busca levou mais de 5 minutos e foi cancelada. Tente novamente.';
 
+/* Tema: lê a escolha do usuário (localStorage) ou a do sistema
+   (prefers-color-scheme). Em SSR, 'light' — mantém o HTML inicial igual. */
+type Theme = 'light' | 'dark';
+const readInitialTheme = (): Theme => {
+  if (typeof document === 'undefined') return 'light';
+  const saved = localStorage.getItem('theme');
+  if (saved === 'light' || saved === 'dark') return saved;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+};
+
 /**
  * P35 — key estável SEM índice de array: composta pelos campos da rota
  * (URL de booking, preço, partida da 1ª perna e source).
@@ -158,7 +168,7 @@ function Spotlight({ children, delay = 0 }: { children: ReactNode; delay?: numbe
 
 /* ═══════════════════════════ PAGE ═══════════════════════════ */
 export default function Home() {
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
   const [departureDate, setDepartureDate] = useState(() => {
@@ -192,18 +202,15 @@ export default function Home() {
     }
   }, []);
 
-  /* theme boot */
+  /* theme: aplica o atributo em <html> sempre que o tema muda. O estado já
+     vem do readInitialTheme (initialization no render), então o effect só
+     sincroniza o DOM — sem setState em cascata. */
   useEffect(() => {
-    const saved = localStorage.getItem('theme');
-    const prefers = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const init = saved === 'light' || saved === 'dark' ? saved : (prefers ? 'dark' : 'light');
-    setTheme(init);
-    document.documentElement.setAttribute('data-theme', init);
-  }, []);
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
   const toggleTheme = () => {
-    const next = theme === 'light' ? 'dark' : 'light';
+    const next: Theme = theme === 'light' ? 'dark' : 'light';
     setTheme(next);
-    document.documentElement.setAttribute('data-theme', next);
     localStorage.setItem('theme', next);
   };
 

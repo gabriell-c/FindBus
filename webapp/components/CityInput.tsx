@@ -3,7 +3,7 @@
  * Suporta correspondência exata, substring, sinônimos e fuzzy matching
  * com tolerância a erros de digitação e navegação por teclado
  */
-import { useState, useRef, useEffect, useCallback, useId } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo, useId } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -49,16 +49,22 @@ export function CityInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const listboxId = `${inputId}-sugestoes`;
-  const activeDescendantId =
-    isOpen && highlightedIndex >= 0 ? `${listboxId}-opcao-${highlightedIndex}` : undefined;
 
   const debouncedValue = useDebounce(value, debounceMs);
+  // Consulta vazia ⇒ dropdown fechado e sem sugestões: derivado no render
+  // (evita setState síncrono no effect, que causaria renders em cascata).
+  const hasQuery = debouncedValue.length > 0;
+  const activeSuggestions = useMemo(
+    () => (hasQuery ? suggestions : []),
+    [hasQuery, suggestions]
+  );
+  const dropdownOpen = isOpen && hasQuery;
+  const activeDescendantId =
+    dropdownOpen && highlightedIndex >= 0 ? `${listboxId}-opcao-${highlightedIndex}` : undefined;
 
   // Fetch suggestions when debounced value changes
   useEffect(() => {
-    if (!debouncedValue || debouncedValue.length < 1) {
-      setSuggestions([]);
-      setIsOpen(false);
+    if (!hasQuery) {
       return;
     }
 
@@ -78,7 +84,7 @@ export function CityInput({
       });
 
     return () => controller.abort();
-  }, [debouncedValue]);
+  }, [debouncedValue, hasQuery]);
 
   // Close on outside click
   useEffect(() => {
@@ -111,18 +117,18 @@ export function CityInput({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLInputElement>) => {
-      if (!isOpen) return;
+      if (!dropdownOpen) return;
 
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setHighlightedIndex((prev) => Math.min(prev + 1, suggestions.length - 1));
+        setHighlightedIndex((prev) => Math.min(prev + 1, activeSuggestions.length - 1));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setHighlightedIndex((prev) => Math.max(prev - 1, -1));
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        if (highlightedIndex >= 0 && highlightedIndex < suggestions.length) {
-          handleSelect(suggestions[highlightedIndex]);
+        if (highlightedIndex >= 0 && highlightedIndex < activeSuggestions.length) {
+          handleSelect(activeSuggestions[highlightedIndex]);
         } else if (value.trim()) {
           // If no match, allow the current value
           setIsOpen(false);
@@ -132,7 +138,7 @@ export function CityInput({
         setHighlightedIndex(-1);
       }
     },
-    [isOpen, suggestions, highlightedIndex, handleSelect, value]
+    [dropdownOpen, activeSuggestions, highlightedIndex, handleSelect, value]
   );
 
   const getMethodLabel = (method: string) => {
@@ -161,11 +167,9 @@ export function CityInput({
     }
   };
 
-  const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null);
-
-  useEffect(() => {
-    setPortalRoot(document.body);
-  }, []);
+  // Portal para document.body: constante no client; null em SSR (o dropdown
+  // só abre após interação, então não há mismatch de hidratação).
+  const portalRoot = typeof document === 'undefined' ? null : document.body;
 
   return (
     <div className="flex flex-col gap-2 w-full" ref={containerRef}>
@@ -181,11 +185,11 @@ export function CityInput({
             onChange(e.target.value);
             setHighlightedIndex(-1);
           }}
-          onFocus={() => { if (suggestions.length > 0) setIsOpen(true); }}
+          onFocus={() => { if (activeSuggestions.length > 0) setIsOpen(true); }}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           role="combobox"
-          aria-expanded={isOpen}
+          aria-expanded={dropdownOpen}
           aria-controls={listboxId}
           aria-activedescendant={activeDescendantId}
           aria-autocomplete="list"
@@ -195,7 +199,7 @@ export function CityInput({
       </div>
 
       {/* Suggestions Dropdown - renderizado via portal para evitar clipping */}
-      {isOpen && portalRoot && portalRect && createPortal(
+      {dropdownOpen && portalRoot && portalRect && createPortal(
         <div
           className="fixed z-50 mt-1 w-full max-w-sm bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden"
           style={{
@@ -207,9 +211,9 @@ export function CityInput({
           onMouseDown={(e) => e.stopPropagation()}
         >
           <div className="max-h-64 overflow-y-auto">
-            {suggestions.length > 0 ? (
+            {activeSuggestions.length > 0 ? (
               <ul role="listbox" id={listboxId} aria-label={`${label}: sugestões`} className="m-0 p-0 list-none">
-                {suggestions.map((suggestion, index) => (
+                {activeSuggestions.map((suggestion, index) => (
                   <li
                     key={`${suggestion.name}-${suggestion.state}`}
                     role="option"

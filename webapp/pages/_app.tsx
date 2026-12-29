@@ -3,11 +3,15 @@ import type { AppProps } from 'next/app';
 import '../styles/globals.css';
 
 // Poppins (substitui a injeção de <link> via JS no index.tsx).
-// Itálicas 300/400/500 do CSS antigo não são suportadas pelo next/font,
-// então usamos o eixo normal 300-700; itálicas caem em fallback do browser.
+// O next/font do Next 16 expõe as itálicas do Poppins (`styles: ["normal","italic"]`
+// no font-data.json), então as itálicas 300/400/500 do CSS antigo são carregadas
+// de verdade via `style: ['normal','italic']` — não há mais fallback sintético.
+// `weight` segue discreto (300-700) porque este next/font modela o Poppins com
+// pesos fixos, não como fonte variável (`weight: 'variable'` não passa no type).
 const poppins = Poppins({
   subsets: ['latin'],
   weight: ['300', '400', '500', '600', '700'],
+  style: ['normal', 'italic'],
   display: 'swap',
 });
 

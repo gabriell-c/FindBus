@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -20,9 +20,13 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
 
+// "mounted" sem setState em effect: useSyncExternalStore lê o estado do
+// cliente (true) e usa false em SSR, sem renders em cascata.
+const noopSubscribe = () => () => {};
+
 export const Modal = ({ open: openProp, isOpen, onClose, onOpenChange, title, children }: ModalProps) => {
   const isOpenState = openProp !== undefined ? openProp : isOpen;
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(noopSubscribe, () => true, () => false);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
@@ -32,11 +36,9 @@ export const Modal = ({ open: openProp, isOpen, onClose, onOpenChange, title, ch
     else onOpenChange?.(false);
   }, [onClose, onOpenChange]);
   const closeRef = useRef(close);
-  closeRef.current = close;
-
   useEffect(() => {
-    setMounted(true);
-  }, []);
+    closeRef.current = close;
+  }, [close]);
 
   useEffect(() => {
     if (!isOpenState) return;
