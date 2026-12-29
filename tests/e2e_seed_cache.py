@@ -18,11 +18,12 @@ O timestamp de cada registro é o momento da escrita, então, dentro do
 
 Uso::
 
-    uv run python tests/e2e_seed_cache.py
+    uv run python tests/e2e_seed_cache.py [caminho_do_db]
 
-(No runner do CI este passo roda antes de subir a API e o webapp; localmente
-escreve no ``data/scraper_cache.db`` real — runtime local, o arquivo é
-gitignored.)
+(Sem argumento, escreve no ``data/scraper_cache.db`` — o caminho padrão do
+módulo de cache. O argumento opcional permite apontar para outro db, ex.:
+em testes. No runner do CI este passo roda antes de subir a API e o webapp;
+localmente o ``data/scraper_cache.db`` é runtime, gitignored.)
 """
 
 import sys
@@ -213,8 +214,10 @@ def seed_e2e_cache(db_path: Path | None = None, travel_date: date | None = None)
 
 
 def main() -> int:
-    inserted, db_path = seed_e2e_cache()
-    print(f"[e2e-seed] {inserted} registros inseridos em {db_path}")
+    args = sys.argv[1:]
+    db_path = Path(args[0]) if args else None
+    inserted, db_efetivo = seed_e2e_cache(db_path=db_path)
+    print(f"[e2e-seed] {inserted} registros inseridos em {db_efetivo}")
     print(f"[e2e-seed] datas cobertas: hoje e amanhã (TTL {settings.scraping.cache_ttl_hours}h, sem rede)")
     return 0
 

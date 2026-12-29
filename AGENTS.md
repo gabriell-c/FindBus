@@ -30,7 +30,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   - `src/scrapers/utils/stealth.py` — pacer (ritmo humano + horas mudas + pausa de café) + BFF direta + comportamento (home, digitação, mouse/scroll)
 - **Cache**: `src/cache/sqlite_cache.py`
 - **Config**: `config/default_settings.yaml` (seções `stealth:` e `scraping:` de ritmo), `config/hubs_coordenadas.json`
-- **Dados**: `data/cidades_brazil.json` (5.570 cidades), `data/nominatim_cache.json`
+- **Dados**: `data/cidades_brazil.json` (5.570 cidades)
 - **Estado stealth**: `data/stealth_state/` (pool/identidades/suspeitas/pares/eventos) + `data/browser_profile/` (ambos gerados, gitignored)
 - **CI/CD**: `.github/workflows/` (`fast`, `fast-windows` e `webapp` no PR; `integration` + `e2e offline` diários), `docs/ci.md`
 

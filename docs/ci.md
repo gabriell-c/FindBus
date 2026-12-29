@@ -53,9 +53,8 @@ same ref are cancelled by newer pushes).
 
 ### `webapp` (ubuntu-latest)
 
-Node 26 runner (Next.js `engines` floor from the lock: `>=20.9.0`; the
-lock carries `@types/node` 24.19.5 — type definitions only, no runtime
-constraint):
+Node 24 LTS runner (alinhado com `@types/node` ^24 do `webapp/package.json`;
+Next.js `engines` floor: `>=20.9.0`):
 
 1. `npm ci` in `webapp/` — installs against the committed
    `webapp/package-lock.json` (npm cache keyed on that file).

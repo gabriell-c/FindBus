@@ -147,10 +147,10 @@ jobs:
       # to the repo root so the teardown below finds it. Direct `node`
       # launch keeps the PID exact (an `npm run` wrapper would be a
       # wrapper whose child outlives the kill).
-      - name: Set up Node.js (26)
+      - name: Set up Node.js (24 LTS)
         uses: actions/setup-node@v4
         with:
-          node-version: 26
+          node-version: 24
           cache: npm
           cache-dependency-path: webapp/package-lock.json
 

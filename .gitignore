@@ -226,3 +226,7 @@ Thumbs.db:encryption
 
 # Artefatos de debug do browser (MCP)
 .playwright-mcp/
+
+# PID files do job e2e (gerados ao rodar os passos localmente)
+.e2e_backend.pid
+.e2e_webapp.pid

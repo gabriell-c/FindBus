@@ -243,16 +243,19 @@ FindBus é um **projeto pessoal local-first** — os riscos abaixo são do usuá
   pelo IP direto da sua máquina (`direct_ip_fallback`). As operadoras podem
   **bloquear esse IP**, afetando inclusive seu uso normal dos sites.
 - **Dependências JS do webapp**: o front consome o ecossistema Next/React/ESLint
-  (hoje Next 16.5.3, React 19.3.1, TypeScript 6.0.3, conforme
-  `webapp/package-lock.json`). Rode `npm audit` em `webapp/` de vez em quando;
-  não há nota de auditoria commitada no repositório.
+  (hoje Next 16.5.3, React 19.3.1, TypeScript 6.0.3, Tailwind 4.3.5, conforme
+  `webapp/package-lock.json`). O TypeScript fica em 6.0.3 de propósito: o TS 7
+  (nativo) foi testado e passou no build, mas o peer do `eslint-config-next`
+  ancora `typescript <6.1.0` — quando esse teto sair, basta subir. `npm audit`
+  em `webapp/` está zerado (0 vulnerabilidades, verificado na migração p/ Next 16).
 
 ---
 
 ## Requisitos
 
 - **Python 3.11+** (o CI roda com 3.13)
-- **Node.js 20.9+** (exigência do Next.js 16; o CI usa Node 26)
+- **Node.js 20.9+** (exigência do Next.js 16; o CI usa Node 24 LTS, alinhado
+  com `@types/node` ^24 do `webapp/package.json`)
 - **Git**
 - Browsers stealth: Patchright (Chromium) e Camoufox (Firefox) — instalados com as dependências
 
