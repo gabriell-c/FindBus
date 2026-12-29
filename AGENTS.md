@@ -27,7 +27,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   - `doctor.py` — diagnóstico do sistema (`python -m src.scrapers.stealth.doctor [--json]`)
   - `audit.py` — histórico de rotações em JSONL (`data/stealth_state/rotation_events.jsonl`)
   - `captcha.py` — resolução opcional (2captcha via `CAPTCHA_API_KEY`); sem chave, só detecta e rotaciona
-  - `src/scrapers/utils/stealth.py` — pacer (ritmo humano + horas mudas + pausa de café) + BFF direta + comportamento (home, digitação, mouse/scroll)
+  - `src/scrapers/utils/stealth.py` — pacer (ritmo humano + horas mudas + pausa de café; no CI é desligado via env `FINDBUS_PACING_DISABLED=1`) + BFF direta + comportamento (home, digitação, mouse/scroll)
 - **Cache**: `src/cache/sqlite_cache.py`
 - **Config**: `config/default_settings.yaml` (seções `stealth:` e `scraping:` de ritmo), `config/hubs_coordenadas.json`
 - **Dados**: `data/cidades_brazil.json` (5.570 cidades)
@@ -58,7 +58,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 3. ✅ Fase 3: Remover fallback sintético — **concluído** (fluxo interativo do `src/main.py` removido; CLI ficou só com `doctor`/`prewarm`; sem mocks nos resultados)
 4. ✅ Fase 4a: Scraper QueroPassagem, DeOnibus — **concluído** (scrapers próprios em `src/scrapers/`, testados)
 5. ✅ Fase 4b: Buson, BlaBlaCar — **concluído** (implementado **sem** o pacote hydra — a dependência foi removida; scrapers próprios em `src/scrapers/`)
-6. ✅ Fase 5: Atualizar testes — **concluído** (147 testes rápidos + 4 marcados `integration` + ruff)
+6. ✅ Fase 5: Atualizar testes — **concluído** (150 testes rápidos + 4 marcados `integration` + ruff)
 
 **Adicionados nesta onda:**
 - Operação do stealth: `doctor`, `prewarm`, `audit` (JSONL)
@@ -79,7 +79,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - E2E: `test_e2e.py` (pipeline via TestClient) + `test_e2e_browser.py` (fluxo completo no browser),
   ambos manuais por padrão; o CI diário roda o fluxo offline com cache semeada
   (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
-- **Total: 147 testes rápidos (suíte fast) + 4 marcados `integration` (rede real) + 18 testes nos 2 arquivos manuais de e2e**
+- **Total: 150 testes rápidos (suíte fast) + 4 marcados `integration` (rede real) + 18 testes nos 2 arquivos manuais de e2e**
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`)
   - Integração (CI diário): `python -m pytest tests/ -m integration -q`

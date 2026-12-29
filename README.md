@@ -134,7 +134,7 @@ findbus/
 │   ├── stealth_state/        # estado do stealth (gerado, não versionado)
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
-└── tests/                    # 147 testes rápidos + 4 `integration` (rede) + 18 e2e manuais (2 arquivos)
+└── tests/                    # 150 testes rápidos + 4 `integration` (rede) + 18 e2e manuais (2 arquivos)
 ```
 
 ---
@@ -152,7 +152,7 @@ pontuado; as "pessoas" são fingerprints sintéticos coerentes.
 | **IdentityManager** | `stealth/identity.py` | Gera "pessoas" com UA/viewport/WebGL/locale/`sec-ch-ua`/hardware coerentes; retira a que queima |
 | **BlockDetector** | `stealth/block_detector.py` | Sinais (4xx, challenge, 0 trechos, timeout) → score de suspeita EWMA por IP |
 | **RotationPolicy** | `stealth/orchestrator.py` | Pares IP↔identidade, teto aleatório por par, cooldown, retry por IP direto |
-| **Pacer** | `utils/stealth.py` | Intervalo 3–8s, teto/hora, **horas mudas** (01–06h) e **pausa de café** |
+| **Pacer** | `utils/stealth.py` | Intervalo 3–8s, teto/hora, **horas mudas** (01–06h) e **pausa de café** (desligável em CI via `FINDBUS_PACING_DISABLED=1`) |
 | **Comportamento** | `utils/stealth.py` | Chega **pela home** (`warm_up_home`), mouse + scroll (`simulate_human_activity`) |
 | **Captcha** | `stealth/captcha.py` | Opcional: resolve reCAPTCHA/Turnstile via 2captcha (chave na env) |
 
@@ -373,7 +373,7 @@ O front fala com a API por `rewrites` do Next (`API_BASE_INTERNAL`, default
 
 ## Testes
 
-O projeto possui **147 testes rápidos + 4 de integração + 18 e2e manuais**, em três níveis:
+O projeto possui **150 testes rápidos + 4 de integração + 18 e2e manuais**, em três níveis:
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda):
 

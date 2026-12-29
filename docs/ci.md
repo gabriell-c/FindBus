@@ -23,7 +23,7 @@ GitHub Actions pipelines for FindBus. Files:
 - **No `continue-on-error`.** A failed gate fails the run.
 - **Cheap by default.** No unnecessary matrix; uv's cache (keyed on
   `uv.lock`) makes installs fast; the nightly integration job is the only
-  one allowed to be slow (`timeout-minutes: 30`, network included).
+  one allowed to be slow (`timeout-minutes: 60`, network included).
 - **Least privilege.** All fast/integration jobs run with
   `permissions: read-all` — the repo only reads itself and runs checks.
 
@@ -50,7 +50,7 @@ same ref are cancelled by newer pushes).
    — everything except real-network tests (excluded by the
    `-m 'not integration'` addopt in `pyproject.toml`) and the two manual
    e2e scripts (script-style, not pytest-marked; they need running
-   servers). **147 tests** (plus 4 `integration`-marked ones, run by the
+   servers). **150 tests** (plus 4 `integration`-marked ones, run by the
    nightly job instead), seconds on a runner.
 
 ### `webapp` (ubuntu-latest)
@@ -74,16 +74,21 @@ in-flight nightly run (different concurrency groups).
 
 1. `uv sync --locked --extra dev --extra backend` — same environment as the
    fast jobs.
-2. Browser binaries for the stealth orchestrator's fallbacks:
+2. Browser binaries for the stealth orchestrator's fallbacks (job pinned to
+   `ubuntu-24.04`: on ubuntu-latest/26.04 the plain `libasound2` no longer
+   resolves — the apt list uses `libasound2t64`):
    - `python -m patchright install-deps chromium` (system libraries)
    - `python -m patchright install chromium` (chromium binary)
    - `python -m camoufox fetch` (Camoufox, a stealth Firefox build)
    - apt packages for Firefox-family runtime libs on the headless runner
 3. `pytest tests/ -m integration -q` — only the tests explicitly marked
    `integration` (currently: the real API search in `test_api_search.py`
-   and three real FlixBus cases). `timeout-minutes: 30` because this hits
+   and three real FlixBus cases). `timeout-minutes: 60` because this hits
    the real network through the scrapers; a single red daily run does not
-   block merges.
+   block merges. The job sets `FINDBUS_PACING_DISABLED=1` so the human
+   pacer (quiet-hours/coffee/cap waits) does not block the suite for hours
+   when the run lands in the quiet window (01–06); production default is
+   unchanged (flag off).
 
 ### `e2e` job — offline/deterministic browser flow
 
@@ -92,6 +97,9 @@ Next.js frontend (`webapp/`) against `http://localhost:3000` while the
 backend API is up on `:8000`. It runs on the **same daily cron + manual
 dispatch** as `integration`, but it is **offline and deterministic**: no
 scraper touches the real OTAs and the proxy pool is never burned.
+
+The e2e job also sets `FINDBUS_PACING_DISABLED=1` (defensive: the cached
+path skips the pacer, but any cache miss would run a real scrape).
 
 How it stays offline — the search results come from a **seeded scraper
 cache** (`data/scraper_cache.db`), not from the network:
