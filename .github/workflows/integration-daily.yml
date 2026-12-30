@@ -169,7 +169,7 @@ jobs:
       # Direct `node` launch keeps the PID exact (an `npm run` wrapper
       # would be a wrapper whose child outlives the kill).
       - name: Set up Node.js (24 LTS)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
