@@ -79,9 +79,10 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - E2E: `test_e2e.py` (pipeline via TestClient) + `test_e2e_browser.py` (fluxo completo no browser),
   ambos manuais por padrão; o CI diário roda o fluxo offline com cache semeada
   (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
-- **Total: 150 testes rápidos (suíte fast) + 4 marcados `integration` (rede real) + 18 testes nos 2 arquivos manuais de e2e**
-  - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py`
-    (o `addopts` do pyproject já exclui `integration`)
+- **Total: suíte rápida (~200 testes, inclui os 13 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 18 testes nos 2 arquivos manuais de e2e + 41 de componente da webapp (Vitest, `webapp/test/`)**
+  - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e_browser.py`
+    (o `addopts` do pyproject já exclui `integration`; `test_e2e.py` é hermético e **entra** no gate)
+  - Componentes (webapp): `cd webapp && npm run test` (Vitest)
   - Integração (CI diário): `python -m pytest tests/ -m integration -q`
   - E2E offline (CI diário): `python tests/e2e_seed_cache.py` (seed determinístico, rotas de ida **e** volta) → sobe a API em `:8000` e a webapp em `:3000` → `python -m pytest tests/test_e2e.py tests/test_e2e_browser.py -v`
 - **Lint**: `python -m ruff check src/ tests/` (config em `pyproject.toml`)
@@ -89,7 +90,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 
 ## CI
 - `.github/workflows/ci.yml` — jobs `fast` (ubuntu), `fast-windows` (windows) e `webapp`
-  (npm ci + next build + eslint), a cada push/PR em `main`
+  (npm ci + next build + eslint + **Vitest** `npm run test`), a cada push/PR em `main`
 - `.github/workflows/integration-daily.yml` — jobs `integration` (suíte de rede real) e
   `e2e` (offline/determinístico, cache semeada, PIDs registrados em `.e2e_backend.pid`/
   `.e2e_webapp.pid` + teardown `always()`), cron diário (`0 12 * * *` UTC) + dispatch

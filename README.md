@@ -9,6 +9,7 @@
 - [Tecnologias usadas](#tecnologias-usadas)
 - [Arquitetura do projeto](#arquitetura-do-projeto)
 - [Sistema anti-detecção](#sistema-anti-detecção-100-grátis-construído-do-zero)
+- [Privacidade & LGPD](#privacidade--lgpd)
 - [Requisitos](#requisitos)
 - [Instalação](#instalação)
 - [Uso](#uso)
@@ -134,7 +135,7 @@ findbus/
 │   ├── stealth_state/        # estado do stealth (gerado, não versionado)
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
-└── tests/                    # 150 testes rápidos + 4 `integration` (rede) + 18 e2e manuais (2 arquivos)
+└── tests/                    # suíte rápida (~200) + 4 `integration` (rede) + 18 e2e manuais (2 arquivos); a webapp tem testes próprios em `webapp/test/` (Vitest)
 ```
 
 ---
@@ -195,6 +196,10 @@ python -m src.scrapers.stealth.prewarm --force # colhe agora
 
 # 3. Histórico de rotações (audit trail) — quem saiu por quê
 tail data/stealth_state/rotation_events.jsonl
+
+# 4. Apagar o estado local (LGPD: canal de eliminação) — pede confirmação
+#    (ou --yes): remove data/stealth_state/, data/browser_profile/ e data/*.db
+findbus wipe
 ```
 
 Também acessíveis pela CLI principal: `findbus doctor` e `findbus prewarm`.
@@ -248,6 +253,30 @@ FindBus é um **projeto pessoal local-first** — os riscos abaixo são do usuá
   (nativo) foi testado e passou no build, mas o peer do `eslint-config-next`
   ancora `typescript <6.1.0` — quando esse teto sair, basta subir. `npm audit`
   em `webapp/` está zerado (0 vulnerabilidades, verificado na migração p/ Next 16).
+
+---
+
+## Privacidade & LGPD
+
+**Leio rápido:**
+
+- **Aviso de privacidade** — webapp: página [`/privacidade`](webapp/pages/privacidade.tsx)
+  (link no rodapé do front). Documental: [`docs/privacy.md`](docs/privacy.md)
+  (aviso completo + política de retenção + direitos do titular).
+- **O que fica no seu disco:** tudo em `data/` — cache de resultados
+  (`data/*.db`, TTL 6h), estado anti-detecção (`data/stealth_state/`) e
+  perfis de browser (`data/browser_profile/`). Nenhum dado de contato é
+  coletado; a webapp não usa cookies nem rastreadores.
+- **IP público:** com o pool de proxies grátis ativo, **seu IP de origem é
+  visível para os relés** (terceiros). Alternativa de baixo rastreamento:
+  `stealth.enabled: false` em `config/default_settings.yaml` (modo "direct" —
+  a busca sai pelo seu IP, sem relés; trade-off documentado em
+  [`docs/privacy.md`](docs/privacy.md) §3).
+- **Retenção:** cache 6h / saídas mortas 48h; estado stealth e perfis,
+  recomenda-se apagar a cada ~30 dias sem uso.
+- **Esquecimento (LGPD art. 18):** `findbus wipe` apaga estado stealth +
+  perfis + caches em um comando (nada está em nuvem; o esquecimento é
+  imediato e local).
 
 ---
 
@@ -323,11 +352,12 @@ export CAPTCHA_API_KEY="sua-chave"
 ### CLI (só o stealth — a busca não faz mais parte do CLI)
 
 O modo interativo de busca foi removido (Fase 3). A CLI `findbus` hoje tem
-apenas os dois subcomandos operacionais do anti-detecção:
+os subcomandos operacionais do anti-detecção + o canal de eliminação (LGPD):
 
 ```bash
 findbus doctor            # diagnóstico (sair exit 0 = sistema ok; --json p/ máquina)
 findbus prewarm          # pré-aquece o pool de saídas (--force = refresh imediato)
+findbus wipe            # apaga o estado local (data/stealth_state/, data/browser_profile/, data/*.db); --yes pular a confirmação
 
 # equivalentes via módulo (sem instalar o projeto):
 python -m src.scrapers.stealth.doctor [--json]
@@ -369,19 +399,22 @@ O front fala com a API por `rewrites` do Next (`API_BASE_INTERNAL`, default
 `http://127.0.0.1:8000`); o fetch direto do navegador usa `NEXT_PUBLIC_API_BASE`
 (inlined no build, default o mesmo). Ambos configuráveis via `webapp/.env.example`.
 
+Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pages/privacidade.tsx)
+(a versão completa está em [`docs/privacy.md`](docs/privacy.md)).
+
 ---
 
 ## Testes
 
-O projeto possui **150 testes rápidos + 4 de integração + 18 e2e manuais**, em três níveis:
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 18 testes e2e manuais**, em três níveis. A suíte rápida cresce com o repositório (~200 testes em 30/12/2026); as contagens exatas ficam no CI/`docs/ci.md`.
 
-**Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda):
+**Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 
 ```bash
 python -m pytest tests/ -q \
-  --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py
+  --ignore=tests/test_e2e_browser.py
 # o addopts do pyproject já exclui os testes de rede real automaticamente
-# (os scripts E2E exigem servidores locais — iguais ao job `fast` do CI)
+# (igual ao job `fast` do CI; o browser e2e fica no job diário `e2e`)
 ```
 
 **Suíte de integração** (rede real — browser + orquestrador + pool de saídas; roda no CI diário):
@@ -404,14 +437,20 @@ e 3 buscas reais do `test_flixbus_scraper.py`. O restante cobre:
 ```bash
 uv run python tests/e2e_seed_cache.py                  # a) semeia data/scraper_cache.db (rotas/datas fixas, ida + pernas de volta)
 uv run uvicorn backend.main:app --port 8000 &          # b) API em :8000 (no CI, PID registrado em .e2e_backend.pid)
-cd webapp && npm ci && npm run build && npm run start -p 3000 &  # c) front em :3000 (.e2e_webapp.pid no CI)
+cd webapp && npm ci && npm run build && npm run start -- -p 3000 &  # c) front em :3000 (.e2e_webapp.pid no CI)
 uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v   # d) suíte e2e (raiz do repositório)
 ```
 
+> No item (c), o `--` é obrigatório: sem ele o npm 11 consome o `-p` como
+> seu próprio `--prefix` e falha ("Invalid project directory"). No CI o
+> comando é `next start -H 127.0.0.1 -p 3000` (bind local-first, SEC-3).
+
 Os 2 arquivos de e2e (18 testes: 13 no `test_e2e.py`, pipeline hermético via
-TestClient + 5 no `test_e2e_browser.py`, fluxo completo no browser) são
-script-style: o `test_e2e_browser.py` precisa da API em `:8000` e da webapp
-em `:3000` no ar; por isso ficam de fora da suíte rápida.
+TestClient + 5 no `test_e2e_browser.py`, fluxo completo no browser). O
+`test_e2e_browser.py` é script-style e precisa da API em `:8000` e da webapp
+em `:3000` no ar; por isso só ele fica de fora da suíte rápida. O
+`test_e2e.py` (13 testes offline, ~3s) **entra** no gate de PR (jobs
+`fast`/`fast-windows`), porque o `safe_search` é mockado e não há rede.
 
 **Lint:** `ruff check src/ tests/` (config em `pyproject.toml`, `select = E,F,I,UP,B`). O
 CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
@@ -472,7 +511,8 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 3. Commits pequenos no padrão Conventional (`feat:`, `fix:`, `refactor:`)
 4. Antes de enviar, rode os gates do CI (equivalentes em `docs/ci.md`):
    - `uv run ruff check src/ tests/`
-   - `uv run pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py`
+   - `uv run pytest tests/ -q --ignore=tests/test_e2e_browser.py` (suíte rápida + contrato hermético `test_e2e.py`)
+   - `cd webapp && npm ci && npm run build && npm run lint && npm run test` (webapp: build + eslint + Vitest)
 5. Abra um Pull Request
 
 ---
