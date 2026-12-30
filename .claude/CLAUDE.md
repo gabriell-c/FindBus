@@ -62,7 +62,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 
 **Adicionados nesta onda:**
 - Operação do stealth: `doctor`, `prewarm`, `audit` (JSONL)
-- CI/CD: GitHub Actions (`fast` + `fast-windows` + `webapp` no PR; `integration` + `e2e offline` diários) + dependabot
+- CI/CD: GitHub Actions (`fast` + `fast-windows` + `webapp` no PR; `integration` + `e2e offline` diários). Dependabot desativado em 2026-12 — atualizações de dependência são manuais
 - Ruff como padrão de lint (`[tool.ruff]` no `pyproject.toml`)
 
 ## Hooks Configurados
@@ -96,5 +96,5 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   `.e2e_webapp.pid` + teardown `always()`), cron diário (`0 12 * * *` UTC) + dispatch
 - Jobs Python usam `astral-sh/setup-uv@v5` (uv 0.12.x, Python 3.13) + `uv sync --locked`;
   jobs webapp/e2e usam `actions/setup-node@v4` (Node 24 LTS)
-- `.github/dependabot.yml` — atualizações semanais (pip + npm + github-actions)
+- Dependências atualizadas **manualmente** (dependabot desativado em 2026-12; sem PRs semanais) — pip via `uv lock`/`pyproject.toml`, npm via `webapp/package-lock.json`, actions via tags `@vN`
 - `docs/ci.md` — como o CI roda + equivalentes locais

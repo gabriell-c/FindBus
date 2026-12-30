@@ -6,7 +6,7 @@ GitHub Actions pipelines for FindBus. Files:
 |---|---|---|
 | `.github/workflows/ci.yml` | push / PR to `main` | Fast gates: lint + no-network test suite (linux + windows), webapp build + component tests (vitest) |
 | `.github/workflows/integration-daily.yml` | daily cron (`0 12 * * *` UTC) + manual dispatch | Real-network tests (`-m integration`) + offline/deterministic browser e2e |
-| `.github/dependabot.yml` | weekly | Dependency updates (pip + npm + github-actions) |
+| — | — | Dependency updates are **manual** (dependabot desativado em 2026-12; sem PRs semanais) |
 
 ## Design principles
 
@@ -188,15 +188,19 @@ uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v  # d) suite (repo r
 #    fixes it. The CI never sees this because it always builds.
 ```
 
-## Dependabot
+## Dependabot (desativado)
 
-Weekly checks:
+Dependabot foi **desativado de propósito** em 2026-12 (`.github/dependabot.yml`
+foi removido; os PRs semanais de atualização pararam). Não há mais PRs
+automáticos de dependência.
 
-- **pip** — `pyproject.toml` (core deps + the `backend` extra: fastapi,
-  uvicorn, requests, beautifulsoup4). The locked core env (`uv.lock`) is
-  not covered by the pip ecosystem; add a `uv` ecosystem entry to
-  `dependabot.yml` if Dependabot's uv support is enabled later.
-- **npm** — `webapp/package-lock.json` (Next.js frontend).
-- **github-actions** — keeps `actions/checkout`, `astral-sh/setup-uv`,
-  `actions/setup-node` current; also the expected source for SHA-pinned
-  action versions once we move off the `@vN` tags.
+Dependências são atualizadas **manualmente**, quando necessário:
+- **pip** — `pyproject.toml` (deps core + extra `backend`: fastapi, uvicorn,
+  requests, beautifulsoup4). Após mudar versão: `uv lock` (o `uv.lock` é a
+  fonte da verdade; `uv lock --check` no CI garante coerência).
+- **npm** — `webapp/package-lock.json` (rodar `npm install <pkg>@<ver>` em `webapp/`).
+- **github-actions** — atualizar as tags `@vN` nos workflows quando quiser.
+
+Para reativar atualizações automáticas no futuro: recriar um
+`.github/dependabot.yml` com os ecossistemas `pip` (diretório `/`,
+`pyproject.toml`), `npm` (diretório `/webapp`) e `github-actions` (diretório `/`).

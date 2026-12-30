@@ -120,8 +120,7 @@ findbus/
 │   └── cache/
 │       └── sqlite_cache.py   # cache SQLite com TTL
 ├── .github/
-│   ├── workflows/            # CI: fast, fast-windows e webapp (PR) + integration e e2e offline (diário)
-│   └── dependabot.yml
+│   └── workflows/            # CI: fast, fast-windows e webapp (PR) + integration e e2e offline (diário)
 ├── webapp/                   # Frontend Next.js (env em webapp/.env.example)
 ├── docs/
 │   ├── ci.md                 # como o CI roda + equivalentes locais
@@ -498,7 +497,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 - [ ] Machine learning para prever preço
 - [ ] Alertas de preço por e-mail/Telegram
 - [x] Expansão para as 5.555 cidades brasileiras — **concluído** (`data/cidades_brazil.json`)
-- [x] CI/CD com GitHub Actions — **concluído** (`fast`, `fast-windows` e `webapp` no PR; `integration` + `e2e offline` diários; dependabot pip/npm/actions)
+- [x] CI/CD com GitHub Actions — **concluído** (`fast`, `fast-windows` e `webapp` no PR; `integration` + `e2e offline` diários; atualizações de dependência manuais — dependabot desativado em 2026-12)
 - [ ] Docker (build de deploy do backend + webapp)
 - [ ] App mobile (React Native)
 
