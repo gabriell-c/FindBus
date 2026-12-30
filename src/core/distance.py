@@ -1,4 +1,5 @@
 """Distance calculations and hub filtering for FindBus."""
+import difflib
 import json
 import logging
 import math
@@ -11,6 +12,48 @@ log = logging.getLogger(__name__)
 
 DATA_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "cidades_brazil.json"
 HUBS_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "hubs_coordenadas.json"
+
+# Popularidade dos nomes canônicos (rompe empatado do ranking de busca).
+# Constante de módulo: antes era reconstruída a cada request em backend/main.py.
+_POPULARITY_SCORES: dict[str, int] = {
+    "São Paulo": 100,
+    "Rio de Janeiro": 95,
+    "Brasília": 90,
+    "Salvador": 85,
+    "Fortaleza": 80,
+    "Belo Horizonte": 75,
+    "Manaus": 70,
+    "Curitiba": 65,
+    "Recife": 60,
+    "Porto Alegre": 55,
+    "Belém": 50,
+    "Goiânia": 45,
+    "Guarulhos": 40,
+    "Campinas": 38,
+    "São Luís": 36,
+    "Maceió": 34,
+    "Duque de Caxias": 32,
+    "Natal": 30,
+    "Teresina": 28,
+    "Campo Grande": 26,
+    "Nova Iguaçu": 24,
+    "São Gonçalo": 22,
+    "João Pessoa": 20,
+    "Santo André": 18,
+    "Osasco": 16,
+    "São Bernardo do Campo": 14,
+    "Rio Branco": 12,
+    "Florianópolis": 10,
+    "Caxias do Sul": 6,
+    "Jaboatão dos Guararapes": 4,
+    "São José dos Campos": 2,
+}
+
+# Limites da busca fuzzy de cidades (PF-5): difflib só roda em candidatos
+# curtos (prefixo ±1 char + comprimento próximo) e o resultado é memoizado.
+_SEARCH_LIMIT_DEFAULT: int = 8
+_SEARCH_CACHE_MAX: int = 256
+_SEARCH_FUZZY_LEN_TOLERANCE: int = 3
 
 
 def _normalize_string(text: str) -> str:
@@ -215,7 +258,7 @@ def filter_viable_hubs_bounded(
     min_population: int | None = None,
     max_radius_km: int = 200,
 ) -> list[City]:
-    """Filtro de hubs com pré-filtro BBOX: 5.570 cidades → centenas de candidatas.
+    """Filtro de hubs com pré-filtro BBOX: ~5.500 cidades → centenas de candidatas.
 
     Recupera da grade coarse cacheada só as cidades dentro do corredor
     origem→destino expandido (route_bbox) e aplica a mesma lógica exata de hoje.
@@ -253,11 +296,25 @@ def filter_viable_hubs(
 
 
 class CityRepository:
+    """Repositório de cidades com índices O(1) construídos uma vez no load.
+
+    `resolve` (antes: 3 varreduras O(N) por chamada, ~200 ms medidos) e
+    `search` (antes: difflib O(N) por request) agora usam índices/dicts
+    pré-computados em `_build_indexes`, mantendo a semântica original
+    (primeiro match na ordem do dataset ganha).
+    """
+
     def __init__(self):
         self.cities: list[City] = []
         self.hub_ids: set = set()
+        self._by_name: dict[str, City] = {}
+        self._by_name_state: dict[str, City] = {}
+        self._by_alias: dict[str, City] = {}
+        self._city_search_names: list[tuple[str, list[str], City]] = []
+        self._search_cache: dict[tuple[str, int], list[tuple[City, int, str]]] = {}
         self._load_cities()
         self._load_hub_ids()
+        self._build_indexes()
 
     def _load_cities(self):
         """Carrega data/cidades_brazil.json.
@@ -301,26 +358,100 @@ class CityRepository:
         self.hub_ids = {i for i in ids if i is not None}
         log.info("CityRepository: %d hub IDs carregados de %s", len(self.hub_ids), HUBS_PATH)
 
+    def _build_indexes(self) -> None:
+        """Constrói uma vez os índices de `resolve` e `search`.
+
+        `setdefault` (primeiro na ordem do dataset vence) reproduz exatamente
+        o comportamento do scan linear antigo nos 3 níveis de resolve.
+        Nomes/aliases já vêm em minúsculas — a busca não renormaliza 5.500
+        cidades a cada chamada.
+        """
+        for city in self.cities:
+            name_key = _normalize_string(city.name)
+            self._by_name.setdefault(name_key, city)
+            self._by_name_state.setdefault(_normalize_string(f"{city.name} {city.state}"), city)
+            for alias in city.aliases:
+                self._by_alias.setdefault(_normalize_string(alias), city)
+            self._city_search_names.append(
+                (city.name.lower(), [alias.lower() for alias in city.aliases], city)
+            )
+        self._search_cache.clear()
+
     def resolve(self, query: str) -> City | None:
-        search_term = _normalize_string(query)
+        """Resolve cidade por índice O(1): nome exato, nome+UF, alias.
 
-        # Nível 1: Busca direta pelo nome
-        for city in self.cities:
-            if _normalize_string(city.name) == search_term:
-                return city
+        Mesma semântica dos níveis do antigo scan linear, em ordem:
+        1. nome normalizado ("Ribeirão Preto" → "ribeirao preto")
+        2. nome + estado ("ribeirao preto sp")
+        3. aliases/apelidos
+        """
+        key = _normalize_string(query)
+        city = self._by_name.get(key)
+        if city is not None:
+            return city
+        city = self._by_name_state.get(key)
+        if city is not None:
+            return city
+        return self._by_alias.get(key)
 
-        # Nível 2: Nome + Estado (ex: "ribeirao preto sp")
-        for city in self.cities:
-            name_state = _normalize_string(f"{city.name} {city.state}")
-            if name_state == search_term:
-                return city
+    def search(self, query: str, limit: int = _SEARCH_LIMIT_DEFAULT) -> list[tuple[City, int, str]]:
+        """Busca para autocomplete: substring > alias > fuzzy, top-K curtos.
 
-        # Nível 3: Aliases e apelidos
-        for city in self.cities:
-            if any(_normalize_string(alias) == search_term for alias in city.aliases):
-                return city
+        Cada item é `(city, score, method)`. Substring/alias rodam sobre
+        nomes pré-minúsculos; o fuzzy (tolerância a typo) só roda em
+        candidatos curtos (prefixo ±1 char + comprimento próximo) — não em
+        todas as 5.500 cidades — e o resultado é memoizado por (query,
+        limit). Mesmo shape do ranking do endpoint antigo.
+        """
+        q = query.strip().lower()
+        if not q:
+            return []
+        cache_key = (q, limit)
+        cached = self._search_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
-        return None
+        results: list[tuple[City, int, str]] = []
+        prefix_chars = self._fuzzy_prefix_chars(q)
+        for lower_name, lower_aliases, city in self._city_search_names:
+            popularity_bonus = _POPULARITY_SCORES.get(city.name, 0)
+            if q in lower_name:
+                results.append((city, 100 + popularity_bonus, "substring"))
+                continue
+            if any(q in alias for alias in lower_aliases):
+                results.append((city, 95 + popularity_bonus, "alias"))
+                continue
+            if self._is_fuzzy_candidate(q, lower_name, prefix_chars):
+                ratio = difflib.SequenceMatcher(None, q, lower_name).ratio()
+                if ratio > 0.6:
+                    results.append((city, int(ratio * 100) + popularity_bonus, "fuzzy"))
+
+        results.sort(key=lambda item: item[1], reverse=True)
+        top = results[:limit]
+        if len(self._search_cache) >= _SEARCH_CACHE_MAX:
+            self._search_cache.pop(next(iter(self._search_cache)))
+        self._search_cache[cache_key] = top
+        return top
+
+    @staticmethod
+    def _fuzzy_prefix_chars(query: str) -> set[str]:
+        """Primeiros caracteres plausíveis (±1 char ASCII) para o fuzzy."""
+        first = query[0]
+        candidates = {first}
+        for offset in (-1, 1):
+            char_code = ord(first) + offset
+            if 97 <= char_code <= 122:  # 'a'..'z'
+                candidates.add(chr(char_code))
+        return candidates
+
+    @classmethod
+    def _is_fuzzy_candidate(cls, query: str, lower_name: str, prefix_chars: set[str]) -> bool:
+        """Fuzzy restrito: mesmo comprimento (±tolerância) e prefixo próximo."""
+        if not lower_name:
+            return False
+        if lower_name[0] not in prefix_chars:
+            return False
+        return abs(len(lower_name) - len(query)) <= _SEARCH_FUZZY_LEN_TOLERANCE
 
     def get_all_cities(self) -> list[City]:
         return self.cities

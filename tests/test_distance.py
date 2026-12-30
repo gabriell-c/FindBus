@@ -211,7 +211,7 @@ class TestDistance(unittest.TestCase):
         self.assertAlmostEqual(max_lat, max(sp.lat, curitiba.lat) + expected_lat_pad, places=3)
 
     def test_bbox_prefilter_reduces_candidates(self):
-        """O pré-filtro BBOX reduz as ~5.570 cidades para centenas de candidatas."""
+        """O pré-filtro BBOX reduz as ~5.500 cidades para centenas de candidatas."""
         repo = CityRepository()
         rp = repo.resolve("Ribeirão Preto")
         curitiba = repo.resolve("Curitiba")
@@ -305,6 +305,153 @@ class TestDistance(unittest.TestCase):
             [c.ibge_id for c in bounded_result],
             [c.ibge_id for c in legacy_result],
         )
+
+
+# ---------------------------------------------------------------------------
+# Q11/BUG-3: dataset sem duplicados exatos (nome, UF)
+# ---------------------------------------------------------------------------
+
+def test_cities_dataset_has_no_duplicate_name_state_pairs():
+    """Após dedup (scripts/dedup_cities.py): 0 pares exatos (nome, UF) no JSON."""
+    import json
+
+    from src.core.distance import DATA_PATH
+
+    records = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+    seen: set[tuple[str, str]] = set()
+    duplicates: list[tuple[str, str]] = []
+    for record in records:
+        key = (str(record["name"]).strip().lower(), str(record["state"]).strip().upper())
+        if key in seen:
+            duplicates.append(key)
+        seen.add(key)
+    assert not duplicates, f"Duplicados exatos (nome, UF) no dataset: {duplicates}"
+
+
+def test_dedup_cities_keeps_population_filled_and_is_idempotent():
+    """scripts/dedup_cities: mantém a linha com population, nunca dedup por nome só."""
+    from scripts.dedup_cities import dedup_cities
+
+    records = [
+        {"name": "Santos", "state": "SP", "population": 433968, "ibge_id": "3547809"},
+        {"name": "Santos", "state": "SP", "population": None, "ibge_id": "3548500"},
+        {"name": "santos", "state": "SP", "population": None, "ibge_id": "3555555"},
+        {"name": "São José", "state": "SC", "population": 100000, "ibge_id": "4218507"},
+        {"name": "São José", "state": "SP", "population": 200000, "ibge_id": "3548907"},
+    ]
+    kept, removed = dedup_cities(records)
+    # Grupos SP: ganha a de population 433968; "São José" (SC e SP) é legítimo — ninguém sai
+    assert [r["ibge_id"] for r in kept] == ["3547809", "4218507", "3548907"]
+    assert [r["ibge_id"] for r in removed] == ["3548500", "3555555"]
+    # Idempotência: reexecutar sobre o resultado não remove mais nada
+    re_kept, re_removed = dedup_cities(kept)
+    assert re_removed == []
+    assert re_kept == kept
+
+
+# ---------------------------------------------------------------------------
+# Q12/PF-4: resolve() via índice O(1) — prova estrutural (não por tempo)
+# ---------------------------------------------------------------------------
+
+def test_resolve_does_not_scan_cities_list():
+    """resolve() é lookup de dict: esvaziar self.cities não afeta o resultado."""
+    repo = CityRepository()
+    assert len(repo.cities) > 0
+    sp = repo.resolve("São Paulo")
+    assert sp is not None
+    repo.cities.clear()
+    # Se resolve ainda funciona após esvaziar a lista, ele não a escaneia
+    assert repo.resolve("São Paulo") is sp
+    assert repo.resolve("Ribeirão Preto") is not None
+    assert repo.resolve("Cidade Inexistente Fake 123") is None
+
+
+def test_resolve_indexes_cover_name_state_and_alias_levels():
+    """O índice cobre os 3 níveis do scan antigo: nome, nome+UF e alias."""
+    repo = CityRepository()
+    # Nível 1: todo nome carregado (forma lower) resolve
+    for name in {c.name.lower() for c in repo.cities}:
+        assert repo.resolve(name) is not None, name
+    # Nível 2: "nome uf" (sem acento)
+    assert repo.resolve("sao paulo sp") is not None
+    assert repo.resolve("Ribeirão Preto SP") is not None
+    # Nível 3: alias de pelo menos uma cidade
+    aliased = [c for c in repo.cities if c.aliases]
+    assert aliased, "dataset deveria ter cidades com aliases"
+    assert repo.resolve(aliased[0].aliases[0]) is not None
+
+
+def test_resolve_missing_city_is_fast_loose_benchmark():
+    """Benchmark solto (print sem assert): inexistente via índice, sem varredura."""
+    repo = CityRepository()
+    iterations = 200
+    t0 = time.perf_counter()
+    for _ in range(iterations):
+        repo.resolve("Cidade Inexistente XYZ 123")
+    ms = (time.perf_counter() - t0) / iterations * 1000
+    print(f"[bench] resolve(cidade inexistente): {ms:.4f} ms/call (índice O(1))")
+
+
+# ---------------------------------------------------------------------------
+# Q12/PF-5: search() — substring/alias/fuzzy curto, memoizado por (query, limit)
+# ---------------------------------------------------------------------------
+
+def test_search_substring_top_result_is_exact_city():
+    repo = CityRepository()
+    results = repo.search("curitiba")
+    assert results, "busca por 'curitiba' deve retornar resultados"
+    top_city, top_score, top_method = results[0]
+    assert top_city.name == "Curitiba"
+    assert top_city.state == "PR"
+    assert top_method == "substring"
+    assert len(results) <= 8
+
+
+def test_search_typo_still_finds_close_city_via_fuzzy():
+    repo = CityRepository()
+    results = repo.search("sao paualo")
+    names = [c.name for c, _, _ in results]
+    assert "São Paulo" in names, f"typo 'sao paualo' deveria achar São Paulo: {names}"
+
+
+def test_search_unaccented_query_finds_sao_paulo():
+    """'sao paulo' (sem acento, BE-6): casa por alias 'sao paulo' (ou fuzzy)."""
+    repo = CityRepository()
+    results = repo.search("sao paulo")
+    assert results, "busca por 'sao paulo' deve retornar resultados"
+    assert results[0][0].name == "São Paulo"
+
+
+def test_search_short_query_is_bounded():
+    repo = CityRepository()
+    results = repo.search("a")
+    assert len(results) <= 8
+
+
+def test_search_is_memoized_per_query_and_limit():
+    repo = CityRepository()
+    first = repo.search("hortolandia")
+    assert ("hortolandia", 8) in repo._search_cache
+    assert repo.search("hortolandia") == first
+    # Limite diferente gera chave de cache diferente
+    assert len(repo.search("hortolandia", limit=3)) <= 3
+    assert ("hortolandia", 3) in repo._search_cache
+
+
+def test_search_blank_query_returns_empty():
+    repo = CityRepository()
+    assert repo.search("   ") == []
+
+
+def test_search_cache_is_bounded():
+    """Cache de busca não cresce sem teto: excede _SEARCH_CACHE_MAX e evicta a mais antiga."""
+    import src.core.distance as distance_module
+
+    repo = CityRepository()
+    repo._search_cache.clear()
+    for i in range(distance_module._SEARCH_CACHE_MAX + 5):
+        repo.search(f"cidade teste {i}")
+    assert len(repo._search_cache) <= distance_module._SEARCH_CACHE_MAX
 
 
 # ---------------------------------------------------------------------------

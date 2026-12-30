@@ -8676,30 +8676,6 @@
     "population": 6748000
   },
   {
-    "ibge_id": "3502705",
-    "name": "Araras",
-    "state": "SP",
-    "lat": -22.3147,
-    "lon": -47.3508,
-    "slug_clickbus": "araras-sp",
-    "slug_buser": "araras-sp",
-    "slug_flixbus": "araras",
-    "aliases": []
-  },
-  {
-    "ibge_id": "3503406",
-    "name": "Araraquara",
-    "state": "SP",
-    "lat": -21.7944,
-    "lon": -48.1756,
-    "slug_clickbus": "araraquara-sp",
-    "slug_buser": "araraquara-sp",
-    "slug_flixbus": "araraquara",
-    "aliases": [
-      "araraquara sp"
-    ]
-  },
-  {
     "ibge_id": "3509502",
     "name": "Campinas",
     "state": "SP",
@@ -8724,32 +8700,6 @@
     "slug_buser": "guarulhos-sp",
     "slug_flixbus": "guarulhos",
     "aliases": []
-  },
-  {
-    "ibge_id": "3519006",
-    "name": "Hortolândia",
-    "state": "SP",
-    "lat": -22.8583,
-    "lon": -47.22,
-    "slug_clickbus": "hortolandia-sp",
-    "slug_buser": "hortolandia-sp",
-    "slug_flixbus": "hortolandia",
-    "aliases": [
-      "hortolândia sp"
-    ]
-  },
-  {
-    "ibge_id": "3542701",
-    "name": "Presidente Prudente",
-    "state": "SP",
-    "lat": -22.1256,
-    "lon": -51.3892,
-    "slug_clickbus": "presidente-prudente-sp",
-    "slug_buser": "presidente-prudente-sp",
-    "slug_flixbus": "presidente-prudente",
-    "aliases": [
-      "prudente"
-    ]
   },
   {
     "ibge_id": "3543402",
@@ -8785,20 +8735,6 @@
     ]
   },
   {
-    "ibge_id": "3548500",
-    "name": "Santos",
-    "state": "SP",
-    "lat": -23.9608,
-    "lon": -46.3331,
-    "slug_clickbus": "santos-sp",
-    "slug_buser": "santos-sp",
-    "slug_flixbus": "santos",
-    "aliases": [
-      "santos sp",
-      "santos/sp"
-    ]
-  },
-  {
     "ibge_id": "3549904",
     "name": "São José dos Campos",
     "state": "SP",
@@ -8812,19 +8748,6 @@
       "sjc",
       "são josé dos campos sp",
       "sao jose dos campos/sp"
-    ]
-  },
-  {
-    "ibge_id": "3550001",
-    "name": "São Bernardo do Campo",
-    "state": "SP",
-    "lat": -23.6914,
-    "lon": -46.565,
-    "slug_clickbus": "sao-bernardo-do-campo-sp",
-    "slug_buser": "sao-bernardo-do-campo-sp",
-    "slug_flixbus": "sao-bernardo-do-campo",
-    "aliases": [
-      "são bernardo do campo"
     ]
   },
   {
@@ -8848,32 +8771,6 @@
     "population": 12325232
   },
   {
-    "ibge_id": "3550704",
-    "name": "São Caetano do Sul",
-    "state": "SP",
-    "lat": -23.6189,
-    "lon": -46.5628,
-    "slug_clickbus": "sao-caetano-do-sul-sp",
-    "slug_buser": "sao-caetano-do-sul-sp",
-    "slug_flixbus": "sao-caetano-do-sul",
-    "aliases": [
-      "são caetano do sul"
-    ]
-  },
-  {
-    "ibge_id": "3551306",
-    "name": "Taubaté",
-    "state": "SP",
-    "lat": -23.0264,
-    "lon": -45.5556,
-    "slug_clickbus": "taubate-sp",
-    "slug_buser": "taubate-sp",
-    "slug_flixbus": "taubate",
-    "aliases": [
-      "taubaté sp"
-    ]
-  },
-  {
     "ibge_id": "3551603",
     "name": "São Sebastião",
     "state": "SP",
@@ -8887,17 +8784,6 @@
     ]
   },
   {
-    "ibge_id": "3551702",
-    "name": "São Vicente",
-    "state": "SP",
-    "lat": -23.9633,
-    "lon": -46.3917,
-    "slug_clickbus": "sao-vicente-sp",
-    "slug_buser": "sao-vicente-sp",
-    "slug_flixbus": "sao-vicente",
-    "aliases": []
-  },
-  {
     "ibge_id": "3552205",
     "name": "Sorocaba",
     "state": "SP",
@@ -8909,78 +8795,6 @@
     "aliases": [
       "sorocaba sp",
       "sorocaba/sp"
-    ]
-  },
-  {
-    "ibge_id": "3552502",
-    "name": "Adamantina",
-    "state": "SP",
-    "lat": -21.85,
-    "lon": -50.75,
-    "slug_clickbus": "adamantina-sp",
-    "slug_buser": "adamantina-sp",
-    "slug_flixbus": "adamantina",
-    "aliases": []
-  },
-  {
-    "ibge_id": "3553005",
-    "name": "Araçatuba",
-    "state": "SP",
-    "lat": -21.2097,
-    "lon": -50.4364,
-    "slug_clickbus": "aracatuba-sp",
-    "slug_buser": "aracatuba-sp",
-    "slug_flixbus": "aracatuba",
-    "aliases": [
-      "araçatuba sp"
-    ]
-  },
-  {
-    "ibge_id": "3553500",
-    "name": "Assis",
-    "state": "SP",
-    "lat": -22.6289,
-    "lon": -50.8122,
-    "slug_clickbus": "assis-sp",
-    "slug_buser": "assis-sp",
-    "slug_flixbus": "assis",
-    "aliases": []
-  },
-  {
-    "ibge_id": "3554003",
-    "name": "Avaré",
-    "state": "SP",
-    "lat": -22.9944,
-    "lon": -49.61,
-    "slug_clickbus": "avare-sp",
-    "slug_buser": "avare-sp",
-    "slug_flixbus": "avare",
-    "aliases": [
-      "avané sp"
-    ]
-  },
-  {
-    "ibge_id": "3554508",
-    "name": "Barretos",
-    "state": "SP",
-    "lat": -20.5611,
-    "lon": -48.5589,
-    "slug_clickbus": "barretos-sp",
-    "slug_buser": "barretos-sp",
-    "slug_flixbus": "barretos",
-    "aliases": []
-  },
-  {
-    "ibge_id": "3556503",
-    "name": "Birigui",
-    "state": "SP",
-    "lat": -21.2944,
-    "lon": -50.3408,
-    "slug_clickbus": "birigui-sp",
-    "slug_buser": "birigui-sp",
-    "slug_flixbus": "birigui",
-    "aliases": [
-      "biriguí sp"
     ]
   },
   {
