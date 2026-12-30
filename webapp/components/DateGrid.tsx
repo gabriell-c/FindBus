@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FC } from 'react';
 
 interface DateGridProps {
@@ -6,6 +6,8 @@ interface DateGridProps {
   selectedDate: string;
   label?: string;
   disabled?: boolean;
+  /** Menor data aceita pelo calendário livre (ex.: a volta não pode ser antes da ida). */
+  minDate?: string;
 }
 
 const formatDate = (date: Date) => {
@@ -15,11 +17,23 @@ const formatDate = (date: Date) => {
   return `${day}/${month}/${year}`;
 };
 
-export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, label, disabled }) => {
+const formatDateISO = (d: Date) => {
+  const year = d.getFullYear();
+  const month = (d.getMonth() + 1).toString().padStart(2, '0');
+  const day = d.getDate().toString().padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, label, disabled, minDate }) => {
   const [showGrid, setShowGrid] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const gridId = useId();
+
+  /* 'Hoje' recalcula a cada abertura (a grade fecha no SSR, então não há
+     mismatch de hidratação; o atalho nunca fica congelado na data da build). */
   const today = new Date();
 
-  // Dates to show: today, tomorrow, +7 days, +30 days
+  // Q17 — atalhos mantidos + calendário livre (abaixo).
   const datesToShow = [
     { label: 'Hoje', date: new Date(today), isToday: true },
     { label: 'Amanhã', date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1), isToday: false },
@@ -27,35 +41,58 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
     { label: '+30 dias', date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30), isToday: false },
   ];
 
-  const formatDateISO = (d: Date) => {
-    const year = d.getFullYear();
-    const month = (d.getMonth() + 1).toString().padStart(2, '0');
-    const day = d.getDate().toString().padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
+  const closeGrid = () => setShowGrid(false);
+
+  /* FE-7/Q21 — ESC fecha a grade e devolve o foco ao gatilho. Capture em
+     window para não vazar para o handler global da página. */
+  useEffect(() => {
+    if (!showGrid) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setShowGrid(false);
+        triggerRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [showGrid]);
 
   return (
     <div className="relative">
       <button
-        onClick={() => !disabled && setShowGrid(!showGrid)}
+        ref={triggerRef}
+        onClick={() => { if (!disabled) setShowGrid(!showGrid); }}
         disabled={disabled}
-        className={`w-full bg-white border text-slate-700 px-4 py-3 rounded-xl text-left font-medium hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-colors flex items-center justify-between ${disabled ? 'opacity-50 cursor-not-allowed' : 'border-slate-300'}`}
+        /* Q21 — trigger anunciava o painel sem ARIA; agora expand/haspopup/controls. */
+        aria-expanded={showGrid}
+        aria-haspopup="true"
+        aria-controls={showGrid ? gridId : undefined}
+        className={`w-full border px-4 py-3 rounded-xl text-left font-medium transition-colors flex items-center justify-between focus:outline-none focus:ring-2 focus:ring-[var(--gold-border)] ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
+        style={{
+          /* Q16b — tokens de tema (antes bg-white/text-slate-700 fixos). */
+          background: 'var(--surface)',
+          borderColor: 'var(--line)',
+          color: 'var(--ink)',
+        }}
       >
         <span className="flex items-center gap-2">
-          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+          <svg aria-hidden className="shrink-0" style={{ color: 'var(--muted)' }} xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
             <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
             <line x1="16" y1="2" x2="16" y2="6" />
             <line x1="8" y1="2" x2="8" y2="6" />
             <line x1="3" y1="10" x2="21" y2="10" />
           </svg>
-          {label && <span className="text-slate-500 text-sm">{label}: </span>}
+          {label && <span className="text-sm" style={{ color: 'var(--muted)' }}>{label}: </span>}
           {selectedDate
-            ? formatDate(new Date(selectedDate + 'T00:00:00'))
+            ? formatDate(new Date(`${selectedDate}T00:00:00`))
             : 'Selecionar data'}
         </span>
         <svg
-          className={`w-5 h-5 text-slate-400 transition-transform ${showGrid ? 'rotate-180' : ''}`}
+          aria-hidden
+          className={`w-5 h-5 transition-transform ${showGrid ? 'rotate-180' : ''}`}
           fill="none"
+          style={{ color: 'var(--muted)' }}
           viewBox="0 0 24 24"
           stroke="currentColor"
           strokeWidth={2}
@@ -65,34 +102,69 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
       </button>
 
       {showGrid && (
-        <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden z-50 animate-in fade-in slide-in-from-top-2">
+        <div
+          id={gridId}
+          role="dialog"
+          aria-label={label ? `Selecionar ${label}` : 'Selecionar data'}
+          className="absolute top-full left-0 right-0 mt-2 border rounded-xl overflow-hidden z-50 animate-[fadeIn_.18s_ease-out]"
+          style={{
+            background: 'var(--surface)',
+            borderColor: 'var(--line)',
+            boxShadow: 'var(--shadow-hover)',
+          }}
+        >
           <div className="grid grid-cols-2 gap-2 p-3">
-            {datesToShow.map(({ label, date, isToday }) => {
+            {datesToShow.map(({ label: shortcut, date, isToday }) => {
               const dateISO = formatDateISO(date);
+              const isSelected = selectedDate === dateISO;
               return (
                 <button
-                  key={label}
+                  key={shortcut}
                   onClick={() => {
                     onDateSelect(dateISO);
-                    setShowGrid(false);
+                    closeGrid();
                   }}
-                  className={`px-4 py-3 rounded-lg text-sm font-medium transition-all ${
-                    selectedDate === dateISO
-                      ? 'bg-indigo-600 text-white shadow-md'
-                      : 'bg-slate-50 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700'
-                  } ${isToday ? 'border-2 border-indigo-200' : ''}`}
+                  aria-pressed={isSelected}
+                  className={`px-4 py-3 rounded-lg text-sm font-medium transition-all ${isToday ? 'ring-1 ring-[var(--gold-border)]' : ''}`}
+                  style={isSelected
+                    ? { background: 'var(--btn-bg)', color: 'var(--btn-text)' }
+                    : { background: 'var(--surface-2)', color: 'var(--ink)' }}
                 >
-                  {label}
+                  {shortcut}
                 </button>
               );
             })}
           </div>
-          <div className="border-t border-slate-100 p-2">
+
+          {/* Q17 — calendário livre para datas fora dos atalhos. */}
+          <div className="px-3 pb-3" style={{ borderTop: '1px solid var(--line)' }}>
+            <label className="block text-xs mb-1.5 mt-2" style={{ color: 'var(--muted)' }} htmlFor={`${gridId}-calendario`}>
+              Outra data
+            </label>
+            <input
+              id={`${gridId}-calendario`}
+              type="date"
+              min={minDate}
+              value={selectedDate}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (!v) return;
+                onDateSelect(v);
+                closeGrid();
+              }}
+              className="w-full rounded-lg border px-3 py-2 text-[15px] focus:outline-none focus:ring-2 focus:ring-[var(--gold-border)]"
+              style={{ background: 'var(--surface-2)', borderColor: 'var(--line)', color: 'var(--ink)' }}
+            />
+          </div>
+
+          <div className="border-t p-2" style={{ borderColor: 'var(--line)' }}>
             <button
               onClick={() => {
-                setShowGrid(false);
+                closeGrid();
+                triggerRef.current?.focus();
               }}
-              className="w-full px-4 py-2 text-sm text-slate-500 hover:bg-slate-50 rounded-lg transition-colors"
+              className="w-full px-4 py-2 text-sm rounded-lg transition-colors hover:bg-[var(--surface-2)]"
+              style={{ color: 'var(--muted)' }}
             >
               Fechar
             </button>

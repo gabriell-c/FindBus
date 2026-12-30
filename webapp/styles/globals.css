@@ -158,6 +158,9 @@ body { background: var(--bg); color: var(--ink); }
 ::selection { background: var(--gold-bg); color: var(--ink); }
 html { scroll-behavior: smooth; }
 button, select { font-family: inherit; }
+/* Q16b — placeholders por token de tema (inputs do CityInput/DateGrid). */
+input::placeholder { color: var(--muted); opacity: 0.7; }
+input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; }
 *:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px var(--gold-bg);

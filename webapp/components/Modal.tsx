@@ -117,9 +117,11 @@ export const Modal = ({ open: openProp, isOpen, onClose, onOpenChange, title, ch
         tabIndex={-1}
         style={{
           position: 'relative',
-          backgroundColor: 'white',
+          /* Q16b — tokens de tema (antes backgroundColor branco fixo). */
+          backgroundColor: 'var(--surface)',
+          border: '1px solid var(--line)',
           borderRadius: '1rem',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+          boxShadow: 'var(--shadow-card)',
           maxWidth: '32rem',
           width: '100%',
           maxHeight: '90vh',
@@ -132,8 +134,8 @@ export const Modal = ({ open: openProp, isOpen, onClose, onOpenChange, title, ch
             style={{
               position: 'sticky',
               top: 0,
-              backgroundColor: 'white',
-              borderBottom: '1px solid #e2e8f0',
+              backgroundColor: 'var(--surface)',
+              borderBottom: '1px solid var(--line)',
               padding: '1rem 1.5rem',
               display: 'flex',
               alignItems: 'center',
@@ -141,20 +143,21 @@ export const Modal = ({ open: openProp, isOpen, onClose, onOpenChange, title, ch
               zIndex: 10,
             }}
           >
-            <h2 id={titleId} style={{ fontSize: '1.125rem', fontWeight: 700, color: '#0f172a' }}>
+            <h2 id={titleId} style={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--ink)' }}>
               {title}
             </h2>
             <button
               type="button"
               onClick={close}
               aria-label="Fechar"
-              className="hover:bg-slate-100 transition-colors"
+              className="hover:bg-[var(--surface-2)] transition-colors"
               style={{
                 padding: '0.5rem',
                 borderRadius: '0.5rem',
                 border: 'none',
                 cursor: 'pointer',
                 backgroundColor: 'transparent',
+                color: 'var(--ink)',
               }}
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">

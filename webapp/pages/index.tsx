@@ -1,25 +1,44 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { ReactNode, KeyboardEvent as ReactKeyboardEvent, SVGProps } from 'react';
+import Head from 'next/head';
+import Link from 'next/link';
 import { CityInput } from '../components/CityInput';
 import { ResultCard } from '../components/ResultCard';
 import SkeletonCard from '../components/SkeletonCard';
 import { DateGrid } from '../components/DateGrid';
 import type { SearchBody, SearchResponse, Trip } from '../types/trip';
 
-/* P04 — endereço do backend no cliente. NEXT_PUBLIC_API_BASE é inlined no
-   build; sem a variável, cai no default de dev (documentado em .env.example). */
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? 'http://127.0.0.1:8000';
+/* P04/Q27 — a busca sai por URL RELATIVA '/api/search': os rewrites do
+   next.config.js a fazem proxy para o backend (API_BASE_INTERNAL) no server
+   do Next, sem CORS. Funciona em qualquer deploy. (O achado FE-3 era o
+   fetch absoluto em NEXT_PUBLIC_API_BASE, que quebrava fora de localhost;
+   hoje não há mais consumidor da variável no front.) */
 
 /* P32 — o backend pode levar minutos; abortamos após 5 minutos. */
 const SEARCH_TIMEOUT_MS = 5 * 60 * 1000;
 const SEARCH_TIMEOUT_ERROR = 'A busca levou mais de 5 minutos e foi cancelada. Tente novamente.';
 
+/* Q19 — erro de rede em pt-BR (o fetch nativo devolve 'Failed to fetch'). */
+const NETWORK_ERROR = 'Não foi possível conectar à API. Verifique se o servidor local está no ar (porta 8000) e tente novamente.';
+
+/* Q14 — data local em ISO (yyyy-mm-dd). Usada para aplicar 'hoje'
+   pós-mount sem congelar a data da build no HTML estático. */
+const toISODate = (d: Date): string =>
+  `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${d.getDate().toString().padStart(2, '0')}`;
+
 /* Tema: lê a escolha do usuário (localStorage) ou a do sistema
-   (prefers-color-scheme). Em SSR, 'light' — mantém o HTML inicial igual. */
+   (prefers-color-scheme). Em SSR, 'light' — mantém o HTML inicial igual.
+   Q16b — storage bloqueado (modo privado) faz getItem lançar: cai na
+   preferência do sistema em vez de quebrar a página. */
 type Theme = 'light' | 'dark';
 const readInitialTheme = (): Theme => {
   if (typeof document === 'undefined') return 'light';
-  const saved = localStorage.getItem('theme');
+  let saved: string | null = null;
+  try {
+    saved = localStorage.getItem('theme');
+  } catch {
+    /* storage indisponível: usa a preferência do sistema */
+  }
   if (saved === 'light' || saved === 'dark') return saved;
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 };
@@ -76,7 +95,6 @@ const SortAZ = ({ s }: { s?: number }) => <I s={s}><path d="M3 6h13M3 12h9M3 18h
 const Ticket = ({ s }: { s?: number }) => <I s={s}><path d="M2 9a3 3 0 010 6v4a1 1 0 001 1h18a1 1 0 001-1v-4a3 3 0 010-6V5a1 1 0 00-1-1H3a1 1 0 00-1 1v4z" /><path d="M13 5v2M13 17v2M13 11v2" /></I>;
 const Clock = ({ s }: { s?: number }) => <I s={s}><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></I>;
 const XMark = ({ s }: { s?: number }) => <I s={s}><path d="M18 6L6 18M6 6l12 12" /></I>;
-const CreditCard = ({ s }: { s?: number }) => <I s={s}><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /></I>;
 const Kbd = ({ s }: { s?: number }) => <I s={s}><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M12 10h.01M17 10h.01M7 14h10" /></I>;
 
 /* ═══════════════════ ANIMATED COUNTER ═══════════════════ */
@@ -166,15 +184,39 @@ function Spotlight({ children, delay = 0 }: { children: ReactNode; delay?: numbe
   );
 }
 
+/* ═══════════════════ RELOGIO DE BUSCA (Q18) ═══════════════════ */
+/* Skeleton sozinho por até 5 min é indistinguível de 'travou': relógio
+   de decorrido + teto esperado. Remonta a cada busca (render só no
+   estado loading). */
+function ElapsedClock() {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    const id = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const min = Math.floor(elapsed / 60);
+  const sec = elapsed % 60;
+  return (
+    <span className="tabular-nums" style={{ color: 'var(--ink)' }}>
+      {min > 0 ? `${min}min ` : ''}{sec}s decorridos
+    </span>
+  );
+}
+
 /* ═══════════════════════════ PAGE ═══════════════════════════ */
+type ApiHealth = 'checking' | 'online' | 'offline';
+
 export default function Home() {
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
-  const [departureDate, setDepartureDate] = useState(() => {
-    const t = new Date();
-    return `${t.getFullYear()}-${(t.getMonth() + 1).toString().padStart(2, '0')}-${t.getDate().toString().padStart(2, '0')}`;
-  });
+  /* Q14/FE-2 — SSR neutro (''): o build estático não sabe qual é 'hoje';
+     o effect pós-mount aplica a data de hoje. Como SSR e cliente começam
+     do mesmo '', não há mismatch de hidratação. */
+  const [departureDate, setDepartureDate] = useState('');
   const [returnDate, setReturnDate] = useState('');
   const [roundTrip, setRoundTrip] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -190,6 +232,27 @@ export default function Home() {
   const [companyFilter, setCompanyFilter] = useState('');
   const [hasSearched, setHasSearched] = useState(false);
   const resultsRef = useRef<HTMLDivElement>(null);
+  /* Q18 — a badge 'Sistema online' era decorativa: agora sonda a API
+     (GET /api/cities via rewrite) e mostra 'indisponível' quando não alcança. */
+  const [apiHealth, setApiHealth] = useState<ApiHealth>('checking');
+
+  useEffect(() => {
+    /* Q14/FE-2 — aplica 'hoje' só após a hidratação. O build estático não
+       conhece a data atual, então o SSR renderiza '' (neutro) e o effect
+       preenche. O react-hooks/set-state-in-effect é um false positive neste
+       caso: a inicialização pós-mount de um valor client-only é o padrão
+       recomendado para evitar o mismatch (react.dev/learn). */
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDepartureDate(toISODate(new Date()));
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    fetch('/api/cities')
+      .then((res) => { if (!disposed) setApiHealth(res.ok ? 'online' : 'offline'); })
+      .catch(() => { if (!disposed) setApiHealth('offline'); });
+    return () => { disposed = true; };
+  }, []);
 
   /* P32 — cancelamento explícito + preempção de pedido anterior */
   const abortRef = useRef<AbortController | null>(null);
@@ -211,7 +274,13 @@ export default function Home() {
   const toggleTheme = () => {
     const next: Theme = theme === 'light' ? 'dark' : 'light';
     setTheme(next);
-    localStorage.setItem('theme', next);
+    /* Q16b — storage bloqueado (modo privado) faz setItem lançar: o toggle
+       segue funcionando em memória mesmo sem persistência. */
+    try {
+      localStorage.setItem('theme', next);
+    } catch {
+      /* sem persistência disponível: mantém o tema apenas nesta sessão */
+    }
   };
 
   /* ESC */
@@ -219,6 +288,10 @@ export default function Home() {
     const h = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && results.length === 0 && !loading) {
         setOrigin(''); setDestination(''); setPage(1); setResults([]); setError(null);
+        /* Q15/CR-7 — resetar o estado de busca junto: sem isso, após uma
+           busca vazia o ESC deixa a tela 'sem resultados' com cidades em
+           branco (hasSearched ainda true). */
+        setHasSearched(false); setCanceled(false);
       }
     };
     window.addEventListener('keydown', h);
@@ -256,18 +329,32 @@ export default function Home() {
     try {
       const body: SearchBody = { origin, destination, date: departureDate };
       if (returnDate) body.return_date = returnDate;
-      const url = new URL(`${API_BASE}/api/search`);
-      url.searchParams.set('page', String(tp));
-      url.searchParams.set('pageSize', String(pageSize));
-      url.searchParams.set('sort', ts);
-      if (tc) url.searchParams.set('filterCompany', tc);
-      const res = await fetch(url.toString(), {
+      /* Q27/FE-3 — URL relativa: o rewrite server-side do next.config.js
+         encaminha para o backend (mesmo padrão do CityInput em /api/cities). */
+      const params = new URLSearchParams({
+        page: String(tp),
+        pageSize: String(pageSize),
+        sort: ts,
+      });
+      if (tc) params.set('filterCompany', tc);
+      const res = await fetch(`/api/search?${params.toString()}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         signal: controller.signal,
       });
-      if (!res.ok) throw new Error('Falha ao buscar passagens no servidor');
+      if (!res.ok) {
+        /* Q19 — usa a mensagem honesta do backend quando ele devolve um
+           corpo JSON com `error`; senão, mensagem genérica em pt-BR. */
+        let serverMessage = 'Falha ao buscar passagens no servidor. Tente novamente em instantes.';
+        try {
+          const errData: { error?: string } = await res.json();
+          if (errData.error) serverMessage = errData.error;
+        } catch {
+          /* resposta sem corpo JSON: mantém a mensagem genérica */
+        }
+        throw new Error(serverMessage);
+      }
       const data: SearchResponse = await res.json();
       if (data.error) {
         setError(data.error);
@@ -291,7 +378,14 @@ export default function Home() {
         }
         // Pedido preempito por busca nova não muda nada (o novo fetch rege a UI).
       } else {
-        setError(e instanceof Error ? e.message : 'Erro de conexão com a API');
+        /* Q19 — 'Failed to fetch' (TypeError do fetch) vira pt-BR; erros
+           lançados acima (resposta do backend) já trazem a mensagem
+           honesta em português. */
+        const message =
+          e instanceof TypeError ? NETWORK_ERROR
+          : e instanceof Error ? e.message
+          : 'Erro ao buscar passagens. Tente novamente.';
+        setError(message);
         setResults([]); setTotal(0);
         setReturnResults([]); setReturnTotal(0);
       }
@@ -307,8 +401,19 @@ export default function Home() {
     }
   };
 
+  /* Q16/FE-8 — volta antes de (ou na mesma data de) ida é bloqueada na
+     busca (botão desabilitado + atalho impedido), não só avisada. */
+  const returnBeforeDeparture =
+    roundTrip && departureDate !== '' && returnDate !== '' &&
+    new Date(returnDate) <= new Date(departureDate);
+
   const handleSearch = () => {
     if (!origin || !destination) { setError('Por favor, preencha origem e destino.'); return; }
+    if (!departureDate) { setError('Selecione a data de ida.'); return; }
+    if (returnBeforeDeparture) {
+      setError('A data de volta deve ser posterior à data de ida. Ajuste a data e tente de novo.');
+      return;
+    }
     setPage(1); setHasSearched(true); fetchTrips(1, sort, companyFilter);
   };
   const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => { if (e.key === 'Enter') { e.preventDefault(); handleSearch(); } };
@@ -325,6 +430,16 @@ export default function Home() {
   return (
     <div className="min-h-screen antialiased relative overflow-x-hidden transition-colors duration-500"
       style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
+
+      {/* Q21 — metadados de documento (lang em _document.tsx, favicon em public/). */}
+      <Head>
+        <title>FindBus — compare passagens de ônibus e economize</title>
+        <meta name="description" content="Busca grátis de passagens de ônibus: compare preços de diversas operadoras e encontre a rota mais barata, com escala quando compensa. A compra acontece no site da operadora." />
+        <meta property="og:title" content="FindBus — compare passagens de ônibus e economize" />
+        <meta property="og:description" content="Busca grátis de passagens de ônibus, com rota direta ou com escala mais barata. A compra acontece no site da operadora." />
+        <meta property="og:type" content="website" />
+        <meta name="theme-color" content="#0c0f14" />
+      </Head>
 
       {/* ── AMBIENT ── */}
       <div className="fixed inset-0 pointer-events-none z-0">
@@ -349,19 +464,26 @@ export default function Home() {
               <span className="relative font-semibold text-[18px] tracking-tight" style={{ color: 'var(--gold)' }}>V</span>
             </div>
             <div>
-              <p className="text-[18px] font-semibold tracking-tight leading-none">Viaje</p>
-              <p className="text-[16px] tracking-[0.18em] uppercase mt-1.5" style={{ color: 'var(--muted)' }}>Premium</p>
+              <p className="text-[18px] font-semibold tracking-tight leading-none">FindBus</p>
+              <p className="text-[16px] tracking-[0.18em] uppercase mt-1.5" style={{ color: 'var(--muted)' }}>Passagens de ônibus</p>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5">
+            {/* Q18 — a badge agora reflete o estado real da API (GET /api/cities). */}
             <div className="hidden sm:flex items-center gap-2.5 px-4 py-2 rounded-full"
               style={{ background: 'var(--surface)', border: '1px solid var(--line)', backdropFilter: 'blur(12px)' }}>
               <span className="relative flex w-2 h-2">
-                <span className="absolute inset-0 rounded-full animate-ping opacity-60" style={{ background: 'var(--success)' }} />
-                <span className="relative w-2 h-2 rounded-full" style={{ background: 'var(--success)' }} />
+                {apiHealth === 'online' && (
+                  <span className="absolute inset-0 rounded-full animate-ping opacity-60" style={{ background: 'var(--success)' }} />
+                )}
+                <span className="relative w-2 h-2 rounded-full" style={{
+                  background: apiHealth === 'online' ? 'var(--success)' : apiHealth === 'offline' ? 'var(--danger)' : 'var(--muted)',
+                }} />
               </span>
-              <span className="text-[16px] tracking-wide font-medium" style={{ color: 'var(--ink-3)' }}>Sistema online</span>
+              <span className="text-[16px] tracking-wide font-medium" style={{ color: 'var(--ink-3)' }}>
+                {apiHealth === 'online' ? 'Sistema online' : apiHealth === 'offline' ? 'API indisponível' : 'Verificando sistema…'}
+              </span>
             </div>
 
             <button
@@ -435,10 +557,12 @@ export default function Home() {
               </div>
 
               <div className={`grid grid-cols-1 ${roundTrip ? 'md:grid-cols-2' : ''} gap-4`}>
-                <DateGrid onDateSelect={setDepartureDate} selectedDate={departureDate} />
+                {/* Q17 — calendário livre (input type="date") + atalhos; Q16 —
+                   a volta não pode cair antes da ida (minDate). */}
+                <DateGrid onDateSelect={setDepartureDate} selectedDate={departureDate} minDate={toISODate(new Date())} />
                 {roundTrip && (
                   <div className="animate-[fadeUp_.4s_ease-out]">
-                    <DateGrid onDateSelect={setReturnDate} selectedDate={returnDate} label="Data de volta" disabled={!departureDate} />
+                    <DateGrid onDateSelect={setReturnDate} selectedDate={returnDate} label="Data de volta" disabled={!departureDate} minDate={departureDate || undefined} />
                   </div>
                 )}
               </div>
@@ -449,17 +573,17 @@ export default function Home() {
                 </p>
               )}
 
-              {/* feature strip */}
+              {/* Q20 — copy honesta: o FindBus não vende e não parcela;
+                 ele compara e a compra acontece no site da operadora. */}
               <div className="mt-6 pt-5 flex flex-wrap items-center gap-x-6 gap-y-2.5 text-[16px]"
                 style={{ borderTop: '1px solid var(--line)', color: 'var(--muted)' }}>
                 <span className="flex items-center gap-2"><Route s={15} /> Rotas diretas</span>
                 <span className="flex items-center gap-2"><Zap s={15} /> Conexões rápidas</span>
-                <span className="flex items-center gap-2"><Shield s={15} /> Compra segura</span>
-                <span className="flex items-center gap-2"><Coins s={15} /> Melhor preço</span>
-                <span className="flex items-center gap-2"><CreditCard s={15} /> Parcelamos</span>
+                <span className="flex items-center gap-2"><Shield s={15} /> Busca grátis</span>
+                <span className="flex items-center gap-2"><Coins s={15} /> Compra no site da operadora</span>
               </div>
 
-              <MagneticButton onClick={handleSearch} disabled={!origin || !destination || loading} loading={loading}>
+              <MagneticButton onClick={handleSearch} disabled={!origin || !destination || loading || returnBeforeDeparture} loading={loading}>
                 <Search s={17} />
                 <span>Buscar passagens</span>
                 <span className="hidden sm:flex items-center gap-1 px-2 py-0.5 rounded-md text-[14px] opacity-60"
@@ -552,7 +676,6 @@ export default function Home() {
                         <option value="deonibus">DeÔnibus</option>
                         <option value="buson">Buson</option>
                         <option value="blablacar">BlaBlaCar</option>
-                        <option value="Cometa">Cometa</option>
                       </select>
                       <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted)' }}><Filter s={15} /></span>
                       <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted)' }}><ChevronD s={14} /></span>
@@ -667,10 +790,16 @@ export default function Home() {
         {/* ── LOADING ── */}
         {loading && (
           <div className="mt-12">
-            <div className="flex items-center gap-2.5 mb-5">
+            <div className="flex items-center gap-2.5 mb-2">
               <span className="w-2 h-2 rounded-full animate-pulse" style={{ background: 'var(--gold)' }} />
               <span className="text-[16px] tracking-[0.18em] uppercase font-medium" style={{ color: 'var(--muted)' }}>Buscando em tempo real</span>
             </div>
+            {/* Q18 — relógio + teto: skeleton sozinho por 5 min parece 'travou'. */}
+            <p className="text-[16px] flex items-center gap-2 mb-5" style={{ color: 'var(--ink-3)' }}>
+              <Clock s={14} />
+              <ElapsedClock />
+              <span style={{ color: 'var(--muted)' }}>· pode levar até 5 min (buscando nas operadoras)</span>
+            </p>
             <div className="space-y-3">
               {[0, 1, 2].map((i) => (
                 <div key={i} className="rounded-2xl overflow-hidden animate-[fadeUp_.6s_ease-out_both]"
@@ -720,8 +849,7 @@ export default function Home() {
                 </button>
                 <button onClick={() => {
                   setOrigin(''); setDestination('');
-                  const t = new Date();
-                  setDepartureDate(`${t.getFullYear()}-${(t.getMonth() + 1).toString().padStart(2, '0')}-${t.getDate().toString().padStart(2, '0')}`);
+                  setDepartureDate(toISODate(new Date()));
                   setReturnDate(''); setCompanyFilter(''); setSort('price'); setPage(1); setHasSearched(false);
                 }}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-[16px] font-medium transition-all"
@@ -771,14 +899,30 @@ export default function Home() {
               ))}
             </div>
             <div className="mt-10 pt-8 flex flex-wrap items-center gap-5 text-[16px]" style={{ borderTop: '1px solid var(--line)', color: 'var(--muted)' }}>
-              <span className="flex items-center gap-2"><Trending s={15} /> Melhores preços garantidos</span>
-              <span className="flex items-center gap-2"><Shield s={15} /> Compra 100% segura</span>
+              {/* Q20 — copy honesta: não garantimos o menor preço nem vendemos nada. */}
+              <span className="flex items-center gap-2"><Trending s={15} /> Preços direto das operadoras</span>
+              <span className="flex items-center gap-2"><Shield s={15} /> Compra no site da operadora</span>
               <span className="flex items-center gap-2"><Check s={15} /> Atualizado em tempo real</span>
             </div>
           </div>
         )}
 
       </main>
+
+      {/* ── FOOTER ── */}
+      <footer className="relative z-10 max-w-5xl mx-auto px-5 md:px-8 pb-12">
+        <div className="flex flex-wrap items-center justify-between gap-3 py-6 text-[15px]"
+          style={{ borderTop: '1px solid var(--line)', color: 'var(--muted)' }}>
+          <p>O FindBus busca e compara de graça. A compra das passagens acontece no site da operadora.</p>
+          <nav aria-label="Rodapé" className="flex items-center gap-5">
+            {/* Contrato F4 — a página /privacidade é criada por outro agente; o link fica pronto.
+                Usa next/link (regra @next/next/no-html-link-for-pages). */}
+            <Link href="/privacidade" className="underline-offset-4 hover:underline" style={{ color: 'var(--ink-3)' }}>
+              Privacidade
+            </Link>
+          </nav>
+        </div>
+      </footer>
     </div>
   );
 }

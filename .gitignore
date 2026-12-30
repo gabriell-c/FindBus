@@ -101,6 +101,8 @@ temp_new_cities.json
 *.gif
 *.webp
 *.svg
+# Exceção: assets de interface do webapp (favicon etc.) não são screenshots
+!webapp/public/*.svg
 buser_*.png
 clickbus_*.png
 flixbus_search.png

@@ -127,6 +127,9 @@ export function CityInput({
         setHighlightedIndex((prev) => Math.max(prev - 1, -1));
       } else if (e.key === 'Enter') {
         e.preventDefault();
+        /* Q13/FE-4 — borbulha até o handler do card de busca dispara a busca
+           com o texto NÃO confirmado: bloqueia a propagação. */
+        e.stopPropagation();
         if (highlightedIndex >= 0 && highlightedIndex < activeSuggestions.length) {
           handleSelect(activeSuggestions[highlightedIndex]);
         } else if (value.trim()) {
@@ -134,6 +137,9 @@ export function CityInput({
           setIsOpen(false);
         }
       } else if (e.key === 'Escape') {
+        /* Q13/FE-4 — idem: sem ESC aqui, o handler global da página
+           (janela) limpa estados de busca. */
+        e.stopPropagation();
         setIsOpen(false);
         setHighlightedIndex(-1);
       }
@@ -154,16 +160,18 @@ export function CityInput({
     }
   };
 
+  /* Q16b — chips por cor de borda/texto (tema-agnóstico em vez de
+     bg-*-100 fixos que clareiam no dark). */
   const getMethodColor = (method: string) => {
     switch (method) {
       case 'substring':
-        return 'bg-green-100 text-green-700';
+        return 'text-emerald-600 border-emerald-500/40';
       case 'alias':
-        return 'bg-blue-100 text-blue-700';
+        return 'text-indigo-600 border-indigo-500/40';
       case 'fuzzy':
-        return 'bg-yellow-100 text-yellow-700';
+        return 'text-amber-600 border-amber-500/40';
       default:
-        return 'bg-slate-100 text-slate-600';
+        return 'text-[var(--muted)] border-[var(--line)]';
     }
   };
 
@@ -173,9 +181,9 @@ export function CityInput({
 
   return (
     <div className="flex flex-col gap-2 w-full" ref={containerRef}>
-      <label htmlFor={inputId} className="text-sm font-medium text-slate-600 ml-1">{label}</label>
+      <label htmlFor={inputId} className="text-sm font-medium ml-1" style={{ color: 'var(--ink-3)' }}>{label}</label>
       <div className="relative flex items-center">
-        {icon && <div className="absolute left-3.5 text-slate-400 z-10" aria-hidden>{icon}</div>}
+        {icon && <div className="absolute left-3.5 z-10" style={{ color: 'var(--muted)' }} aria-hidden>{icon}</div>}
         <input
           ref={inputRef}
           type="text"
@@ -194,18 +202,28 @@ export function CityInput({
           aria-activedescendant={activeDescendantId}
           aria-autocomplete="list"
           autoComplete="off"
-          className="w-full border border-slate-200 rounded-xl py-3 pl-11 pr-4 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all bg-white text-slate-900 placeholder:text-slate-400 shadow-sm"
+          className="w-full border rounded-xl py-3 pl-11 pr-4 focus:outline-none focus:ring-2 focus:ring-[var(--gold-border)] focus:border-[var(--gold-border)] transition-all shadow-sm"
+          style={{
+            /* Q16b — tokens de tema em vez de bg-white fixa (quebrava o dark). */
+            background: 'var(--surface)',
+            color: 'var(--ink)',
+            borderColor: 'var(--line)',
+          }}
         />
       </div>
 
       {/* Suggestions Dropdown - renderizado via portal para evitar clipping */}
       {dropdownOpen && portalRoot && portalRect && createPortal(
         <div
-          className="fixed z-50 mt-1 w-full max-w-sm bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden"
+          className="fixed z-50 mt-1 w-full max-w-sm border rounded-xl shadow-lg overflow-hidden"
           style={{
             left: portalRect.left,
             top: portalRect.bottom,
             width: portalRect.width,
+            /* Q16b — tokens de tema (antes bg-white/border-slate-200 fixos). */
+            background: 'var(--surface)',
+            borderColor: 'var(--line)',
+            boxShadow: 'var(--shadow-hover)',
           }}
           // Previne que o handleClickOutside feche o dropdown ao clicar nas sugestões
           onMouseDown={(e) => e.stopPropagation()}
@@ -223,17 +241,18 @@ export function CityInput({
                     <button
                       onClick={() => handleSelect(suggestion)}
                       onMouseEnter={() => setHighlightedIndex(index)}
-                      className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${
-                        index === highlightedIndex
-                          ? 'bg-indigo-50'
-                          : 'hover:bg-slate-50'
-                      }`}
+                      /* Q16b — realce via tokens (antes bg-indigo-50/slate-50 fixas). */
+                      style={{
+                        color: 'var(--ink)',
+                        background: index === highlightedIndex ? 'var(--gold-bg)' : 'transparent',
+                      }}
+                      className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors hover:bg-[var(--surface-2)]`}
                     >
                       <div className="flex flex-col">
-                        <span className="font-medium text-slate-900">{suggestion.name}</span>
-                        <span className="text-xs text-slate-500">{suggestion.state}</span>
+                        <span className="font-medium" style={{ color: 'var(--ink)' }}>{suggestion.name}</span>
+                        <span className="text-xs" style={{ color: 'var(--muted)' }}>{suggestion.state}</span>
                       </div>
-                      <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getMethodColor(suggestion.method)}`}>
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${getMethodColor(suggestion.method)}`}>
                         {getMethodLabel(suggestion.method)}
                       </span>
                     </button>
@@ -241,7 +260,7 @@ export function CityInput({
                 ))}
               </ul>
             ) : (
-              <div className="px-4 py-3 text-sm text-slate-500">
+              <div className="px-4 py-3 text-sm" style={{ color: 'var(--muted)' }}>
                 Nenhuma cidade encontrada, tente outra ortografia
               </div>
             )}

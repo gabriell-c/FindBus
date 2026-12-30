@@ -133,7 +133,13 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
   );
 
   return (
-    <div data-testid="result-card" className="result-card group relative bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:shadow-xl hover:border-indigo-300 transition-all duration-300 hover:-translate-y-1">
+    <div data-testid="result-card" className="result-card group relative rounded-2xl p-5 shadow-sm hover:shadow-xl transition-all duration-300 hover:-translate-y-1"
+      style={{
+        /* Q16b — tokens de tema (antes bg-white/border-slate-200 fixos,
+           que deixavam o card branco sobre o fundo escuro). */
+        background: 'var(--surface)',
+        border: '1px solid var(--line)',
+      }}>
       {/* Savings Badge */}
       {savings > 0 && (
         <div className="absolute -top-2 -right-2 z-10">
@@ -161,7 +167,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                 : `CONEXÃO VIA ${(trip.connection?.hub_city || legs?.[0]?.destination || 'ESCALA').toUpperCase()}`}
             </span>
             {trip.source && (
-              <span className="px-2 py-1 bg-slate-100 text-slate-600 rounded-full text-[10px] font-medium">
+              <span className="px-2 py-1 bg-[var(--surface-2)] text-[var(--ink-3)] rounded-full text-[10px] font-medium">
                 {trip.source}
               </span>
             )}
@@ -179,9 +185,9 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-500 font-medium">{trip.bus_company}</p>
+          <p className="text-xs text-[var(--muted)] font-medium">{trip.bus_company}</p>
           {trip.bus_type && (
-            <p className="text-xs text-slate-400 mt-0.5">{trip.bus_type}</p>
+            <p className="text-xs text-[var(--muted)] mt-0.5">{trip.bus_type}</p>
           )}
         </div>
 
@@ -193,13 +199,13 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                 Melhor Preço
               </span>
             )}
-            <span className="text-xs text-slate-400">R$</span>
-            <span className="text-3xl font-black text-slate-900 tracking-tight">
+            <span className="text-xs text-[var(--muted)]">R$</span>
+            <span className="text-3xl font-black text-[var(--ink)] tracking-tight">
               {price.toFixed(2).replace('.', ',')}
             </span>
           </div>
           {trip.direct_reference_price && trip.direct_reference_price > price && (
-            <p className="text-xs text-slate-400 line-through mt-1">
+            <p className="text-xs text-[var(--muted)] line-through mt-1">
               R$ {trip.direct_reference_price.toFixed(2).replace('.', ',')}
             </p>
           )}
@@ -207,20 +213,20 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
       </div>
 
       {/* Time Info & Timeline */}
-      <div className="bg-slate-50 rounded-xl p-4 mb-4">
+      <div className="bg-[var(--surface-2)] rounded-xl p-4 mb-4">
         {/* Main Departure/Arrival Header */}
         <div className="flex items-center justify-between mb-3">
           <div className="text-left">
-            <p className="text-xl font-black text-slate-900">
+            <p className="text-xl font-black text-[var(--ink)]">
               {formatTime(trip.departure)}
             </p>
-            <p className="text-xs text-slate-600 font-semibold">
+            <p className="text-xs text-[var(--ink-3)] font-semibold">
               {trip.origin_city || trip.origin}
             </p>
           </div>
 
           <div className="flex flex-col items-center">
-            <div className="flex items-center gap-1.5 px-3 py-1 bg-white rounded-full border border-slate-200 shadow-2xs text-xs text-slate-600 font-semibold mb-1">
+            <div className="flex items-center gap-1.5 px-3 py-1 bg-[var(--surface)] rounded-full border border-[var(--line)] shadow-2xs text-xs text-[var(--ink-3)] font-semibold mb-1">
               <Clock />
               <span>{formatDuration(duration)}</span>
             </div>
@@ -236,10 +242,10 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           </div>
 
           <div className="text-right">
-            <p className="text-xl font-black text-slate-900">
+            <p className="text-xl font-black text-[var(--ink)]">
               {formatTime(trip.arrival)}
             </p>
-            <p className="text-xs text-slate-600 font-semibold">
+            <p className="text-xs text-[var(--ink-3)] font-semibold">
               {trip.destination_city || trip.destination}
             </p>
           </div>
@@ -247,20 +253,20 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
 
         {/* Visual Timeline Bar for Connections */}
         {!isDirect && legs && legs.length > 1 && (
-          <div className="mt-3 pt-3 border-t border-slate-200/60">
+          <div className="mt-3 pt-3 border-t border-[var(--line)]">
             <div className="relative flex items-center justify-between px-2">
               {/* Connecting Line */}
               <div className="absolute left-6 right-6 top-1/2 -translate-y-1/2 h-1 bg-gradient-to-r from-emerald-400 via-purple-400 to-indigo-400 rounded-full z-0"></div>
 
               {/* Node 1: Origin */}
               <div className="relative z-10 flex flex-col items-center">
-                <div className="w-3.5 h-3.5 rounded-full bg-emerald-500 ring-4 ring-white shadow-xs"></div>
-                <span className="text-[10px] text-slate-500 font-bold mt-1">1ª Perna</span>
+                <div className="w-3.5 h-3.5 rounded-full bg-emerald-500 ring-4 ring-[var(--surface-2)] shadow-xs"></div>
+                <span className="text-[10px] text-[var(--muted)] font-bold mt-1">1ª Perna</span>
               </div>
 
               {/* Node 2: Connection Hub */}
               <div className="relative z-10 flex flex-col items-center">
-                <div className="w-4 h-4 rounded-full bg-purple-600 ring-4 ring-white shadow-xs flex items-center justify-center">
+                <div className="w-4 h-4 rounded-full bg-purple-600 ring-4 ring-[var(--surface-2)] shadow-xs flex items-center justify-center">
                   <div className="w-1.5 h-1.5 bg-white rounded-full"></div>
                 </div>
                 <span className="text-[10px] text-purple-700 font-extrabold mt-1 bg-purple-100 px-1.5 py-0.5 rounded">
@@ -270,8 +276,8 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
 
               {/* Node 3: Destination */}
               <div className="relative z-10 flex flex-col items-center">
-                <div className="w-3.5 h-3.5 rounded-full bg-indigo-600 ring-4 ring-white shadow-xs"></div>
-                <span className="text-[10px] text-slate-500 font-bold mt-1">Chegada</span>
+                <div className="w-3.5 h-3.5 rounded-full bg-indigo-600 ring-4 ring-[var(--surface-2)] shadow-xs"></div>
+                <span className="text-[10px] text-[var(--muted)] font-bold mt-1">Chegada</span>
               </div>
             </div>
           </div>
@@ -279,10 +285,16 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
       </div>
 
       {/* Footer Actions */}
+      {/* Q20 — aviso de saída externa ANTES do link de booking: o FindBus
+         não vende; a compra acontece no site da operadora. */}
+      <p className="text-[11px] flex items-center gap-1.5 mb-3" style={{ color: 'var(--muted)' }}>
+        <ExternalLink />
+        Você será redirecionado para o site da operadora para concluir a compra. O FindBus não vende passagens.
+      </p>
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
         <button
           onClick={() => setOpen(true)}
-          className="py-2.5 px-4 bg-slate-100 text-slate-700 rounded-xl font-semibold text-xs sm:text-sm hover:bg-slate-200 transition-all duration-200 active:scale-95 flex items-center justify-center gap-1.5"
+          className="py-2.5 px-4 bg-[var(--surface-2)] text-[var(--ink)] rounded-xl font-semibold text-xs sm:text-sm hover:bg-[var(--line)] transition-all duration-200 active:scale-95 flex items-center justify-center gap-1.5"
         >
           <span>Ver Detalhes e Timeline</span>
         </button>
@@ -320,9 +332,9 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
       <Modal isOpen={open} onClose={() => setOpen(false)} title="Detalhes da Viagem">
         <div className="space-y-6">
           {/* Price Summary */}
-          <div className="bg-gradient-to-br from-slate-50 to-emerald-50 rounded-xl p-4 border border-emerald-100">
+          <div className="bg-[var(--surface-2)] rounded-xl p-4 border" style={{ borderColor: 'var(--line)' }}>
             <div className="flex items-center justify-between mb-3">
-              <span className="text-sm text-slate-600 font-medium">Preço Total</span>
+              <span className="text-sm text-[var(--ink-3)] font-medium">Preço Total</span>
               {savings > 0 && (
                 <span className="flex items-center gap-1 px-3 py-1 bg-emerald-500 text-white rounded-full text-xs font-bold">
                   <Leaf />
@@ -331,14 +343,14 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               )}
             </div>
             <div className="flex items-baseline gap-1">
-              <span className="text-sm text-slate-500">R$</span>
-              <span className="text-4xl font-black text-emerald-600">
+              <span className="text-sm text-[var(--muted)]">R$</span>
+              <span className="text-4xl font-black text-[var(--success)]">
                 {price.toFixed(2).replace('.', ',')}
               </span>
-              <span className="text-sm text-slate-400 ml-2">por pessoa</span>
+              <span className="text-sm text-[var(--muted)] ml-2">por pessoa</span>
             </div>
             {trip.direct_reference_price && trip.direct_reference_price > price && (
-              <p className="text-xs text-slate-500 mt-2">
+              <p className="text-xs text-[var(--muted)] mt-2">
                 Preço de referência: <span className="line-through">R$ {trip.direct_reference_price.toFixed(2).replace('.', ',')}</span>
               </p>
             )}
@@ -346,28 +358,28 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
 
           {/* Trip Info Grid */}
           <div className="grid grid-cols-2 gap-4">
-            <div className="bg-slate-50 rounded-lg p-3">
-              <p className="text-xs text-slate-500 mb-1">Data de Saída</p>
-              <p className="font-semibold text-slate-900">{formatDate(trip.departure)}</p>
+            <div className="bg-[var(--surface-2)] rounded-lg p-3">
+              <p className="text-xs text-[var(--muted)] mb-1">Data de Saída</p>
+              <p className="font-semibold text-[var(--ink)]">{formatDate(trip.departure)}</p>
             </div>
-            <div className="bg-slate-50 rounded-lg p-3">
-              <p className="text-xs text-slate-500 mb-1">Duração</p>
-              <p className="font-semibold text-slate-900">{formatDuration(duration)}</p>
+            <div className="bg-[var(--surface-2)] rounded-lg p-3">
+              <p className="text-xs text-[var(--muted)] mb-1">Duração</p>
+              <p className="font-semibold text-[var(--ink)]">{formatDuration(duration)}</p>
             </div>
-            <div className="bg-slate-50 rounded-lg p-3">
-              <p className="text-xs text-slate-500 mb-1">Horário de Saída</p>
-              <p className="font-semibold text-slate-900">{formatTime(trip.departure)}</p>
+            <div className="bg-[var(--surface-2)] rounded-lg p-3">
+              <p className="text-xs text-[var(--muted)] mb-1">Horário de Saída</p>
+              <p className="font-semibold text-[var(--ink)]">{formatTime(trip.departure)}</p>
             </div>
-            <div className="bg-slate-50 rounded-lg p-3">
-              <p className="text-xs text-slate-500 mb-1">Horário de Chegada</p>
-              <p className="font-semibold text-slate-900">{formatTime(trip.arrival)}</p>
+            <div className="bg-[var(--surface-2)] rounded-lg p-3">
+              <p className="text-xs text-[var(--muted)] mb-1">Horário de Chegada</p>
+              <p className="font-semibold text-[var(--ink)]">{formatTime(trip.arrival)}</p>
             </div>
           </div>
 
           {/* Legs Details */}
           {legs && legs.length > 0 && (
             <div>
-              <h3 className="font-bold text-slate-800 text-sm mb-3 flex items-center justify-between">
+              <h3 className="font-bold text-[var(--ink)] text-sm mb-3 flex items-center justify-between">
                 <span className="flex items-center gap-2">
                   <Bus />
                   Passo a Passo da Viagem ({legs.length} Trechos)
@@ -381,13 +393,13 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
 
               <div className="space-y-4">
                 {legs.map((leg, i) => (
-                  <div key={i} className="relative bg-white rounded-xl p-4 border border-slate-200 shadow-sm">
+                  <div key={i} className="relative bg-[var(--surface)] rounded-xl p-4 border border-[var(--line)] shadow-sm">
                     <div className="flex items-center justify-between mb-3">
                       <div className="flex items-center gap-2">
                         <span className="px-2 py-0.5 bg-indigo-600 text-white text-xs font-bold rounded-md">
                           Passo {i + 1}
                         </span>
-                        <span className="font-bold text-slate-900 text-sm">
+                        <span className="font-bold text-[var(--ink)] text-sm">
                           {leg.origin} → {leg.destination}
                         </span>
                       </div>
@@ -396,26 +408,26 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between text-xs text-slate-600 bg-slate-50 p-3 rounded-lg gap-2 mb-3">
+                    <div className="flex flex-wrap items-center justify-between text-xs text-[var(--ink-3)] bg-[var(--surface-2)] p-3 rounded-lg gap-2 mb-3">
                       <div className="flex items-center gap-2">
                         <Clock />
-                        <span className="font-semibold text-slate-900">{formatTime(leg.departure)}</span>
+                        <span className="font-semibold text-[var(--ink)]">{formatTime(leg.departure)}</span>
                         <span>até</span>
-                        <span className="font-semibold text-slate-900">{formatTime(leg.arrival)}</span>
+                        <span className="font-semibold text-[var(--ink)]">{formatTime(leg.arrival)}</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 bg-white rounded border border-slate-200 font-medium">
+                        <span className="px-2 py-0.5 bg-[var(--surface)] rounded border border-[var(--line)] font-medium">
                           {leg.bus_company}
                         </span>
-                        <span className="px-2 py-0.5 bg-white rounded border border-slate-200 text-slate-500">
+                        <span className="px-2 py-0.5 bg-[var(--surface)] rounded border border-[var(--line)] text-[var(--muted)]">
                           {leg.bus_type}
                         </span>
                       </div>
                     </div>
 
                     <div className="flex items-center justify-between pt-1">
-                      <span className="text-xs text-slate-500 font-medium">
-                        Vendido por: <strong className="text-slate-700 capitalize">{leg.source || 'Empresa'}</strong>
+                      <span className="text-xs text-[var(--muted)] font-medium">
+                        Vendido por: <strong className="text-[var(--ink)] capitalize">{leg.source || 'Empresa'}</strong>
                       </span>
                       <a
                         href={bookingUrlFor(leg.source, leg.booking_url)}
@@ -430,7 +442,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
 
                     {/* Layover Alert between legs */}
                     {i < legs.length - 1 && trip.connection && (
-                      <div className="mt-4 pt-3 border-t border-slate-200">
+                      <div className="mt-4 pt-3 border-t border-[var(--line)]">
                         <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                           <div className="flex items-center gap-2 text-xs text-purple-900">
                             <span className="text-base">🕒</span>
@@ -469,6 +481,19 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
             </div>
           )}
 
+          {/* Q20 — modal de escala deixa explícito que a compra é por trecho. */}
+          {!isDirect && legs && legs.length > 1 && (
+            <div className="rounded-lg p-3 text-xs flex items-start gap-2"
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink-3)' }}>
+              <ExternalLink />
+              <span>
+                Para completar esta viagem, <strong style={{ color: 'var(--ink)' }}>compre os {legs.length} trechos individualmente</strong> —
+                cada um no site da respectiva operadora. O FindBus não vende passagens.
+                Se o navegador bloquear as {legs.length} abas, use o botão de cada trecho acima.
+              </span>
+            </div>
+          )}
+
           {/* Action Buttons */}
           <div className="flex flex-col sm:flex-row gap-3 pt-2">
             {!isDirect && legs && legs.length > 1 ? (
@@ -503,7 +528,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                   setOpen(false);
                 }
               }}
-              className="px-6 py-3 bg-slate-100 text-slate-700 rounded-xl font-medium text-sm hover:bg-slate-200 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+              className="px-6 py-3 bg-[var(--surface-2)] text-[var(--ink)] rounded-xl font-medium text-sm hover:bg-[var(--line)] transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--gold-border)] focus:ring-offset-2"
             >
               Fechar (ESC)
             </button>
