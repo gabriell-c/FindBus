@@ -8,7 +8,7 @@ import logging
 import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
@@ -31,6 +31,12 @@ log = logging.getLogger(__name__)
 _executor = ThreadPoolExecutor(max_workers=4)
 
 _BUSER_HOME = "https://www.buser.com.br"
+
+# America/Sao_Paulo (UTC-3, sem DST desde 2019): o pipeline é naive em hora
+# local, então valores aware (ex.: sufixo "Z" = UTC) convertem pra cá antes
+# de soltar o fuso. Sem a conversão, o Z seria descartado e o horário ficaria
+# 3h à frente (BUG-4).
+_BRT_TZ = timezone(timedelta(hours=-3))
 
 
 def slugify_city(name: str, state: str = 'SP') -> str:
@@ -253,11 +259,18 @@ class BuserScraper(BaseScraper):
 
     def _parse_datetime(self, dt_str: str | None) -> datetime | None:
         """Parsear string de datetime ISO. Devolve None (o caller decide o
-        fallback condicional) quando o campo falta ou não é parseável."""
+        fallback condicional) quando o campo falta ou não é parseável.
+
+        Valores com fuso (sufixo "Z" = UTC ou offset "-03:00") são convertidos
+        pra America/Sao_Paulo antes de virar naive — o pipeline inteiro é
+        naive em hora local BR.
+        """
         if not dt_str:
             return None
         try:
             dt = datetime.fromisoformat(dt_str.replace('Z', '+00:00'))
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(_BRT_TZ)
             return dt.replace(tzinfo=None)
         except (AttributeError, TypeError, ValueError) as e:
             log.debug(f"Buser: datetime inválido {dt_str!r} ignorado ({type(e).__name__})")

@@ -5,7 +5,7 @@ Uses sync API (run_in_executor) to avoid Windows asyncio subprocess issues.
 import asyncio
 import unittest
 from unittest.mock import patch
-from datetime import date
+from datetime import date, datetime
 from src.core.models import City
 from src.scrapers.buser import BuserScraper
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
@@ -200,6 +200,40 @@ class TestBuserScraper(unittest.TestCase):
         trips = self.scraper._parse_results(sample_data, self.origin, self.destination, self.travel_date)
         self.assertEqual(len(trips), 1)
         self.assertEqual(trips[0].bus_company, "Buser")
+
+
+class TestBuserParseDatetime(unittest.TestCase):
+    """BUG-4: valores com sufixo 'Z' (UTC) deviam ser convertidos pra hora
+    local BR (America/Sao_Paulo) antes de virar naive — antes, o fuso era
+    descartado sem conversão (horário 3h à frente)."""
+
+    def setUp(self):
+        self.scraper = BuserScraper()
+
+    def test_utc_z_converts_to_brt_naive(self):
+        """'Z' (UTC) vira hora local (-3) e sai naive do pipeline."""
+        dt = self.scraper._parse_datetime("2026-09-25T11:00:00Z")
+        self.assertIsNotNone(dt)
+        self.assertIsNone(dt.tzinfo)
+        self.assertEqual(dt, datetime(2026, 9, 25, 8, 0, 0))  # 11:00 UTC = 08:00 BRT
+
+    def test_explicit_negative_offset_converts_to_brt_naive(self):
+        dt = self.scraper._parse_datetime("2026-09-25T08:00:00-03:00")
+        self.assertIsNotNone(dt)
+        self.assertIsNone(dt.tzinfo)
+        self.assertEqual(dt, datetime(2026, 9, 25, 8, 0, 0))
+
+    def test_naive_string_passes_through_unchanged(self):
+        """Sem Z/offset: nada de conversão — a string já é hora local."""
+        dt = self.scraper._parse_datetime("2026-09-25T08:00:00")
+        self.assertIsNotNone(dt)
+        self.assertIsNone(dt.tzinfo)
+        self.assertEqual(dt, datetime(2026, 9, 25, 8, 0, 0))
+
+    def test_invalid_or_empty_returns_none(self):
+        self.assertIsNone(self.scraper._parse_datetime(None))
+        self.assertIsNone(self.scraper._parse_datetime(""))
+        self.assertIsNone(self.scraper._parse_datetime("nao-e-data"))
 
 
 if __name__ == "__main__":

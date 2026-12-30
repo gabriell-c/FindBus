@@ -426,9 +426,12 @@ def test_pacer_disabled_bypasses_quiet_hours(monkeypatch):
     assert len(pacer._timestamps["clickbus"]) == 1
 
 
-def test_pacer_enabled_still_blocks_in_quiet_hours(monkeypatch):
-    """pacing_disabled=false (default): dentro das horas mudas o pacer continua
-    bloqueando (time.sleep é chamado) — caminho de produção preservado."""
+def test_pacer_enabled_releases_slot_in_quiet_hours(monkeypatch):
+    """pacing_disabled=false (default): dentro das horas mudas o pacer NÃO
+    bloqueia mais — registra o timestamp e solta o slot na hora (zero
+    time.sleep de bloqueio). A busca segue; o cache ainda serve a rota
+    (PF-3). Antes deste teste, a semântica era bloquear em blocos de
+    120s até a janela abrir."""
     import src.scrapers.utils.stealth as su
     from src.config import settings
 
@@ -437,17 +440,43 @@ def test_pacer_enabled_still_blocks_in_quiet_hours(monkeypatch):
     monkeypatch.setattr(settings.scraping, "quiet_hours_end", 6)
     monkeypatch.setattr(su, "datetime", _FakeClock(3))
 
-    class _QuietHoursBlock(Exception):
-        """Marcador único: só é lançada se o time.sleep real for atingido."""
-
-    def _deny_sleep(seconds: float) -> None:
-        raise _QuietHoursBlock(f"time.sleep({seconds}) com pacer habilitado")
-
-    monkeypatch.setattr(su.time, "sleep", _deny_sleep)
+    sleeps: list[float] = []
+    monkeypatch.setattr(su.time, "sleep", lambda seconds: sleeps.append(seconds))
 
     pacer = su.SearchPacer()
-    with pytest.raises(_QuietHoursBlock):
-        pacer.wait_for_slot("clickbus")
+    pacer.wait_for_slot("clickbus")
+
+    assert sleeps == []  # nenhum time.sleep de bloqueio
+    assert len(pacer._timestamps["clickbus"]) == 1  # slot registrado
+
+
+def test_pacer_quiet_hours_logs_warning_and_releases(monkeypatch, caplog):
+    """Janela muda: o warning deixa claro que a busca está saindo fora do
+    ritmo humano (o cache pode servir; a fonte pode voltar vazia) e o slot
+    é liberado na hora — sem o time.sleep de bloqueio."""
+    import logging
+    import src.scrapers.utils.stealth as su
+    from src.config import settings
+
+    monkeypatch.setattr(settings.scraping, "pacing_disabled", False)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_start", 1)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_end", 6)
+    monkeypatch.setattr(su, "datetime", _FakeClock(3))
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(su.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    pacer = su.SearchPacer()
+    with caplog.at_level(logging.WARNING, logger="src.scrapers.utils.stealth"):
+        pacer.wait_for_slot("buser")
+
+    assert sleeps == []  # retorna sem time.sleep de bloqueio
+    assert len(pacer._timestamps["buser"]) == 1
+    assert any(
+        "hora muda" in record.message
+        for record in caplog.records
+        if record.name == "src.scrapers.utils.stealth"
+    )
 
 
 def test_load_from_yaml_env_override_pacing(monkeypatch):

@@ -231,7 +231,10 @@ class SearchPacer:
     - teto de buscas/hora
     - **café**: a cada N buscas da mesma fonte, uma pausa longa (2-5min)
     - **horas mudas**: entre ``quiet_hours_start`` e ``quiet_hours_end``
-      (ex.: 01h–06h) ninguém busca passagem — a busca espera a janela abrir
+      (ex.: 01h–06h) ninguém busca passagem. A busca NÃO espera a janela
+      abrir: o slot é logado (warning) e solto na hora — o cache SQLite
+      continua servindo a rota; bloquear até a janela abrir (até ~5h) só
+      zerava o resultado silencioso dentro do timeout da fonte.
 
     (janela configurável para desligar, start == end).
     """
@@ -266,7 +269,13 @@ class SearchPacer:
         return int((target - now).total_seconds())
 
     def wait_for_slot(self, source: str) -> None:
-        """Bloqueia até ser "legal" buscar da fonte."""
+        """Registra a busca e solta o slot.
+
+        Nas horas mudas não bloqueia: loga um warning e registra o
+        timestamp de imediato (a busca segue — o cache pode servir a
+        rota). Nos demais casos aplica gap mínimo, pausa de café e
+        teto/hora (com espera quando preciso).
+        """
         log = logging.getLogger(__name__)
         # Pacer desligado (CI/tests via FINDBUS_PACING_DISABLED): registra a busca e
         # solta o slot imediatamente, sem espera de horas mudas/café/teto/gap mínimo.
@@ -279,16 +288,25 @@ class SearchPacer:
                 stamps.append(now)
             return
         while True:
-            # 1) horas mudas: dorme em blocos até a janela abrir
+            # 1) horas mudas: NÃO bloqueia — loga e solta o slot na hora.
+            #    A busca segue (o cache SQLite ainda serve a rota); o antigo
+            #    sleep em blocos de 120s prendia a fonte por até ~5h dentro
+            #    do timeout de 45s, zerando o resultado silencioso.
             if self._in_quiet_hours():
                 wait = self._quiet_hours_end_in_s()
                 log.warning(
                     f"SearchPacer: '{source}' — agora é hora muda "
-                    f"({settings.scraping.quiet_hours_start:02d}h-{settings.scraping.quiet_hours_end:02d}h); "
-                    f"aguardando ~{wait // 60}min até a janela de busca abrir"
+                    f"({settings.scraping.quiet_hours_start:02d}h-{settings.scraping.quiet_hours_end:02d}h; "
+                    f"a janela abre em ~{wait // 60}min); "
+                    f"solto o slot sem bloquear — a busca segue (o cache pode servir a rota)"
                 )
-                time.sleep(min(wait, 120))
-                continue
+                now = time.time()
+                with self._lock:
+                    stamps = self._timestamps[source]
+                    while stamps and now - stamps[0] > 3600:
+                        stamps.popleft()
+                    stamps.append(now)
+                return
 
             sleep_s = 0.0
             with self._lock:
