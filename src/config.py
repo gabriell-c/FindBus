@@ -22,7 +22,6 @@ class ScrapingConfig(BaseModel):
     retry_count: int
     backoff_factor: float
     cache_ttl_hours: int
-    scrapling_default_level: str
     browser_profile_dir: str = "data/browser_profile"
     human_delay_min_seconds: float = 3.0
     human_delay_max_seconds: float = 8.0

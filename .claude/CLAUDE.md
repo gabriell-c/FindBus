@@ -27,10 +27,10 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   - `doctor.py` — diagnóstico do sistema (`python -m src.scrapers.stealth.doctor [--json]`)
   - `audit.py` — histórico de rotações em JSONL (`data/stealth_state/rotation_events.jsonl`)
   - `captcha.py` — resolução opcional (2captcha via `CAPTCHA_API_KEY`); sem chave, só detecta e rotaciona
-  - `src/scrapers/utils/stealth.py` — pacer (ritmo humano + horas mudas + pausa de café; no CI é desligado via env `FINDBUS_PACING_DISABLED=1`) + BFF direta + comportamento (home, digitação, mouse/scroll)
+  - `src/scrapers/utils/stealth.py` — pacer (ritmo humano + pausa de café; horas mudas agora logam e seguem sem bloquear; no CI é desligado via env `FINDBUS_PACING_DISABLED=1`) + BFF direta + comportamento (home, digitação, mouse/scroll)
 - **Cache**: `src/cache/sqlite_cache.py`
 - **Config**: `config/default_settings.yaml` (seções `stealth:` e `scraping:` de ritmo), `config/hubs_coordenadas.json`
-- **Dados**: `data/cidades_brazil.json` (5.570 cidades)
+- **Dados**: `data/cidades_brazil.json` (5.555 cidades)
 - **Estado stealth**: `data/stealth_state/` (pool/identidades/suspeitas/pares/eventos) + `data/browser_profile/` (ambos gerados, gitignored)
 - **CI/CD**: `.github/workflows/` (`fast`, `fast-windows` e `webapp` no PR; `integration` + `e2e offline` diários), `docs/ci.md`
 
@@ -53,12 +53,12 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   default `http://127.0.0.1:8000`.
 
 ## Plano de Expansão (Fases)
-1. ✅ Fase 1: Expandir DB de cidades — **concluído** (`data/cidades_brazil.json` tem 5.570 cidades)
+1. ✅ Fase 1: Expandir DB de cidades — **concluído** (`data/cidades_brazil.json` tem 5.555 cidades)
 2. ✅ Fase 2: Melhorias no routing — **concluído** (BBOX pré-filtrado + desvio de rota em `distance.py`)
 3. ✅ Fase 3: Remover fallback sintético — **concluído** (fluxo interativo do `src/main.py` removido; CLI ficou só com `doctor`/`prewarm`; sem mocks nos resultados)
 4. ✅ Fase 4a: Scraper QueroPassagem, DeOnibus — **concluído** (scrapers próprios em `src/scrapers/`, testados)
 5. ✅ Fase 4b: Buson, BlaBlaCar — **concluído** (implementado **sem** o pacote hydra — a dependência foi removida; scrapers próprios em `src/scrapers/`)
-6. ✅ Fase 5: Atualizar testes — **concluído** (150 testes rápidos + 4 marcados `integration` + ruff)
+6. ✅ Fase 5: Atualizar testes — **concluído** (201 testes rápidos + 4 marcados `integration` + ruff)
 
 **Adicionados nesta onda:**
 - Operação do stealth: `doctor`, `prewarm`, `audit` (JSONL)

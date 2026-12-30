@@ -10,7 +10,6 @@ scraping:
   retry_count: 2
   backoff_factor: 2.0
   cache_ttl_hours: 6
-  scrapling_default_level: "stealth"
   # Camada anti-detecção: perfis persistentes do browser por fonte
   browser_profile_dir: "data/browser_profile"
   # Ritmo humano entre buscas da mesma fonte (segundos)

@@ -130,7 +130,7 @@ findbus/
 │   ├── default_settings.yaml # seções app:, scraping:, stealth:, rules:, sources:
 │   └── hubs_coordenadas.json # hubs de escala e coordenadas
 ├── data/
-│   ├── cidades_brazil.json   # base de cidades com slugs (5.570)
+│   ├── cidades_brazil.json   # base de cidades com slugs (5.555)
 │   ├── scraper_cache.db      # cache SQLite de resultados (gerado; semeado no e2e offline)
 │   ├── stealth_state/        # estado do stealth (gerado, não versionado)
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
@@ -468,7 +468,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 
 | Módulo | Status | Observações |
 |--------|--------|-------------|
-| Base de cidades | ✅ Concluído | 5.570 cidades com slugs normalizados |
+| Base de cidades | ✅ Concluído | 5.555 cidades com slugs normalizados |
 | Scraper ClickBus | ✅ Funcional | BFF direta + browser stealth + formulário humano + fallback |
 | Scraper Buser | ✅ Funcional | NUXT/DOM via browser stealth + formulário humano + fallback |
 | Scraper FlixBus | ✅ Funcional | Camoufox + identidade + formulário |
@@ -497,7 +497,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 
 - [ ] Machine learning para prever preço
 - [ ] Alertas de preço por e-mail/Telegram
-- [x] Expansão para as 5.570 cidades brasileiras — **concluído** (`data/cidades_brazil.json`)
+- [x] Expansão para as 5.555 cidades brasileiras — **concluído** (`data/cidades_brazil.json`)
 - [x] CI/CD com GitHub Actions — **concluído** (`fast`, `fast-windows` e `webapp` no PR; `integration` + `e2e offline` diários; dependabot pip/npm/actions)
 - [ ] Docker (build de deploy do backend + webapp)
 - [ ] App mobile (React Native)
@@ -519,7 +519,6 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 
 ## Agradecimentos
 
-- [Scrapling](https://github.com/D4Vinci/scrapling) — biblioteca de scraping
 - [Camoufox](https://github.com/D4Vinci/Camoufox) — Firefox anti-deteção
 - [Patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python) — Chromium inde detectável
 - [curl_cffi](https://github.com/lexiforest/curl_cffi) — TLS de navegador em Python
