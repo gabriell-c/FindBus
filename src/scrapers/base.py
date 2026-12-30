@@ -1,6 +1,6 @@
 import abc
 import logging
-from datetime import date
+from datetime import date, datetime
 from src.core.models import City, TripSegment
 
 import src.cache.sqlite_cache as cache_module
@@ -40,7 +40,14 @@ class BaseScraper(abc.ABC):
         )
 
     def _cache_key(self, origin: City, destination: City, travel_date: date) -> tuple:
-        """Create a deterministic cache key tuple."""
+        """Create a deterministic cache key tuple.
+
+        Q3/CR-2: a data é normalizada para date → um único isoformat
+        "YYYY-MM-DD". O backend chama os scrapers com datetime
+        (``datetime.combine`` em safe_search) e testes/CLI com date; sem a
+        normalização geravam duas linhas de cache para o mesmo dia
+        ('2026-07-01' vs '2026-07-01T00:00:00') e re-scrape à toa.
+        """
         # Convert string dates (DD/MM/YYYY) to date objects for consistent key
         if isinstance(travel_date, str):
             if '/' in travel_date:
@@ -48,6 +55,8 @@ class BaseScraper(abc.ABC):
                 travel_date = date(int(year), int(month), int(day))
             else:
                 travel_date = date.fromisoformat(travel_date)
+        elif isinstance(travel_date, datetime):
+            travel_date = travel_date.date()
         origin_key = getattr(origin, "slug_clickbus", None) or origin.name
         dest_key = getattr(destination, "slug_clickbus", None) or destination.name
         date_key = travel_date.isoformat()

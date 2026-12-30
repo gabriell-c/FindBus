@@ -27,10 +27,19 @@ scraping:
   coffee_break_max_minutes: 5.0
   # CI: quando true, o pacer não espera (horas mudas/café/teto/gap) — default false mantém o ritmo humano em produção
   pacing_disabled: false
+  # Q6/PF-1: no cache-miss, as fontes diretas rodam em paralelo (asyncio.gather).
+  # Fontes de browser (Playwright/Camoufox) continuam sob o semaphore do backend;
+  # as fontes BFF/HTTP têm paralelismo total. false = sequencial (rollback).
+  parallel_sources: true
 
 # Sistema anti-detecção: saídas IP grátis + identidades sintéticas + rotação
 stealth:
   enabled: true
+  # false = modo "direct" (alternativa de baixo rastreamento, docs/privacy.md §3):
+  # sem pool de proxy grátis e sem identidades sintéticas — as buscas saem pelo
+  # seu próprio IP e o estado gerado em data/ diminui. Trade-off: a operadora
+  # passa a ver seu IP residencial (maior risco de bloqueio). O pacer de ritmo
+  # humano continua valendo nos dois modos.
   pool_size: 40
   min_valid_pool: 4
   pool_refresh_minutes: 30
@@ -87,7 +96,13 @@ sources:
     enabled: true
     priority: 3
   queropassagem:
-    enabled: true
+    # CR-1/Q4: desativada — o parser desta fonte SEMPRE retorna [] (a fonte
+    # não expõe horários raspáveis no fluxo atual). Habilitada, cada
+    # /api/search gastava slot de pacer + par do orquestrador + POST por uma
+    # fonte que não produz rota nenhuma. Reativar quando a fonte expor
+    # horários e o parser for implementado (o esqueleto já está coberto por
+    # tests/test_queropassagem_scraper.py).
+    enabled: false
     priority: 4
   deonibus:
     enabled: true

@@ -96,6 +96,25 @@ class ScraperCache:
                 )
         return segments
 
+    def has_fresh_entries(self, origin: str, destination: str, travel_date: str) -> bool:
+        """Se HÁ pelo menos uma linha não expirada para a perna (qualquer fonte).
+
+        Usado no fan-out de hubs do backend (PF-2/Q5): perna com linha
+        válida → o re-run do safe_search vira cache hit (sem rede e sem
+        slot de pacer); perna fria custa 2 x N buscas reais.
+        """
+        now = int(time.time())
+        cur = self.conn.execute(
+            """
+            SELECT 1 FROM cache
+            WHERE origin = ? AND destination = ? AND travel_date = ?
+              AND timestamp + ? >= ?
+            LIMIT 1
+            """,
+            (origin, destination, travel_date, self.ttl_seconds, now),
+        )
+        return cur.fetchone() is not None
+
     def set(self, source: str, origin: str, destination: str, travel_date: str, trips: list[TripSegment]):
         """Store a list of ``TripSegment`` objects in the cache.
         """

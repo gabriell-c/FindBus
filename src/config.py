@@ -37,6 +37,10 @@ class ScrapingConfig(BaseModel):
     # CI: quando true, o pacer não espera (horas mudas/café/teto/gap) — usado
     # em testes de rede real no CI. Default false mantém o ritmo humano em produção.
     pacing_disabled: bool = False
+    # Q6/PF-1: no cache-miss, as fontes diretas rodam em paralelo
+    # (asyncio.gather no backend); fontes de browser seguem o semaphore.
+    # false volta ao comportamento sequencial antigo (flag de rollback).
+    parallel_sources: bool = True
 
 
 class HarvestSource(BaseModel):

@@ -158,8 +158,10 @@ def _segments_for(
 
 def api_travel_datetime(travel_date: date) -> datetime:
     """MESMO valor que o backend passa aos scrapers (backend/main.py):
-    ``datetime.combine(date, min.time())`` — a chave de cache no SQLite é o
-    ``isoformat()`` disso ("...T00:00:00"), então o seed precisa bater nele."""
+    ``datetime.combine(date, min.time())``. A chave do cache no SQLite é
+    normalizada para o único isoformat de data ("YYYY-MM-DD") em
+    ``BaseScraper._cache_key`` (Q3/CR-2) — date e datetime são equivalentes
+    na chave, então o espelho em datetime segue válido."""
     return datetime.combine(travel_date, datetime.min.time())
 
 

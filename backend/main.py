@@ -10,6 +10,7 @@ logging.basicConfig(level=logging.INFO, format='%(levelname)s:%(name)s:%(message
 logging.getLogger().setLevel(logging.INFO)
 
 import asyncio
+import contextlib
 from datetime import date, datetime
 from time import time as _time
 from typing import Any
@@ -18,6 +19,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+import src.cache.sqlite_cache as cache_module
 from src.config import settings
 from src.core.distance import CityRepository, filter_viable_hubs
 from src.core.graph import build_combined_routes
@@ -62,6 +64,27 @@ city_repo = CityRepository()
 _results_cache: dict[str, dict[str, Any]] = {}
 _CACHE_TTL_SECONDS = 300  # 5 minutos (checado na leitura)
 _CACHE_MAX_ENTRIES = 256  # bound: acima disso, evict FIFO (ordem de inserção)
+
+# Catálogo único de providers (Q7/BUG-6): nomes aceitos em /api/search e
+# instanciadores de cada scraper. Validação de entrada e get_enabled_scrapers
+# partem do MESMO dicionário — renomear/alterar provider só aqui.
+PROVIDER_CLASSES: dict[str, type] = {
+    "clickbus": ClickBusScraper,
+    "buser": BuserScraper,
+    "flixbus": FlixBusScraper,
+    "queropassagem": QueroPassagemScraper,  # desativada no yaml (CR-1: parser sempre vazio)
+    "deonibus": DeOnibusScraper,
+    "buson": BusonScraper,
+    "blablacar": BlaBlaCarScraper,
+}
+PROVIDER_NAMES: tuple[str, ...] = tuple(PROVIDER_CLASSES)
+
+# Fontes que abrem browser (Playwright/Camoufox) — Q6/PF-1: só estas passam
+# pelo _BROWSER_SEMAPHORE. As fontes puras BFF/HTTP (ex.: queropassagem) ganham
+# paralelismo total no cache-miss e não empilham na fila dos browsers.
+BROWSER_SOURCES: frozenset[str] = frozenset(
+    {"clickbus", "buser", "flixbus", "deonibus", "buson", "blablacar"}
+)
 
 
 def _cache_key(origin_name: str, dest_name: str, travel_date: str, providers_filter=None) -> str:
@@ -121,18 +144,22 @@ async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: flo
     # date_obj é constante dentro do loop — definido antes para o lambda da
     # branch sync não capturar variável de loop (B023)
     date_obj = travel_date if isinstance(travel_date, datetime) else datetime.combine(travel_date, datetime.min.time())
+    # Q6/PF-1: só fontes de browser (Playwright/Camoufox) disputam o
+    # _BROWSER_SEMAPHORE — fontes puras BFF/HTTP rodam em paralelo total,
+    # sem empilhar na fila dos browsers.
+    semaphore = _BROWSER_SEMAPHORE if scraper.source_name in BROWSER_SOURCES else contextlib.nullcontext()
     for attempt in range(1, retries + 2):  # 1 initial + retries retries
         try:
             # ``search`` é sempre um coroutine (herdado de BaseScraper); a
             # branch sync abaixo é legado para um scraper síncrono hipotético.
             coro = scraper.search(origin_city, dest_city, date_obj)
             if inspect.iscoroutine(coro):
-                async with _BROWSER_SEMAPHORE:
+                async with semaphore:
                     logger.debug("safe_search: %s acquired semaphore, running...", scraper.source_name)
                     result = await asyncio.wait_for(coro, timeout=timeout)
                     logger.debug("safe_search: %s returned %d trips", scraper.source_name, len(result))
                     return result
-            async with _BROWSER_SEMAPHORE:
+            async with semaphore:
                 logger.debug("safe_search: %s acquired semaphore (sync), running...", scraper.source_name)
                 result = await asyncio.wait_for(
                     asyncio.to_thread(lambda: scraper.search(origin_city, dest_city, date_obj)),
@@ -234,23 +261,22 @@ def build_real_booking_url(origin: City, destination: City, date_str: str, sourc
 
 
 def get_enabled_scrapers(providers_filter=None) -> list[tuple[str, object]]:
-    """Scrapers habilitados na config (src/config.yaml), opcionalmente filtrados por nome."""
-    scrapers = [
-        ("clickbus", ClickBusScraper()),
-        ("buser", BuserScraper()),
-        ("flixbus", FlixBusScraper()),
-        ("queropassagem", QueroPassagemScraper()),
-        ("deonibus", DeOnibusScraper()),
-        ("buson", BusonScraper()),
-        ("blablacar", BlaBlaCarScraper()),
-    ]
+    """Scrapers habilitados na config (src/config.yaml), opcionalmente filtrados por nome.
+
+    Q7/BUG-6: o filtro é normalizado (lower/strip) aqui e no endpoint, então
+    "ClickBus" e "clickbus" produzem exatamente o mesmo conjunto.
+    """
+    if providers_filter:
+        providers_filter = {p.strip().lower() for p in providers_filter}
+    else:
+        providers_filter = None
     enabled = []
-    for name, s in scrapers:
+    for name, scraper_cls in PROVIDER_CLASSES.items():
         src_cfg = getattr(getattr(settings, "sources", None), name, None)
         if src_cfg and src_cfg.enabled:
             # Se providers_filter estiver definido, só inclui os solicitados
-            if not providers_filter or name in providers_filter:
-                enabled.append((name, s))
+            if providers_filter is None or name in providers_filter:
+                enabled.append((name, scraper_cls()))
     return enabled
 
 
@@ -347,6 +373,40 @@ def _finalize_routes(
     return deduped
 
 
+def _hub_legs_in_cache(hub: City, origin: City, dest: City, travel_date: date, keyer) -> bool:
+    """PF-2/Q5: as pernas O->H e H->D do hub têm entradas válidas no cache
+    SQLite (qualquer fonte)? Perna quente = safe_search vira cache hit —
+    sem rede e sem slot de pacer."""
+    leg1 = keyer._cache_key(origin, hub, travel_date)
+    leg2 = keyer._cache_key(hub, dest, travel_date)
+    return (
+        cache_module.cache.has_fresh_entries(*leg1)
+        and cache_module.cache.has_fresh_entries(*leg2)
+    )
+
+
+def _pick_hubs(hubs: list[City], origin: City, dest: City, travel_date: date, keyer) -> list[City]:
+    """PF-2/Q5: limita o fan-out de hubs quando as pernas estão frias no cache.
+
+    Com cache frio, cada hub custa 2 x N safe_searchs; com 4 hubs a 8ª busca
+    da mesma fonte dispara a pausa de café do pacer (2-5 min) dentro do teto
+    de 60s da fase de hubs e TODAS as rotas combinadas são descartadas
+    ("using direct routes only"). Regra: se NENHUM hub tiver as duas pernas
+    quentes, usa só os 2 hubs mais próximos (ordenados por score em
+    ``filter_viable_hubs``); senão, mantém até 4.
+    """
+    if len(hubs) <= 2 or keyer is None:
+        logger.info("[Search] hub fan-out: %d hub(s) — sem limitação", len(hubs))
+        return hubs
+    warm = [h for h in hubs if _hub_legs_in_cache(h, origin, dest, travel_date, keyer)]
+    limit = len(hubs) if warm else 2
+    if warm:
+        logger.info("[Search] hub fan-out: %d hub(s) com pernas no cache -> mantendo %d hub(s)", len(warm), len(hubs))
+    else:
+        logger.info("[Search] hub fan-out: nenhum hub com pernas no cache -> limitando a %d hub(s)", limit)
+    return hubs[:limit]
+
+
 async def _execute_search(
     origin_city: City,
     dest_city: City,
@@ -365,10 +425,16 @@ async def _execute_search(
     cached = _get_cached(cache_key)
     if cached and (cached.get("raw_routes") or cached.get("combined_routes_raw")):
         all_cached_routes: list[dict[str, Any]] = cached.get("raw_routes", []) + cached.get("combined_routes_raw", [])
-        # Re-aplicar filtro de providers (defensivo — a chave já o inclui)
+        # Re-aplicar filtro de providers (defensivo — a chave já o inclui).
+        # Q1/BUG-1: checar por perna, não por token — rota combinada tem
+        # source "a / b" e a comparação direta descartaria a rota inteira
+        # mesmo quando todas as pernas pertencem a providers solicitados.
         if providers_filter:
-            allowed = {p.lower() for p in providers_filter}
-            all_cached_routes = [r for r in all_cached_routes if r.get("source", "").lower() in allowed]
+            allowed = {p.strip().lower() for p in providers_filter}
+            all_cached_routes = [
+                r for r in all_cached_routes
+                if any(p in allowed for p in _route_providers(r))
+            ]
         routes = _finalize_routes(all_cached_routes, filter_company, sort)
         logger.info("[Cache HIT] %d routes re-sorted from cache (no scraping)", len(routes))
         return routes
@@ -382,16 +448,23 @@ async def _execute_search(
     # 1. Search direct routes
     all_direct_trips: list[TripSegment] = []
 
-    async def search_all():
-        # Sequential execution to avoid Playwright concurrency issues on Windows
-        for name, scraper in enabled_scrapers:
-            logger.debug("[Search] running %s...", name)
-            result = await safe_search(scraper, origin_city, dest_city, travel_date)
-            logger.debug("[Search] %s: %d trips", name, len(result))
-            if isinstance(result, list):
-                all_direct_trips.extend(result)
+    async def run_direct(name: str, scraper) -> list[TripSegment]:
+        logger.debug("[Search] running %s...", name)
+        result = await safe_search(scraper, origin_city, dest_city, travel_date)
+        logger.debug("[Search] %s: %d trips", name, len(result))
+        return result if isinstance(result, list) else []
 
-    await search_all()
+    if settings.scraping.parallel_sources:
+        # Q6/PF-1: cache-miss roda as fontes em paralelo (asyncio.gather).
+        # Fontes de browser continuam limitadas pelo _BROWSER_SEMAPHORE
+        # (dentro do safe_search); as fontes BFF/HTTP têm paralelismo total.
+        direct_results = await asyncio.gather(*(run_direct(n, s) for n, s in enabled_scrapers))
+        all_direct_trips = [trip for res in direct_results for trip in res]
+    else:
+        # Q6/PF-1: rollback flag — sequencial, como era antes (evita
+        # concorrência de Playwright no Windows).
+        for name, scraper in enabled_scrapers:
+            all_direct_trips.extend(await run_direct(name, scraper))
 
     # Filter invalid trips
     all_direct_trips = filter_valid_trips(all_direct_trips)
@@ -408,6 +481,10 @@ async def _execute_search(
     if len(all_direct_trips) >= 15:
         hubs = hubs[:1]  # Only check top hub if we have enough direct options
     logger.info("[Search] Found %d viable hubs: %s", len(hubs), [h.name for h in hubs])
+
+    # PF-2/Q5: fan-out limitado a 2 hubs quando as pernas estão frias no cache
+    keyer = enabled_scrapers[0][1] if enabled_scrapers else None
+    hubs = _pick_hubs(hubs, origin_city, dest_city, travel_date, keyer)
 
     # 3. Search hub routes with global timeout
     all_combined_routes: list[RouteOption] = []
@@ -682,8 +759,11 @@ async def _search_return_leg(
         logger.warning("return_date inválido (%r); ignorando perna de volta", return_date)
         return [], 0
     try:
+        # Q3/CR-2: chave canônica da perna — "2026-9-27" e "2026-09-27"
+        # caem na MESMA entrada de cache em vez de gerar linha dupla.
+        return_date_str = return_travel_date.isoformat()
         routes = await _execute_search(
-            dest_city, origin_city, return_date, return_travel_date,
+            dest_city, origin_city, return_date_str, return_travel_date,
             sort, providers_filter, filter_company,
         )
         return routes, len(routes)
@@ -717,11 +797,27 @@ async def search_trips(
             travel_date = datetime.strptime(req.date, "%Y-%m-%d").date()
         except ValueError:
             return {"error": f"Formato de data inválido. Use YYYY-MM-DD: {req.date}"}
+        # Q3/CR-2: chave canônica da busca — "2026-9-20" e "2026-09-20"
+        # caem na MESMA entrada de cache em vez de linha dupla + re-scrape.
+        date_str = travel_date.isoformat()
 
-        providers_filter = req.providers if req.providers else None
+        providers_filter: list[str] | None = None
+        if req.providers:
+            # Q7/BUG-6: normalização de caixa ("ClickBus" == "clickbus") —
+            # sem isso o filtro zera o conjunto de scrapers e o vazio é
+            # cachado por 5 min.
+            providers_filter = [p.strip().lower() for p in req.providers]
+            unknown = sorted({p for p in providers_filter if p not in PROVIDER_NAMES})
+            if unknown:
+                return {"error": f"Provedor(es) não suportado(s): {', '.join(unknown)}. "
+                                 f"Suportados: {', '.join(PROVIDER_NAMES)}."}
+            if not get_enabled_scrapers(providers_filter):
+                requested = ", ".join(sorted(set(providers_filter)))
+                return {"error": f"Nenhum dos provedores solicitados está habilitado ({requested}). "
+                                 "Verifique sources.<nome>.enabled em config/default_settings.yaml."}
 
         # Perna da IDA: lista completa (dedupe + sort) — paginação aqui no endpoint
-        routes = await _execute_search(origin_city, dest_city, req.date, travel_date, sort, providers_filter, filterCompany)
+        routes = await _execute_search(origin_city, dest_city, date_str, travel_date, sort, providers_filter, filterCompany)
 
         total = len(routes)
         start_idx = (page - 1) * pageSize
@@ -749,10 +845,15 @@ async def search_trips(
 
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error("Fatal error in /api/search: %s", e)
-        logger.exception("Traceback da busca")
-        return {"error": f"Erro no servidor: {e}"}
+    except Exception:
+        # Q2/BE-1: detalhe completo só no log (logger.exception traz o
+        # traceback); o cliente recebe mensagem genérica estática — str(e)
+        # vazaria paths locais/SQL para fora do app (CLAUDE.md §16).
+        # Status 200 + shape {"error": ...} preservados de propósito: o
+        # webapp consome este contrato (checa a chave "error"); mudar para
+        # 500 seria breaking e exigiria alinhar o front-end junto.
+        logger.exception("Fatal error in /api/search")
+        return {"error": "Falha interna na busca. Tente novamente."}
 
 
 @app.get("/api/cities")
@@ -763,71 +864,15 @@ def get_cities():
 @app.get("/api/cities/search")
 def search_cities(q: str = Query(..., min_length=1, description="Search query")):
     """Fuzzy search for cities with typo tolerance and popularity ranking.
-    Returns top 8 matches, prioritizing well-known cities."""
-    import difflib
+    Returns top 8 matches, prioritizing well-known cities.
 
-    # Ranking de popularidade baseado em população/importância
-    POPULARITY_SCORES: dict[str, int] = {
-        "São Paulo": 100,
-        "Rio de Janeiro": 95,
-        "Brasília": 90,
-        "Salvador": 85,
-        "Fortaleza": 80,
-        "Belo Horizonte": 75,
-        "Manaus": 70,
-        "Curitiba": 65,
-        "Recife": 60,
-        "Porto Alegre": 55,
-        "Belém": 50,
-        "Goiânia": 45,
-        "Guarulhos": 40,
-        "Campinas": 38,
-        "São Luís": 36,
-        "Maceió": 34,
-        "Duque de Caxias": 32,
-        "Natal": 30,
-        "Teresina": 28,
-        "Campo Grande": 26,
-        "Nova Iguaçu": 24,
-        "São Gonçalo": 22,
-        "João Pessoa": 20,
-        "Santo André": 18,
-        "Osasco": 16,
-        "São Bernardo do Campo": 14,
-        "Rio Branco": 12,
-        "Florianópolis": 10,
-        "Caxias do Sul": 6,
-        "Jaboatão dos Guararapes": 4,
-        "São José dos Campos": 2,
-    }
-
-    query = q.strip().lower()
-    results = []
-    for city in city_repo.get_all_cities():
-        name = city.name.lower()
-        # Direct substring match (highest priority)
-        if query in name:
-            # Add popularity bonus to break ties
-            popularity_bonus = POPULARITY_SCORES.get(city.name, 0)
-            results.append((city, 100 + popularity_bonus, "substring"))
-            continue
-        # Alias match
-        for alias in city.aliases:
-            if query in alias.lower():
-                popularity_bonus = POPULARITY_SCORES.get(city.name, 0)
-                results.append((city, 95 + popularity_bonus, "alias"))
-                break
-        else:
-            # Fuzzy match with difflib (typo tolerant)
-            ratio = difflib.SequenceMatcher(None, query, name).ratio()
-            if ratio > 0.6:
-                popularity_bonus = POPULARITY_SCORES.get(city.name, 0)
-                results.append((city, int(ratio * 100) + popularity_bonus, "fuzzy"))
-    # Sort by score descending (popularity breaks ties), limit to 8
-    results.sort(key=lambda x: x[1], reverse=True)
+    O(1)+fuzzy curto: o CityRepository pré-computa índices de nome/alias no
+    load e memoiza o ranking por query (PF-4/PF-5) — antes cada tecla do
+    autocomplete refazia 5.500 comparações difflib no event loop.
+    """
     return [
         {"name": c.name, "state": c.state, "score": score, "method": method}
-        for c, score, method in results[:8]
+        for c, score, method in city_repo.search(q)
     ]
 
 

@@ -48,7 +48,8 @@ def test_seed_entries_readable_and_fresh(tmp_path: Path) -> None:
                 dest = repo.resolve(dest_name)
                 assert origin and dest
                 top_hub = filter_viable_hubs(origin, dest, repo.get_hub_cities())
-                # Chave MESMA que a API consulta: date -> datetime.min.time() (ver api_travel_datetime)
+                # Chave MESMA que a API consulta: date -> datetime.min.time()
+                # (ver api_travel_datetime); _cache_key normaliza p/ "YYYY-MM-DD" (Q3/CR-2)
                 key_date = api_travel_datetime(day)
                 for cls in SCRAPER_CLASSES:
                     trips = cache.get(cls.source_name, *keyer._cache_key(origin, dest, key_date))
