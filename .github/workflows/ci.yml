@@ -3,7 +3,7 @@
 # Runs on every push / PR to `main`:
 #   1. fast          — lint (ruff) + fast test suite (no real network) on linux
 #   2. fast-windows  — same gates on windows-latest (dev happens on Windows)
-#   3. webapp        — npm ci + next build + eslint for webapp/
+#   3. webapp        — npm ci + next build + eslint + vitest for webapp/
 #
 # Design notes (kept in sync with docs/ci.md):
 #   * Single Python version (3.13). The repo requires >=3.11; a matrix would
@@ -72,11 +72,14 @@ jobs:
 
       # Fast suite: everything except real-network integration tests
       # (excluded by the `-m 'not integration'` addopt in pyproject.toml)
-      # and the manual e2e scripts, which are script-style (not pytest
-      # marked) and need running servers (see integration-daily.yml /
-      # docs/ci.md).
+      # and the browser e2e script (test_e2e_browser.py), which is
+      # script-style and needs running servers + a browser (see
+      # integration-daily.yml / docs/ci.md). test_e2e.py stays IN the gate:
+      # it is the hermetic TestClient contract suite (safe_search is
+      # monkeypatched, no network, ~2s) — regression em /api/search deve
+      # bloquear PR (BE-5).
       - name: Run fast test suite
-        run: uv run pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py
+        run: uv run pytest tests/ -q --ignore=tests/test_e2e_browser.py
 
   fast-windows:
     name: fast — lint + unit tests (Windows)
@@ -102,11 +105,13 @@ jobs:
       - name: Lint (ruff, repo config)
         run: uv run ruff check src/ tests/
 
+      # Same gate as `fast` on linux, but on Windows (dev platform):
+      # hermetic test_e2e.py in, browser e2e out (needs servers + browser).
       - name: Run fast test suite
-        run: uv run pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py
+        run: uv run pytest tests/ -q --ignore=tests/test_e2e_browser.py
 
   webapp:
-    name: webapp — npm ci + build + lint
+    name: webapp — npm ci + build + lint + test
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -133,9 +138,12 @@ jobs:
         run: npm run build
         working-directory: webapp
 
-      # eslint is being wired up in parallel on the webapp track; the
-      # integration agent aligns this step once `npm run lint` exists in
-      # webapp/package.json.
       - name: Lint webapp (eslint)
         run: npm run lint
+        working-directory: webapp
+
+      # Componente tests (Vitest + @testing-library/react, FE-1 wave):
+      # 5 groups — page states, CityInput, ResultCard, Modal, DateGrid.
+      - name: Run webapp component tests (vitest)
+        run: npm run test
         working-directory: webapp

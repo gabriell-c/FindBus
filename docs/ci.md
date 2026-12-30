@@ -4,7 +4,7 @@ GitHub Actions pipelines for FindBus. Files:
 
 | File | Triggers | Purpose |
 |---|---|---|
-| `.github/workflows/ci.yml` | push / PR to `main` | Fast gates: lint + no-network test suite (linux + windows), webapp build |
+| `.github/workflows/ci.yml` | push / PR to `main` | Fast gates: lint + no-network test suite (linux + windows), webapp build + component tests (vitest) |
 | `.github/workflows/integration-daily.yml` | daily cron (`0 12 * * *` UTC) + manual dispatch | Real-network tests (`-m integration`) + offline/deterministic browser e2e |
 | `.github/dependabot.yml` | weekly | Dependency updates (pip + npm + github-actions) |
 
@@ -46,12 +46,19 @@ same ref are cancelled by newer pushes).
    list). The full configured rule set is clean locally; the old narrowed
    `--select "E9,F821,F63"` subset was removed with it.
 3. **Fast test suite:**
-   `pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py`
+   `pytest tests/ -q --ignore=tests/test_e2e_browser.py`
    — everything except real-network tests (excluded by the
-   `-m 'not integration'` addopt in `pyproject.toml`) and the two manual
-   e2e scripts (script-style, not pytest-marked; they need running
-   servers). **150 tests** (plus 4 `integration`-marked ones, run by the
-   nightly job instead), seconds on a runner.
+   `-m 'not integration'` addopt in `pyproject.toml`) and the browser e2e
+   script `test_e2e_browser.py` (script-style; needs both running servers
+   and a browser). `test_e2e.py` **is** in the gate: it is the hermetic
+   TestClient contract suite (safe_search monkeypatched, no network, ~2s),
+   so regressions in the `/api/search` contract block PRs instead of
+   waiting for the nightly job (BE-5). The hermetic `test_e2e.py` (13
+   contract tests, ~2s) is now part of the PR gate; the
+   `integration`-marked tests (real network) and `test_e2e_browser.py`
+   (needs servers + a browser) keep running in the nightly job instead.
+   The fast suite stays seconds on a runner (the test count grows with
+   the repo — ~200 at the time of writing).
 
 ### `webapp` (ubuntu-latest)
 
@@ -65,6 +72,11 @@ Next.js `engines` floor: `>=20.9.0`):
    `webapp/eslint.config.mjs`). The `lint` script is present in
    `webapp/package.json`, so this step runs for real; a `typecheck`
    script (`tsc --noEmit`) also exists but is not part of the CI gate.
+4. `npm run test` — component tests (Vitest + @testing-library/react +
+   jsdom, configured in `webapp/vitest.config.mts`; tests live in
+   `webapp/test/`). No JS test runner existed before the FE-1 QA wave —
+   the webapp gate was build + lint only. The `test` script is
+   `vitest run` (single pass, CI-friendly).
 
 ## Job: `integration` (integration-daily.yml)
 
@@ -117,7 +129,10 @@ cache** (`data/scraper_cache.db`), not from the network:
    (the API only checks the closest hub once it has ≥15 direct trips, and
    the seed provides 21), so even the combined-route path is a cache hit.
 2. Both servers start: `uvicorn backend.main:app` on `:8000` and
-   `next start` on `:3000`, each with its PID registered in
+   `next start -H 127.0.0.1` on `:3000` (SEC-3: `next start` binds
+   0.0.0.0 by default — the explicit `-H` keeps the app local-first and
+   stops the runner's whole network from hitting the expensive,
+   unauthenticated scraper rewrites), each with its PID registered in
    `.e2e_backend.pid` / `.e2e_webapp.pid` and a short curl health retry.
 3. `uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v` runs the
    hermetic TestClient pipeline test plus the full browser flow.
@@ -127,7 +142,8 @@ Job steps: check out → `astral-sh/setup-uv@v5` (Python 3.13, same pattern
 as the fast job) → `uv sync --locked --extra dev --extra backend` →
 Playwright
 Chromium (`install-deps` + `install`) → seed → backend → webapp
-(`npm ci` + `npm run build` + `next start`) → e2e suite → teardown.
+(`npm ci` + `npm run build` + `next start -H 127.0.0.1 -p 3000`) → e2e
+suite → teardown.
 
 ## Local equivalents
 
@@ -138,11 +154,11 @@ uv sync --locked --extra dev --extra backend
 # 2. Lint gate (repo [tool.ruff] config)
 uv run ruff check src/ tests/
 
-# 3. Fast suite
-uv run pytest tests/ -q --ignore=tests/test_e2e.py --ignore=tests/test_e2e_browser.py
+# 3. Fast suite (hermetic test_e2e.py in; browser e2e out)
+uv run pytest tests/ -q --ignore=tests/test_e2e_browser.py
 
-# 4. Webapp build
-cd webapp && npm ci && npm run build && npm run lint
+# 4. Webapp build + component tests
+cd webapp && npm ci && npm run build && npm run lint && npm run test
 
 # 5. Integration suite (needs network; browsers optional but recommended)
 uv run python -m patchright install chromium   # if available locally
@@ -153,11 +169,23 @@ uv run pytest tests/ -m integration -q
 #    seed the cache, start both servers, then run the suite.
 uv run python tests/e2e_seed_cache.py                      # a) deterministic seed
 uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000 &  # b) API on :8000
-cd webapp && npm ci && npm run build && npm run start -p 3000 & # c) front on :3000
+cd webapp && npm ci && npm run build && npm run start -- -p 3000 & # c) front on :3000
 uv run python -m playwright install chromium   # one-time (browser half)
 uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v  # d) suite (repo root)
 # The CI job registers the two server PIDs in `.e2e_backend.pid` /
 # `.e2e_webapp.pid` and an `always()` teardown kills only those PIDs.
+#
+# Two pitfalls that caused FALSE failures on a runner (E2E-1 / E2E-2):
+#  * (E2E-2) the `--` after `npm run start` is mandatory: without it,
+#    npm 11 consumes `-p` as its own `--prefix` and fails with
+#    "Invalid project directory". Only `npm run start -- -p 3000`
+#    reaches `next start`.
+#  * (E2E-1) make sure the build is FRESH before starting: a stale
+#    `.next` (interrupted build, OneDrive sync) makes the manifests
+#    (_buildManifest/_ssgManifest/_clientMiddlewareManifest) 404 and two
+#    browser tests fail for nothing — a rebuild
+#    (`cd webapp && npm run build`, or `rm -rf .next && npm run build`)
+#    fixes it. The CI never sees this because it always builds.
 ```
 
 ## Dependabot

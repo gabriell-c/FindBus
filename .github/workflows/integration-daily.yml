@@ -159,12 +159,15 @@ jobs:
           curl -fsS http://127.0.0.1:8000/docs > /dev/null
 
       # Webapp on :3000 — `npm ci` against the committed lockfile, prod
-      # build, then `next start` (default port 3000; the browser test uses
-      # http://localhost:3000). `next start` must run with CWD=webapp/
-      # (it locates the `.next` build from there); the PID file is written
-      # to the repo root so the teardown below finds it. Direct `node`
-      # launch keeps the PID exact (an `npm run` wrapper would be a
-      # wrapper whose child outlives the kill).
+      # build, then `next start -H 127.0.0.1 -p 3000` (the browser test
+      # uses http://localhost:3000). `-H 127.0.0.1` keeps the app
+      # local-first: `next start` binds 0.0.0.0 by default, which would
+      # expose the (expensive, unauthenticated) scraper rewrites to the
+      # whole runner network (SEC-3). `next start` must run with
+      # CWD=webapp/ (it locates the `.next` build from there); the PID
+      # file is written to the repo root so the teardown below finds it.
+      # Direct `node` launch keeps the PID exact (an `npm run` wrapper
+      # would be a wrapper whose child outlives the kill).
       - name: Set up Node.js (24 LTS)
         uses: actions/setup-node@v4
         with:
@@ -183,7 +186,7 @@ jobs:
       - name: Start webapp (:3000)
         run: |
           cd webapp
-          node node_modules/next/dist/bin/next start -p 3000 &
+          node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 &
           echo $! > ../.e2e_webapp.pid
           for _ in $(seq 1 45); do
             curl -fsS http://127.0.0.1:3000 > /dev/null && break
