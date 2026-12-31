@@ -50,7 +50,9 @@ def _extract_sitekey(html: str) -> str | None:
 
 def _two_captcha(task_payload: dict) -> str | None:
     """Envia a task no 2captcha e devolve o resultado (ou None no timeout)."""
-    key, _ = _provider_configured()
+    # _provider_configured() devolve (provider, api_key) — a chave que vai no
+    # payload é a api_key (o provider é só o nome do solver, "2captcha").
+    _, key = _provider_configured()
 
     submit = {
         "key": key,

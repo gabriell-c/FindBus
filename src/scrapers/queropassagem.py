@@ -29,9 +29,6 @@ class QueroPassagemScraper(BaseScraper):
     """Scraper para o site QueroPassagem."""
     source_name: str = "queropassagem"
 
-    def __init__(self):
-        self.semaphore = settings.scraping.max_concurrent_requests
-
     async def _search(self, origin: City, destination: City, travel_date: datetime) -> list[TripSegment]:
         """Async wrapper que roda a busca bloqueante em thread separada."""
         import asyncio
@@ -44,23 +41,10 @@ class QueroPassagemScraper(BaseScraper):
 
         session = orchestrator.begin_search(self.source_name)
         try:
-            trips, signals = self._scrape_once(session, origin, destination, travel_date)
-            if trips:
-                session.report(**signals)
-                return trips
-
-            # Saída do par falhou (proxy grátis é instável): retry por IP direto
-            if session.exit_key != "direct":
-                retry = orchestrator.retry_direct(self.source_name)
-                if retry is not None:
-                    retry_trips, retry_signals = self._scrape_once(retry, origin, destination, travel_date)
-                    if retry_trips:
-                        retry.report(**retry_signals)
-                        return retry_trips
-                    retry.report(**retry_signals)
-
-            session.report(**signals)
-            return trips
+            # Passada principal + retry por IP direto (fluxo centralizado)
+            return self._scrape_with_direct_retry(
+                session, self._scrape_once, origin, destination, travel_date
+            )
         except Exception as e:
             log.error(f"QueroPassagem: erro total na busca: {e}")
             session.report(timeout=True, zero_results=True)

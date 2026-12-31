@@ -276,9 +276,37 @@ def test_prewarm_pool_friendly_timeout(monkeypatch):
 # ── Block detector ───────────────────────────────────────────────────
 
 def test_detect_challenge_markers():
-    assert detect_challenge("<html>Just a moment...</html>")
+    # Interstitial do Cloudflare: a frase "just a moment" SÓ conta com o
+    # contexto da página ("checking your browser") — não mais solta (SCR-P7).
+    cf_interstitial = (
+        "<html><head><title>Just a moment...</title></head>"
+        "<body><h1>Checking your browser before accessing clickbus.com.br</h1></body></html>"
+    )
+    assert detect_challenge(cf_interstitial)
     assert detect_challenge("cf-chl-bypass present")
     assert not detect_challenge("<html>normal results</html>")
+
+
+def test_detect_challenge_just_a_moment_requires_cloudflare_context():
+    """SCR-P7: 'just a moment' solto era o falso positivo (texto inocente
+    disparava spike de suspeita e queimava identidade/saída válidas). Agora o
+    marcador exige o contexto da interstitial do Cloudflare."""
+    # Texto inocente com a frase solta: NÃO é challenge
+    innocent = (
+        "<html><body>"
+        "<p>segure, a busca vai levar just a moment, prometo</p>"
+        "<div>Resultados de passagens: 12 trechos encontrados</div>"
+        "</body></html>"
+    )
+    assert not detect_challenge(innocent)
+    # Só a frase, sem o contexto da interstitial: continua NÃO detectando
+    assert not detect_challenge("<html><title>just a moment...</title></html>")
+    # A interstitial mínima (frase + 'checking your browser'): detecta
+    minimal_cf = (
+        "<html><head><title>just a moment...</title></head>"
+        "<body><h1>checking your browser before accessing example.com</h1></body></html>"
+    )
+    assert detect_challenge(minimal_cf)
 
 
 def test_detect_challenge_high_confidence_markers_hit():
@@ -428,10 +456,11 @@ def test_pacer_disabled_bypasses_quiet_hours(monkeypatch):
 
 def test_pacer_enabled_releases_slot_in_quiet_hours(monkeypatch):
     """pacing_disabled=false (default): dentro das horas mudas o pacer NÃO
-    bloqueia mais — registra o timestamp e solta o slot na hora (zero
-    time.sleep de bloqueio). A busca segue; o cache ainda serve a rota
-    (PF-3). Antes deste teste, a semântica era bloquear em blocos de
-    120s até a janela abrir."""
+    bloqueia até a janela abrir — a 1ª busca (sem histórico da fonte) solta
+    o slot na hora (zero time.sleep de bloqueio) e a busca segue; o cache
+    ainda serve a rota (PF-3). Antes deste teste, a semântica era bloquear
+    em blocos de 120s até a janela abrir. (SCR-P2: nas buscas seguintes as
+    proteções de ritmo continuam valendo — ver os testes abaixo.)"""
     import src.scrapers.utils.stealth as su
     from src.config import settings
 
@@ -446,14 +475,14 @@ def test_pacer_enabled_releases_slot_in_quiet_hours(monkeypatch):
     pacer = su.SearchPacer()
     pacer.wait_for_slot("clickbus")
 
-    assert sleeps == []  # nenhum time.sleep de bloqueio
+    assert sleeps == []  # nenhum time.sleep de bloqueio (1ª busca)
     assert len(pacer._timestamps["clickbus"]) == 1  # slot registrado
 
 
 def test_pacer_quiet_hours_logs_warning_and_releases(monkeypatch, caplog):
-    """Janela muda: o warning deixa claro que a busca está saindo fora do
-    ritmo humano (o cache pode servir; a fonte pode voltar vazia) e o slot
-    é liberado na hora — sem o time.sleep de bloqueio."""
+    """Janela muda: o warning (uma vez por espera) deixa claro que a busca
+    está fora do ritmo humano e o slot é liberado SEM dormir até a janela
+    abrir (o fix anti-timeout é mantido)."""
     import logging
     import src.scrapers.utils.stealth as su
     from src.config import settings
@@ -470,13 +499,119 @@ def test_pacer_quiet_hours_logs_warning_and_releases(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="src.scrapers.utils.stealth"):
         pacer.wait_for_slot("buser")
 
-    assert sleeps == []  # retorna sem time.sleep de bloqueio
+    assert sleeps == []  # 1ª busca: retorna sem time.sleep de bloqueio
     assert len(pacer._timestamps["buser"]) == 1
     assert any(
         "hora muda" in record.message
         for record in caplog.records
         if record.name == "src.scrapers.utils.stealth"
     )
+
+
+def _fake_pacer_clock(monkeypatch):
+    """Relógio fake (time.time/sleep) p/ o pacer — cada sleep avança o
+    relógio; devolve o dicionário ``fake`` para as asserções."""
+    import src.scrapers.utils.stealth as su
+
+    fake = {"now": 1_000_000.0, "sleeps": []}
+
+    def fake_time() -> float:
+        return fake["now"]
+
+    def fake_sleep(seconds: float) -> None:
+        fake["sleeps"].append(seconds)
+        fake["now"] += seconds
+
+    monkeypatch.setattr(su.time, "time", fake_time)
+    monkeypatch.setattr(su.time, "sleep", fake_sleep)
+    return fake
+
+
+def test_pacer_quiet_hours_min_gap_still_applies(monkeypatch):
+    """SCR-P2: nas horas mudas o gap mínimo entre buscas continua valendo —
+    o fix anti-timeout (não dormir até a janela abrir) NÃO removeu a
+    proteção de ritmo."""
+    import src.scrapers.utils.stealth as su
+    from src.config import settings
+
+    monkeypatch.setattr(settings.scraping, "pacing_disabled", False)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_start", 1)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_end", 6)
+    monkeypatch.setattr(su, "datetime", _FakeClock(3))
+
+    pacer = su.SearchPacer()
+    fake = _fake_pacer_clock(monkeypatch)
+
+    pacer.wait_for_slot("clickbus")
+    assert fake["sleeps"] == []  # 1ª busca: slot livre de primeira
+    assert len(pacer._timestamps["clickbus"]) == 1
+
+    pacer.wait_for_slot("clickbus")
+    assert len(pacer._timestamps["clickbus"]) == 2
+    assert len(fake["sleeps"]) == 1
+    # a espera é o gap mínimo (3s), não até a janela abrir (~3h)
+    assert fake["sleeps"][0] == pytest.approx(settings.scraping.human_delay_min_seconds)
+
+
+def test_pacer_quiet_hours_hour_cap_still_applies(monkeypatch):
+    """SCR-P2: nas horas mudas o teto de buscas/hora continua valendo — a
+    espera sai em blocos tetados em 120s (anti-timeout), nunca dormindo
+    até a janela muda abrir."""
+    import src.scrapers.utils.stealth as su
+    from src.config import settings
+
+    monkeypatch.setattr(settings.scraping, "pacing_disabled", False)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_start", 1)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_end", 6)
+    monkeypatch.setattr(settings.scraping, "max_searches_per_hour", 2)
+    monkeypatch.setattr(su, "datetime", _FakeClock(3))
+
+    pacer = su.SearchPacer()
+    fake = _fake_pacer_clock(monkeypatch)
+
+    pacer.wait_for_slot("clickbus")
+    pacer.wait_for_slot("clickbus")  # 2ª busca: dorme o gap mínimo
+    cap_start = len(fake["sleeps"])
+
+    pacer.wait_for_slot("clickbus")  # 3ª: teto atingido -> espera a hora abrir
+
+    # o timestamp mais antigo saiu da janela de 1h antes do slot abrir
+    assert len(pacer._timestamps["clickbus"]) == 2
+    cap_sleeps = fake["sleeps"][cap_start:]
+    assert len(cap_sleeps) >= 29  # ~3600s / blocos de 120s
+    assert cap_sleeps[0] == 120.0  # primeiro bloco tetado em 120s
+    assert all(s <= 120 for s in cap_sleeps)
+    # a espera durou a hora do teto, e NÃO até a janela muda abrir (~3h)
+    assert fake["now"] <= 1_000_003 + 3600 + 120
+
+
+def test_pacer_quiet_hours_coffee_break_still_applies(monkeypatch):
+    """SCR-P2: a pausa de café continua valendo nas horas mudas (após N
+    buscas na rajada a espera sai tetada em 120s)."""
+    import src.scrapers.utils.stealth as su
+    from src.config import settings
+
+    monkeypatch.setattr(settings.scraping, "pacing_disabled", False)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_start", 1)
+    monkeypatch.setattr(settings.scraping, "quiet_hours_end", 6)
+    monkeypatch.setattr(settings.scraping, "coffee_break_every", 2)
+    monkeypatch.setattr(su, "datetime", _FakeClock(3))
+    # pausa determinística no mínimo (2min -> 120s, já tetado em 120s)
+    monkeypatch.setattr(su.random, "uniform", lambda a, b: 2.0)
+
+    pacer = su.SearchPacer()
+    fake = _fake_pacer_clock(monkeypatch)
+
+    pacer.wait_for_slot("clickbus")
+    pacer.wait_for_slot("clickbus")  # 2ª: gap mínimo -> dispara a pausa
+    coffee_start = len(fake["sleeps"])
+
+    pacer.wait_for_slot("clickbus")  # 3ª: pausa de café
+
+    assert len(pacer._timestamps["clickbus"]) == 3
+    coffee_sleeps = fake["sleeps"][coffee_start:]
+    assert len(coffee_sleeps) == 1
+    assert coffee_sleeps[0] == 120.0  # min(coffee 120s, teto 120s)
 
 
 def test_load_from_yaml_env_override_pacing(monkeypatch):
@@ -547,6 +682,44 @@ def test_captcha_no_sitekey_unsolvable(monkeypatch):
     monkeypatch.setenv(cap.settings.stealth.captcha_api_key_env, "fake-key")
     monkeypatch.setattr(cap.settings.stealth, "captcha_solver", "2captcha")
     assert cap.try_solve_challenge(_Page(), "clickbus") is False
+
+
+def test_captcha_two_captcha_sends_api_key_not_provider(monkeypatch):
+    """SCR-P1: a destrincação de _provider_configured() estava invertida —
+    o payload do 2captcha levava o NOME do provider ("2captcha") no campo
+    'key' e a API key de verdade ia para o descarte. O submit (e o poll)
+    devem usar a API key."""
+    from src.scrapers.stealth import captcha as cap
+
+    monkeypatch.setenv(cap.settings.stealth.captcha_api_key_env, "sk-real-123")
+    monkeypatch.setattr(cap.settings.stealth, "captcha_solver", "2captcha")
+
+    submitted: dict[str, dict] = {}
+
+    class _Resp:
+        text = "ok:TASKID123"
+
+        def json(self):
+            return {"status": "1", "request": "cf_clearance=xxx"}
+
+    def fake_post(url: str, data: dict | None = None, **kwargs) -> _Resp:
+        submitted[url] = data or {}
+        return _Resp()
+
+    monkeypatch.setattr(cap.http, "post", fake_post)
+    monkeypatch.setattr(cap.time, "sleep", lambda _s: None)  # não esperar o poll real
+
+    result = cap._two_captcha(
+        {"sitekey": "SITEKEY", "page_url": "https://www.clickbus.com.br/onibus", "domain": "www.clickbus.com.br"}
+    )
+
+    assert result == "cf_clearance=xxx"
+    assert submitted, "o submit nunca chegou ao 2captcha"
+    # a chave certa é a API key — nunca o nome do provider
+    assert submitted["https://2captcha.com/in.php"]["key"] == "sk-real-123"
+    assert submitted["https://2captcha.com/in.php"]["key"] != "2captcha"
+    # o poll também usa a mesma chave
+    assert submitted["https://2captcha.com/res.php"]["key"] == "sk-real-123"
 
 
 # ── Orquestrador (sem rede) ──────────────────────────────────────────

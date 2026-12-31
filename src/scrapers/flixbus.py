@@ -14,6 +14,7 @@ from src.scrapers.utils.stealth import human_delay_ms, simulate_human_activity
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 from src.scrapers.stealth.block_detector import detect_challenge
 from src.scrapers.stealth.captcha import try_solve_challenge
+from src.scrapers.stealth.identity import stealth_init_script
 from src.config import settings
 
 log = logging.getLogger(__name__)
@@ -104,9 +105,6 @@ class FlixBusScraper(BaseScraper):
     """Scraper para o site FlixBus usando Camoufox sync."""
     source_name: str = "flixbus"
 
-    def __init__(self):
-        self.semaphore = settings.scraping.max_concurrent_requests
-
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Executado em thread separada — Camoufox sync + par (saída, identidade)."""
         url = build_flixbus_url(origin, destination, travel_date)
@@ -118,23 +116,10 @@ class FlixBusScraper(BaseScraper):
 
         session = orchestrator.begin_search(self.source_name)
         try:
-            trips, signals = self._scrape_camoufox(session, origin, destination, travel_date, url)
-            if trips:
-                session.report(**signals)
-                return trips
-
-            # Saída do par falhou (proxy grátis é instável): retry por IP direto
-            if session.exit_key != "direct":
-                retry = orchestrator.retry_direct(self.source_name)
-                if retry is not None:
-                    retry_trips, retry_signals = self._scrape_camoufox(retry, origin, destination, travel_date, url)
-                    if retry_trips:
-                        retry.report(**retry_signals)
-                        return retry_trips
-                    retry.report(**retry_signals)
-
-            session.report(**signals)
-            return trips
+            # Passada principal + retry por IP direto (fluxo centralizado)
+            return self._scrape_with_direct_retry(
+                session, self._scrape_camoufox, origin, destination, travel_date, url
+            )
         except Exception as e:
             log.error(f"FlixBus: erro Camoufox: {e}")
             session.report(timeout=True, zero_results=True)
@@ -164,6 +149,11 @@ class FlixBusScraper(BaseScraper):
                 "extra_http_headers": {"Accept-Language": ", ".join(ident.languages)},
             }
         context = browser.new_context(**context_kwargs)
+        # Init-script de WebGL/device (mesmo do caminho patchright do
+        # orquestrador): faz o browser reportar o hardware coerente com a
+        # identidade, em vez do renderer real da máquina.
+        if session.identity is not None:
+            context.add_init_script(stealth_init_script(session.identity))
         page = context.new_page()
 
         try:

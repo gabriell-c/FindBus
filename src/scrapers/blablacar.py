@@ -11,7 +11,10 @@ from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
+from src.scrapers.utils.stealth import human_delay_ms
 from src.scrapers.stealth.block_detector import detect_challenge
+from src.scrapers.stealth.captcha import try_solve_challenge
+from src.scrapers.stealth.identity import stealth_init_script
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 from src.config import settings
 
@@ -164,6 +167,11 @@ class BlaBlaCarScraper(BaseScraper):
                 "extra_http_headers": {"Accept-Language": ", ".join(ident.languages)},
             }
         context = browser.new_context(**context_kwargs)
+        # Init-script de WebGL/device (mesmo do caminho patchright do
+        # orquestrador): faz o browser reportar o hardware coerente com a
+        # identidade, em vez do renderer real da máquina.
+        if session.identity is not None:
+            context.add_init_script(stealth_init_script(session.identity))
         page = context.new_page()
 
         try:
@@ -180,6 +188,12 @@ class BlaBlaCarScraper(BaseScraper):
             page.wait_for_timeout(2000)
             html = page.content()
             signals["challenge"] = detect_challenge(html)
+
+            # Challenge: tenta resolver (só se provider+chave configurados), senão rotaciona
+            if signals["challenge"] and try_solve_challenge(page, self.source_name):
+                page.wait_for_timeout(human_delay_ms())
+                html = page.content()
+                signals["challenge"] = detect_challenge(html)
 
             raw_trips = parse_blablacar_html(html)
             trips = build_blablacar_segments(raw_trips, origin, destination, travel_date, url)
@@ -200,23 +214,10 @@ class BlaBlaCarScraper(BaseScraper):
 
         session = orchestrator.begin_search(self.source_name)
         try:
-            trips, signals = self._scrape_camoufox(session, origin, destination, travel_date, url)
-            if trips:
-                session.report(**signals)
-                return trips
-
-            # Saída do par falhou (proxy grátis é instável): retry por IP direto
-            if session.exit_key != "direct":
-                retry = orchestrator.retry_direct(self.source_name)
-                if retry is not None:
-                    retry_trips, retry_signals = self._scrape_camoufox(retry, origin, destination, travel_date, url)
-                    if retry_trips:
-                        retry.report(**retry_signals)
-                        return retry_trips
-                    retry.report(**retry_signals)
-
-            session.report(**signals)
-            return trips
+            # Passada principal + retry por IP direto (fluxo centralizado)
+            return self._scrape_with_direct_retry(
+                session, self._scrape_camoufox, origin, destination, travel_date, url
+            )
         except Exception as e:
             log.error(f"BlaBlaCar: erro Camoufox: {e}")
             session.report(timeout=True, zero_results=True)

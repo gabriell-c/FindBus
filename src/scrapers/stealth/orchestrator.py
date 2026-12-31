@@ -81,30 +81,6 @@ class SearchSession:
             return None
         return {"http": self.proxy_url, "https": self.proxy_url}
 
-    def http_get_json(self, url: str, headers: dict, timeout: int = 30) -> dict | None:
-        """GET com fingerprint TLS de Chrome (curl_cffi), pela saída do par."""
-        from curl_cffi import requests
-
-        kwargs: dict = {"impersonate": "chrome", "timeout": timeout, "headers": headers}
-        if self.proxies:
-            kwargs["proxies"] = self.proxies
-        try:
-            resp = requests.get(url, **kwargs)
-        except Exception as e:
-            log.warning(f"SearchSession({self.exit_key}): falha HTTP em {url.split('?')[0]}: {e}")
-            self.report(timeout=True)
-            return None
-        if resp.status_code != 200 or not resp.content:
-            if resp.status_code >= 400:
-                self.report(http_error=True)
-            return None
-        try:
-            data = json.loads(resp.content)
-            return data if isinstance(data, dict) else None
-        except json.JSONDecodeError:
-            log.warning(f"SearchSession({self.exit_key}): resposta não-JSON de {url.split('?')[0]}")
-            return None
-
     @contextmanager
     def browser(self) -> Iterator:
         """Contexto Chromium anti-detecção com perfil da identidade + proxy do par."""

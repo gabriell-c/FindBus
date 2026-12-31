@@ -14,7 +14,6 @@ from urllib.parse import quote_plus
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
-from src.config import settings
 from src.scrapers.utils.stealth import (
     fetch_clickbus_bff,
     human_delay_ms,
@@ -197,9 +196,6 @@ class ClickBusScraper(BaseScraper):
 
     source_name: str = "clickbus"
 
-    def __init__(self):
-        self.semaphore = settings.scraping.max_concurrent_requests
-
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Executado em thread separada — par (saída IP, identidade) via orquestrador."""
         try:
@@ -231,25 +227,13 @@ class ClickBusScraper(BaseScraper):
                 else:
                     log.info("ClickBus: BFF direta indisponível (204/fingerprint), usando browser")
 
-            # 2) Browser da identidade: HTML + captura da BFF numa única passada
-            trips, signals = self._scrape_browser(session, url, origin, destination, travel_date)
-            if trips:
-                session.report(**signals)
-                return trips
-
-            # 3) Saída do par falhou (proxy grátis é instável): retry por IP direto
-            if session.exit_key != "direct":
-                retry = orchestrator.retry_direct(self.source_name)
-                if retry is not None:
-                    retry_trips, retry_signals = self._scrape_browser(retry, url, origin, destination, travel_date)
-                    if retry_trips:
-                        retry.report(**retry_signals)
-                        return retry_trips
-                    retry.report(**retry_signals)
-
-            session.report(**signals)
-            log.info("ClickBus: nenhuma fonte retornou trechos")
-            return []
+            # 2) Browser da identidade + retry por IP direto (fluxo centralizado)
+            trips = self._scrape_with_direct_retry(
+                session, self._scrape_browser, url, origin, destination, travel_date
+            )
+            if not trips:
+                log.info("ClickBus: nenhuma fonte retornou trechos")
+            return trips
         except Exception as e:
             log.error(f"ClickBus: erro total {e}")
             return []

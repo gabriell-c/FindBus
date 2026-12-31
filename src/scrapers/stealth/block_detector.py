@@ -42,7 +42,11 @@ _CHALLENGE_PATTERNS: tuple[re.Pattern, ...] = tuple(re.compile(p) for p in (
     r"challenge-platform",
     r"challenge-form",
     r"managed challenge",
-    r"just a moment",
+    # Interstitial do Cloudflare "Just a moment...": a frase ANCORADA + o
+    # contexto da página ("checking your browser"). A substring solta
+    # "just a moment" era removida: casava com texto inocente ("segure, é
+    # just a moment...") e disparava spike de suspeita à toa.
+    r"\bjust a moment\b[\s\S]{0,10000}\bchecking your browser\b",
     # DataDome
     r"\bdatadome",
     r"__dd\w*",

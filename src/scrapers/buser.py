@@ -12,7 +12,6 @@ from datetime import datetime, timedelta, timezone
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
-from src.config import settings
 from src.scrapers.utils.stealth import (
     human_delay_ms,
     simulate_human_activity,
@@ -52,9 +51,6 @@ class BuserScraper(BaseScraper):
     """Scraper para o site Buser usando Playwright (API síncrona em thread)."""
     source_name: str = "buser"
 
-    def __init__(self):
-        self.semaphore = settings.scraping.max_concurrent_requests
-
     def _search_sync(self, origin: City, destination: City, travel_date: datetime) -> list[TripSegment]:
         """Executado em thread separada — par (saída IP, identidade) via orquestrador."""
         try:
@@ -65,32 +61,14 @@ class BuserScraper(BaseScraper):
             target_url = f"https://www.buser.com.br/onibus/{origin_slug}/{dest_slug}?data={date_str}"
             log.info(f"BuserScraper: Acessando {target_url}")
 
-            trips_found: list[TripSegment] = []
-
             session = orchestrator.begin_search(self.source_name)
-            raw_trips, signals = self._scrape_via_browser(
-                session, target_url, origin, destination, travel_date
-            )
-            trips_found = self._raw_to_segments(raw_trips, origin, destination, travel_date)
-            if trips_found:
-                session.report(**signals)
-                return trips_found
 
-            # Saída do par falhou (proxy grátis é instável): retry por IP direto
-            if session.exit_key != "direct":
-                retry = orchestrator.retry_direct(self.source_name)
-                if retry is not None:
-                    retry_raw, retry_signals = self._scrape_via_browser(
-                        retry, target_url, origin, destination, travel_date
-                    )
-                    retry_trips = self._raw_to_segments(retry_raw, origin, destination, travel_date)
-                    if retry_trips:
-                        retry.report(**retry_signals)
-                        return retry_trips
-                    retry.report(**retry_signals)
+            def _scrape_once(sess: SearchSession) -> tuple:
+                """Uma passada (principal ou retry) + conversão p/ segmentos."""
+                raw, sig = self._scrape_via_browser(sess, target_url, origin, destination, travel_date)
+                return self._raw_to_segments(raw, origin, destination, travel_date), sig
 
-            session.report(**signals)
-            return trips_found
+            return self._scrape_with_direct_retry(session, _scrape_once)
 
         except Exception as e:
             log.error(f"BuserScraper error: {e}", exc_info=True)

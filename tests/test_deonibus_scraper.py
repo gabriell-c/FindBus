@@ -6,7 +6,7 @@ Cards reais: li[itemtype=BusTrip] com data-gtm-travel-*.
 import asyncio
 import unittest
 from datetime import date
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from src.core.models import City
 from src.scrapers.deonibus import (
@@ -15,6 +15,7 @@ from src.scrapers.deonibus import (
     parse_deonibus_html,
 )
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
+from tests.camoufox_mocks import FakeSession, make_identity, mock_camoufox
 
 
 class _FakeSession:
@@ -186,6 +187,72 @@ class TestDeOnibusScraper(unittest.TestCase):
         finally:
             for p in reversed(patches):
                 p.stop()
+
+
+class TestDeOnibusStealthContext(unittest.TestCase):
+    """SCR-P4: contexto Camoufox aplica o init-script de WebGL/device da
+    identidade; SCR-P6: challenge detectado -> tenta o solver configurado
+    e re-lê a página (padrão clickbus/buser/flixbus)."""
+
+    def setUp(self):
+        self.scraper = DeOnibusScraper()
+        self.origin = make_city("Sao Paulo", "SP")
+        self.destination = make_city("Curitiba", "PR")
+        self.travel_date = date(2026, 9, 30)
+        self.url = build_deonibus_url(self.origin, self.destination, self.travel_date)
+
+    def _run_pass(self, identity, page_html: str,
+                  challenge_html: str | None = None,
+                  solver_available: bool = True):
+        session = FakeSession(identity=identity)
+        fox, browser, context, page = mock_camoufox(page_html=page_html)
+        if challenge_html is not None:
+            page.content = MagicMock(side_effect=[challenge_html, page_html])
+        solve_calls: list[tuple] = []
+        with patch("src.scrapers.deonibus.Camoufox", return_value=fox), \
+             patch("src.scrapers.deonibus.detect_challenge",
+                   side_effect=lambda html: challenge_html is not None and "CHALLENGE" in html), \
+             patch("src.scrapers.deonibus.try_solve_challenge",
+                   side_effect=lambda pg, src: (solve_calls.append((pg, src)) or solver_available)), \
+             patch("src.scrapers.deonibus.human_delay_ms", return_value=0):
+            result = self.scraper._scrape_camoufox(
+                session, self.origin, self.destination, self.travel_date, self.url
+            )
+        return result, context, browser, page, solve_calls
+
+    def test_init_script_applied_with_identity(self):
+        ident = make_identity()
+        (trips, signals), context, _, _, _ = self._run_pass(ident, "<html>ok</html>")
+        context.add_init_script.assert_called_once()
+        script = context.add_init_script.call_args.args[0]
+        self.assertIn(ident.webgl_vendor, script)
+        self.assertIn(ident.webgl_renderer, script)
+        self.assertEqual(trips, [])
+
+    def test_no_identity_no_init_script(self):
+        _, context, _, _, _ = self._run_pass(None, "<html>ok</html>")
+        context.add_init_script.assert_not_called()
+
+    def test_challenge_triggers_solver_and_rereads(self):
+        (trips, signals), _, _, page, solve_calls = self._run_pass(
+            make_identity(), "<html>ok</html>", challenge_html="CHALLENGE PAGE"
+        )
+        self.assertEqual(trips, [])
+        self.assertIs(signals["challenge"], False)  # resolvido na re-leitura
+        self.assertEqual(len(solve_calls), 1)
+        self.assertEqual(page.content.call_count, 2)
+
+    def test_challenge_without_solver_keeps_signal(self):
+        (trips, signals), _, _, page, solve_calls = self._run_pass(
+            make_identity(), "<html>ok</html>",
+            challenge_html="CHALLENGE PAGE", solver_available=False,
+        )
+        # solver indisponível: a re-leitura não acontece — o sinal segue
+        # True e o orquestrador rotaciona o par
+        self.assertEqual(trips, [])
+        self.assertIs(signals["challenge"], True)
+        self.assertEqual(len(solve_calls), 1)
+        self.assertEqual(page.content.call_count, 1)
 
 
 if __name__ == "__main__":

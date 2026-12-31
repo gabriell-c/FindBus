@@ -1,9 +1,12 @@
 import abc
 import logging
 from datetime import date, datetime
+from typing import Callable
+
 from src.core.models import City, TripSegment
 
 import src.cache.sqlite_cache as cache_module
+from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 
 log = logging.getLogger(__name__)
 
@@ -76,4 +79,37 @@ class BaseScraper(abc.ABC):
         # um 404/timeout envenena a busca por horas.
         if trips:
             cache_module.cache.set(self.source_name, *key, trips)
+        return trips
+
+    def _scrape_with_direct_retry(
+        self,
+        session: SearchSession,
+        scrape_once: Callable[..., tuple],
+        *scrape_args,
+    ) -> list[TripSegment]:
+        """Passada principal pela saída do par + retry por IP direto (padrão de todas as fontes).
+
+        ``scrape_once(session, *scrape_args)`` deve retornar ``(trechos, sinais)``.
+        Com trechos na 1ª passada: reporta a sessão principal e devolve.
+        Sem trechos e saída não-direta: tenta o retry por IP direto
+        (mesma identidade, outra rota de rede) — trechos do retry vencem;
+        caso contrário reporta os sinais de cada passada e devolve a lista
+        (vazia) da passada principal.
+        """
+        trips, signals = scrape_once(session, *scrape_args)
+        if trips:
+            session.report(**signals)
+            return trips
+
+        # Saída do par falhou (proxy grátis é instável): retry por IP direto
+        if session.exit_key != "direct":
+            retry = orchestrator.retry_direct(self.source_name)
+            if retry is not None:
+                retry_trips, retry_signals = scrape_once(retry, *scrape_args)
+                if retry_trips:
+                    retry.report(**retry_signals)
+                    return retry_trips
+                retry.report(**retry_signals)
+
+        session.report(**signals)
         return trips

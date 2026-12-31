@@ -9,6 +9,7 @@ import pytest
 from datetime import date, timedelta
 from src.core.models import City
 from src.scrapers.flixbus import FlixBusScraper, parse_flixbus_html
+from tests.camoufox_mocks import FakeSession, make_identity, mock_camoufox
 
 
 def make_city(name: str, state: str, slug: str = None) -> City:
@@ -180,6 +181,46 @@ class TestFlixBusParser(unittest.TestCase):
         """
         trips = parse_flixbus_html(sample_html, origin, destination, travel_date)
         self.assertEqual(len(trips), 1)
+
+
+class TestFlixBusStealthInitScript(unittest.TestCase):
+    """SCR-P4: o contexto Camoufox aplica o init-script de WebGL/device da
+    identidade (mesmo do caminho patchright do orquestrador) — antes o
+    browser reportava o renderer real da máquina, incoerente com a cara."""
+
+    def setUp(self):
+        self.scraper = FlixBusScraper()
+        self.origin = make_city("São Paulo", "SP", "sao-paulo-sp")
+        self.destination = make_city("Uberlândia", "MG", "uberlandia-mg")
+        self.travel_date = date.today() + timedelta(days=7)
+
+    def _run_pass(self, identity):
+        session = FakeSession(identity=identity)
+        fox, browser, context, page = mock_camoufox(page_html="<html>ok</html>")
+        with patch('src.scrapers.flixbus.Camoufox', return_value=fox), \
+             patch('src.scrapers.flixbus.simulate_human_activity'), \
+             patch('src.scrapers.flixbus.human_delay_ms', return_value=0), \
+             patch('src.scrapers.flixbus.detect_challenge', return_value=False), \
+             patch('src.scrapers.flixbus.try_solve_challenge', return_value=False):
+            result = self.scraper._scrape_camoufox(
+                session, self.origin, self.destination, self.travel_date,
+                "https://shop.flixbus.com.br/search?departureCity=x",
+            )
+        return result, context
+
+    def test_init_script_applied_with_identity(self):
+        ident = make_identity()
+        (trips, signals), context = self._run_pass(ident)
+        context.add_init_script.assert_called_once()
+        script = context.add_init_script.call_args.args[0]
+        self.assertIn(ident.webgl_vendor, script)
+        self.assertIn(ident.webgl_renderer, script)
+        self.assertEqual(trips, [])
+        self.assertTrue(signals["zero_results"])
+
+    def test_no_identity_no_init_script(self):
+        _, context = self._run_pass(None)
+        context.add_init_script.assert_not_called()
 
 
 if __name__ == "__main__":
