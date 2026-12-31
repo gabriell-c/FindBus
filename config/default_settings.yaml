@@ -1,5 +1,6 @@
-# (a antiga seção `app:` — name/version/language/debug — era chave morta sem
-# consumidor e foi removida; `backoff_factor` idêntico)
+# (a antiga seção `app:` — name/version/language/debug — e a chave
+# `backoff_factor` eram chaves mortas sem consumidor no repo: foram removidas;
+# o retry do safe_search continua sem backoff entre tentativas)
 scraping:
   # Timeout (s) de cada TENTATIVA do safe_search (repetido até retry_count
   # vezes) e do HTTP próprio do queropassagem. 45 = comportamento de sempre

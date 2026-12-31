@@ -513,6 +513,13 @@ async def _execute_search(
             if pending:
                 for t in pending:
                     t.cancel()
+                # Propaga o cancelamento antes de ler os resultados: t.cancel()
+                # só AGENDA o passo de cancel no event loop — sem este await,
+                # t.cancelled() segue False nas fontes pendentes e o
+                # t.result() logo abaixo levanta InvalidStateError, virando o
+                # log falso de "source task failed" (a fonte só estourou o
+                # prazo; não falhou).
+                await asyncio.gather(*pending, return_exceptions=True)
                 logger.warning(
                     "[Search] direct phase hit the %ss global deadline; using %d/%d source(s) that completed",
                     deadline_s, len(direct_tasks) - len(pending), len(direct_tasks),

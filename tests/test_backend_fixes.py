@@ -428,6 +428,25 @@ def test_be1_deadline_default_is_240s():
     assert main.settings.scraping.search_deadline_seconds == 240
 
 
+def test_be1_deadline_cancel_propagates_no_fake_failure_log(monkeypatch, caplog):
+    """BE-1 (regressão QA): estourar o deadline no modo paralelo cancela as
+    fontes pendentes SEM log de falha falso. t.cancel() só AGENDA o passo de
+    cancel no event loop; sem aguardá-lo, o t.result() nas tarefas pendentes
+    levanta InvalidStateError e o logger.exception poluía o log com
+    'source task failed' (a fonte só atrasou, não falhou)."""
+    with caplog.at_level("WARNING", logger="backend.main"):
+        routes, _ = _run_direct_phase(monkeypatch, parallel=True)
+
+    # o estouro do deadline de fato aconteceu (fonte 'b' dorme 10s > prazo 1s):
+    assert any("global deadline" in r.getMessage() for r in caplog.records), \
+        "o deadline deveria ter estourado (aviso esperado)"
+    # mas NENHUMA fonte pendente virou log de falha:
+    fake_failures = [r for r in caplog.records if "source task failed" in r.getMessage()]
+    assert not fake_failures, f"cancel de fonte pendente virou log de falha: {fake_failures}"
+    # a fonte que completou segue na resposta parcial:
+    assert any(r["price_brl"] == 150.0 for r in routes)
+
+
 # ---------------------------------------------------------------- BE-4
 # shape contratual idêntico em HIT e MISS de cache
 

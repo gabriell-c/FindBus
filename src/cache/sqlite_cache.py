@@ -164,8 +164,8 @@ class ScraperCache:
             self.conn.commit()
 
     def purge_expired(self):
-        """Remove all entries whose TTL has passed (chamador opcional — o
-        caminho de ``get()`` já faz o DELETE lazy por chave; este é o
+        """Remove all entries whose TTL has passed (chamada opcional — o
+        caminho de ``get()`` já faz o DELETE lazy por chave; esta é a
         varredura global para o tamanho do db).
         """
         with self._lock:

@@ -58,7 +58,7 @@ same ref are cancelled by newer pushes).
    `integration`-marked tests (real network) and `test_e2e_browser.py`
    (needs servers + a browser) keep running in the nightly job instead.
    The fast suite stays seconds on a runner (the test count grows with
-   the repo — 245 at the time of writing).
+   the repo — 246 at the time of writing).
 
 ### `webapp` (ubuntu-latest)
 

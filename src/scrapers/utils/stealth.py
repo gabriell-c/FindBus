@@ -229,7 +229,11 @@ class SearchPacer:
 
     - intervalo mínimo (3-8s) entre buscas da mesma fonte
     - teto de buscas/hora
-    - **café**: a cada N buscas da mesma fonte, uma pausa longa (2-5min)
+    - **café**: a cada N buscas da mesma fonte, uma pausa longa
+      (``coffee_break_min/max_minutes`` no yaml — mas cada espera é tetada
+      em 120s, então o máximo efetivo de um único sleep de café é 120s;
+      o teto/hora, por sua vez, repete blocos de 120s até a janela de 1h
+      abrir)
     - **horas mudas**: entre ``quiet_hours_start`` e ``quiet_hours_end``
       (ex.: 01h–06h) ninguém busca passagem. A busca NÃO espera a janela
       abrir (bloquear até ~5h zerava o resultado silencioso dentro do
