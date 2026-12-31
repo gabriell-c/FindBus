@@ -18,6 +18,10 @@ def test_search_endpoint():
     response = client.post("/api/search", json=payload)
     assert response.status_code == 200
     data = response.json()
+    # BE-6: o contrato é 200 + {"error": ...} TAMBÉM para falhas (cidade não
+    # encontrada, erro interno) — este teste só vale se distinguisse sucesso
+    # real de "todas as fontes caíram". Aqui a rota é real: sem a chave error.
+    assert "error" not in data
     # Expect at least a 'routes' key in response
     assert "routes" in data
     # Routes can be empty if no scrapers returned data, but the structure should be a list

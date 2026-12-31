@@ -128,10 +128,16 @@ class SearchRequest(BaseModel):
     providers: list[str] | None = None  # Filtro opcional de provedores
 
 
-async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: float = 45.0, retries: int = 2) -> list[TripSegment]:
+async def safe_search(scraper, origin_city, dest_city, travel_date,
+                      timeout: float | None = None, retries: int | None = None) -> list[TripSegment]:
     """Runs scraper with timeout + retries.
     Retries avoid transient network hiccups and give Playwright a chance to load slow sites.
     Uses a semaphore to limit concurrent browser instances (critical on Windows).
+
+    ``timeout``/``retries`` (quando None) vêm de ``settings.scraping``
+    (``timeout_seconds``/``retry_count``) — BE-2: editar o yaml muda de
+    verdade a latência de /api/search (antes eram 45/2 hardcoded e o yaml
+    enganava).
 
     Usa o método público ``search`` (com cache) em vez do ``_search`` cru:
     trechos já raspados ficam em data/scraper_cache.db (TTL em
@@ -140,6 +146,10 @@ async def safe_search(scraper, origin_city, dest_city, travel_date, timeout: flo
     funciona. Cache vazio/expirado segue o caminho original (scrape).
     """
     import inspect
+    if timeout is None:
+        timeout = float(settings.scraping.timeout_seconds)
+    if retries is None:
+        retries = int(settings.scraping.retry_count)
     logger.debug("safe_search: starting %s for %s -> %s", scraper.source_name, origin_city.name, dest_city.name)
     # date_obj é constante dentro do loop — definido antes para o lambda da
     # branch sync não capturar variável de loop (B023)
@@ -306,6 +316,26 @@ def _route_providers(route: dict[str, Any]) -> list[str]:
     return [p for p in (part.strip() for part in source.split("/")) if p]
 
 
+# BE-4: chaves contratuais de uma rota na resposta de /api/search (shape
+# idêntica nos caminhos HIT e MISS). O raw do cache carrega extras internos
+# (origin_city/destination_city/bus_type); no HIT eles são projetados para FORA
+# (e a rota é copiada, pois _dedupe/_mark_best_price mutam in place —
+# poluir o 'raw' do cache é o que se evita).
+_ROUTE_CONTRACT_KEYS: frozenset[str] = frozenset({
+    "type", "is_direct", "is_hub", "origin", "destination",
+    "departure", "arrival", "duration_minutes", "price_brl",
+    "bus_company", "source", "booking_url",
+    "legs", "connection", "savings_brl", "savings_pct",
+    "direct_reference_price",
+})
+
+
+def _route_contract_shape(route: dict[str, Any]) -> dict[str, Any]:
+    """Projeta o shape contratual (BE-4): só chaves de _ROUTE_CONTRACT_KEYS,
+    em cópia — nunca devolve o dict do raw do cache."""
+    return {k: v for k, v in route.items() if k in _ROUTE_CONTRACT_KEYS}
+
+
 def _dedupe_routes(routes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Funde rotas com a mesma (empresa+partida+chegada+preço) de providers diferentes — P35.
 
@@ -373,19 +403,26 @@ def _finalize_routes(
     return deduped
 
 
-def _hub_legs_in_cache(hub: City, origin: City, dest: City, travel_date: date, keyer) -> bool:
+def _hub_legs_in_cache(hub: City, origin: City, dest: City, travel_date: date, keyer,
+                       sources: list[str] | None = None) -> bool:
     """PF-2/Q5: as pernas O->H e H->D do hub têm entradas válidas no cache
     SQLite (qualquer fonte)? Perna quente = safe_search vira cache hit —
-    sem rede e sem slot de pacer."""
+    sem rede e sem slot de pacer.
+
+    BE-5: quando o filtro de providers está ativo, ``sources`` restringe a
+    checagem às fontes efetivamente habilitadas — perna fresca em fonte FORA
+    do filtro não conta como quente (o re-run sairia de novo para a rede).
+    """
     leg1 = keyer._cache_key(origin, hub, travel_date)
     leg2 = keyer._cache_key(hub, dest, travel_date)
     return (
-        cache_module.cache.has_fresh_entries(*leg1)
-        and cache_module.cache.has_fresh_entries(*leg2)
+        cache_module.cache.has_fresh_entries(*leg1, sources=sources)
+        and cache_module.cache.has_fresh_entries(*leg2, sources=sources)
     )
 
 
-def _pick_hubs(hubs: list[City], origin: City, dest: City, travel_date: date, keyer) -> list[City]:
+def _pick_hubs(hubs: list[City], origin: City, dest: City, travel_date: date, keyer,
+               sources: list[str] | None = None) -> list[City]:
     """PF-2/Q5: limita o fan-out de hubs quando as pernas estão frias no cache.
 
     Com cache frio, cada hub custa 2 x N safe_searchs; com 4 hubs a 8ª busca
@@ -398,7 +435,7 @@ def _pick_hubs(hubs: list[City], origin: City, dest: City, travel_date: date, ke
     if len(hubs) <= 2 or keyer is None:
         logger.info("[Search] hub fan-out: %d hub(s) — sem limitação", len(hubs))
         return hubs
-    warm = [h for h in hubs if _hub_legs_in_cache(h, origin, dest, travel_date, keyer)]
+    warm = [h for h in hubs if _hub_legs_in_cache(h, origin, dest, travel_date, keyer, sources)]
     limit = len(hubs) if warm else 2
     if warm:
         logger.info("[Search] hub fan-out: %d hub(s) com pernas no cache -> mantendo %d hub(s)", len(warm), len(hubs))
@@ -424,7 +461,14 @@ async def _execute_search(
     cache_key = _cache_key(origin_city.name, dest_city.name, date_str, providers_filter)
     cached = _get_cached(cache_key)
     if cached and (cached.get("raw_routes") or cached.get("combined_routes_raw")):
-        all_cached_routes: list[dict[str, Any]] = cached.get("raw_routes", []) + cached.get("combined_routes_raw", [])
+        # BE-4: CÓPIA projetada no shape contratual — o raw carrega chaves
+        # extras (origin_city/destination_city/bus_type) e o _finalize_routes
+        # muta in place; devolvê-las por referência deixava o HIT com JSON
+        # diferente do MISS (e poluía o raw).
+        all_cached_routes: list[dict[str, Any]] = [
+            _route_contract_shape(r)
+            for r in (cached.get("raw_routes", []) + cached.get("combined_routes_raw", []))
+        ]
         # Re-aplicar filtro de providers (defensivo — a chave já o inclui).
         # Q1/BUG-1: checar por perna, não por token — rota combinada tem
         # source "a / b" e a comparação direta descartaria a rota inteira
@@ -454,17 +498,49 @@ async def _execute_search(
         logger.debug("[Search] %s: %d trips", name, len(result))
         return result if isinstance(result, list) else []
 
+    # BE-1: prazo global da fase de diretas (config.scraping.search_deadline_seconds).
+    # No estouro, devolve as fontes que já completaram + aviso — a busca nunca
+    # passa desse teto (antes, o pior caso patológico era ~405s+ de 6 fontes de
+    # browser disputando o semaphore).
+    deadline_s = settings.scraping.search_deadline_seconds
+
     if settings.scraping.parallel_sources:
-        # Q6/PF-1: cache-miss roda as fontes em paralelo (asyncio.gather).
-        # Fontes de browser continuam limitadas pelo _BROWSER_SEMAPHORE
-        # (dentro do safe_search); as fontes BFF/HTTP têm paralelismo total.
-        direct_results = await asyncio.gather(*(run_direct(n, s) for n, s in enabled_scrapers))
-        all_direct_trips = [trip for res in direct_results for trip in res]
+        # Q6/PF-1: cache-miss roda as fontes em paralelo. asyncio.wait (e não
+        # gather) para que o prazo global devolva o que JÁ voltou.
+        direct_tasks = [asyncio.create_task(run_direct(n, s)) for n, s in enabled_scrapers]
+        if direct_tasks:
+            _, pending = await asyncio.wait(direct_tasks, timeout=deadline_s)
+            if pending:
+                for t in pending:
+                    t.cancel()
+                logger.warning(
+                    "[Search] direct phase hit the %ss global deadline; using %d/%d source(s) that completed",
+                    deadline_s, len(direct_tasks) - len(pending), len(direct_tasks),
+                )
+        for t in direct_tasks:
+            if t.cancelled():
+                continue
+            try:
+                res = t.result()
+            except Exception:
+                logger.exception("[Search] source task failed (deadline mode); skipping it")
+                continue
+            all_direct_trips.extend(res if isinstance(res, list) else [])
     else:
         # Q6/PF-1: rollback flag — sequencial, como era antes (evita
-        # concorrência de Playwright no Windows).
+        # concorrência de Playwright no Windows). O prazo global vale aqui.
+        deadline_ts = _time() + deadline_s
         for name, scraper in enabled_scrapers:
-            all_direct_trips.extend(await run_direct(name, scraper))
+            remaining = deadline_ts - _time()
+            if remaining <= 0:
+                logger.warning("[Search] direct phase exhausted the %ss global deadline; remaining source(s) skipped", deadline_s)
+                break
+            try:
+                res = await asyncio.wait_for(run_direct(name, scraper), timeout=remaining)
+            except TimeoutError:
+                logger.warning("[Search] direct phase exhausted the %ss global deadline mid-source; remaining source(s) skipped", deadline_s)
+                break
+            all_direct_trips.extend(res if isinstance(res, list) else [])
 
     # Filter invalid trips
     all_direct_trips = filter_valid_trips(all_direct_trips)
@@ -483,8 +559,12 @@ async def _execute_search(
     logger.info("[Search] Found %d viable hubs: %s", len(hubs), [h.name for h in hubs])
 
     # PF-2/Q5: fan-out limitado a 2 hubs quando as pernas estão frias no cache
+    # BE-5: com filtro de providers ativo, a checagem 'quente' restringe às
+    # fontes efetivamente habilitadas (perna fresca em fonte fora do filtro
+    # não conta — o re-run sairia para a rede).
     keyer = enabled_scrapers[0][1] if enabled_scrapers else None
-    hubs = _pick_hubs(hubs, origin_city, dest_city, travel_date, keyer)
+    active_sources = [n for n, _ in enabled_scrapers] if providers_filter else None
+    hubs = _pick_hubs(hubs, origin_city, dest_city, travel_date, keyer, active_sources)
 
     # 3. Search hub routes with global timeout
     all_combined_routes: list[RouteOption] = []
@@ -652,6 +732,7 @@ async def _execute_search(
         raw_routes_for_cache.append({
             "type": "direct",
             "is_direct": True,
+            "is_hub": False,
             "origin_city": trip.origin_city.name,
             "destination_city": trip.destination_city.name,
             "origin": trip.origin_city.name,
@@ -854,6 +935,16 @@ async def search_trips(
         # 500 seria breaking e exigiria alinhar o front-end junto.
         logger.exception("Fatal error in /api/search")
         return {"error": "Falha interna na busca. Tente novamente."}
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    """W-1: sonda de liveness (webapp/CI). 200 + {"status": "ok"}, leve.
+
+    Não depende de cidade/scrapers/cache — só prova que a app FastAPI subiu.
+    O webapp aponta a sua sonda de "API caída" para este endpoint.
+    """
+    return {"status": "ok"}
 
 
 @app.get("/api/cities")

@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 
 from backend import main
 from backend.main import app, city_repo
+from src.cache import sqlite_cache as cache_module
+from src.core.distance import filter_viable_hubs
 from src.core.models import TripSegment
 
 ORIGIN = "São Paulo"
@@ -112,6 +114,66 @@ def test_search_endpoint_sem_return_date(client, mocked_search):
     # best price marcada no mais barato
     assert by_dep["2026-09-20T21:00:00"]["is_best_price"] is True
     assert by_dep["2026-09-20T08:00:00"]["is_best_price"] is False
+
+
+def test_be6_two_providers_same_combined_scale_dedupe(client, monkeypatch):
+    """BE-6: dois providers devolvendo a MESMA escala (mesma empresa/horários/
+    preço) exercitam o grupo de dedupe 'a / b' da rota combinada e o
+    ``also_providers``. Antes as escalas dos providers sempre tinham empresas
+    diferentes nos mocks, então o grupo composto nunca era exercitado."""
+    sp = city_repo.resolve(ORIGIN)
+    rj = city_repo.resolve(DESTINATION)
+    hubs = filter_viable_hubs(sp, rj, city_repo.get_hub_cities())
+    by_name = {h.name: h for h in hubs}
+
+    # pernas com espera de conexão 90 min (dentro da janela 45/240) — MESMA
+    # empresa/horários/preço nos dois providers; só o source difere.
+    def _oh_leg(hub, source):
+        return TripSegment(
+            origin_city=sp, destination_city=hub,
+            departure=datetime(2026, 9, 20, 8, 0),
+            arrival=datetime(2026, 9, 20, 9, 30),
+            price_brl=30.0, bus_company="Guaíra", source=source,
+            booking_url=f"https://exemplo.com.br/reserva-{source}-oh",
+        )
+
+    def _hd_leg(hub, source):
+        return TripSegment(
+            origin_city=hub, destination_city=rj,
+            departure=datetime(2026, 9, 20, 11, 0),
+            arrival=datetime(2026, 9, 20, 12, 30),
+            price_brl=30.0, bus_company="Guaíra", source=source,
+            booking_url=f"https://exemplo.com.br/reserva-{source}-hd",
+        )
+
+    async def fake_safe_search(scraper, origin_city, dest_city, travel_date,
+                               timeout=45.0, retries=2):
+        src = scraper.source_name
+        if src not in ("clickbus", "buser"):
+            return []
+        if origin_city.name == ORIGIN and dest_city.name in by_name:
+            return [_oh_leg(by_name[dest_city.name], src)]
+        if dest_city.name == DESTINATION and origin_city.name in by_name:
+            return [_hd_leg(by_name[origin_city.name], src)]
+        return []
+
+    monkeypatch.setattr(main, "safe_search", fake_safe_search)
+    # fan-out determinístico: perna de hub FRIA → limita a 2 hubs
+    monkeypatch.setattr(cache_module.cache, "has_fresh_entries", lambda *a, **k: False)
+    resp = client.post("/api/search", params={"pageSize": 100}, json=_payload())
+    assert resp.status_code == 200
+    data = resp.json()
+    combined = [r for r in data["routes"] if r["type"] == "combined"]
+    assert combined, "a escala combinada deveria existir"
+    # a MESMA escala (mesma empresa/horários/preço) em 2 providers → o dedupe
+    # P35 funde TODAS as rotas do grupo 'a / b' numa única, com
+    # also_providers listando os 2 providers (antes o grupo composto nunca
+    # era exercitado: escalas de providers distintos tinham empresas dif).
+    assert all(
+        sorted(r["also_providers"]) == ["buser", "clickbus"] for r in combined
+    ), f"groupo de dedupe não exercitado: {[(r['source'], r['also_providers']) for r in combined]}"
+    # sem rotas diretas e a escala MESMA → 1 rota combinada de verdade
+    assert data["total"] == 1
 
 
 def test_return_date_contract(client, mocked_search):

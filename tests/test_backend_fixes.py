@@ -12,6 +12,7 @@ scrapers (``has_fresh_entries``) são mockados — zero rede, zero navegador.
 import asyncio
 import time
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -338,3 +339,192 @@ def test_q7_disabled_provider_returns_explicit_error(client):
     data = resp.json()
     assert "queropassagem" in data["error"]
     assert "habilitado" in data["error"]
+
+
+# ---------------------------------------------------------------- CORE-P3/BE-2
+# safe_search CONSUME config.scraping (timeout_seconds/retry_count)
+
+
+def test_safe_search_reads_timeout_and_retries_from_config(monkeypatch):
+    """CORE-P3/BE-2: editar o yaml muda a latência do /api/search (antes o
+    safe_search hardcodeava 45s/2 retries e o yaml era enganoso)."""
+    sp = city_repo.resolve(ORIGIN)
+    rj = city_repo.resolve(DESTINATION)
+    calls = {"n": 0}
+
+    class _FailingScraper:
+        source_name = "falha"
+
+        async def search(self, origin_city, dest_city, travel_date):
+            calls["n"] += 1
+            await asyncio.sleep(0.05)  # sempre estoura o timeout de 0.02s
+            return []
+
+    monkeypatch.setattr(main.settings.scraping, "timeout_seconds", 0.02)
+    monkeypatch.setattr(main.settings.scraping, "retry_count", 1)
+    t0 = time.monotonic()
+    result = asyncio.run(main.safe_search(_FailingScraper(), sp, rj, date(2026, 9, 20)))
+    elapsed = time.monotonic() - t0
+    assert result == []
+    # 1 inicial + 1 retry (vindo do config, não mais o 2 hardcoded):
+    assert calls["n"] == 2
+    # com timeout de 45s (comportamento antigo) este teste levaria minutos;
+    # 0.02s x 2 tentativas é ~0.05s + sobrecarga:
+    assert elapsed < 1.0
+
+
+# ---------------------------------------------------------------- BE-1
+# prazo global da fase de diretas
+
+
+def _run_direct_phase(monkeypatch, parallel: bool):
+    """_execute_search com 2 fontes fake: 'a' completa na hora, 'b' nunca
+    termina a tempo (sleep 10s) — com o deadline global a busca termina em
+    ~1s devolvendo o que já voltou."""
+    sp = city_repo.resolve(ORIGIN)
+    rj = city_repo.resolve(DESTINATION)
+    trip = _make_trip(sp, rj, 8, 0, 150.0, "a", "EmpresaA")
+
+    async def fake_safe_search(scraper, origin_city, dest_city, travel_date,
+                               timeout=45.0, retries=2):
+        if scraper.source_name == "a":
+            return [trip]
+        await asyncio.sleep(10)
+        return []
+
+    monkeypatch.setattr(main, "safe_search", fake_safe_search)
+    monkeypatch.setattr(main, "get_enabled_scrapers",
+                        lambda providers_filter=None: [
+                            ("a", _FakeScraper("a")), ("b", _FakeScraper("b"))])
+    monkeypatch.setattr(city_repo, "get_hub_cities", lambda: [])
+    monkeypatch.setattr(cache_module.cache, "has_fresh_entries", lambda *a, **k: False)
+    monkeypatch.setattr(main.settings.scraping, "parallel_sources", parallel)
+    monkeypatch.setattr(main.settings.scraping, "search_deadline_seconds", 1)
+    t0 = time.monotonic()
+    routes = asyncio.run(main._execute_search(sp, rj, DATE, date(2026, 9, 20), "price", None, None))
+    return routes, time.monotonic() - t0
+
+
+def test_be1_parallel_deadline_returns_partial_results(monkeypatch):
+    """BE-1: na fase de diretas, estourar o search_deadline_seconds devolve o
+    que já completou + aviso — a busca NÃO trava no pior caso antigo (6 fontes
+    de browser disputando o semaphore: ~405s+)."""
+    routes, elapsed = _run_direct_phase(monkeypatch, parallel=True)
+    assert elapsed < 8  # ~1s (deadline) + formatação; impossível 405s+
+    # a fonte que completou continua presente na resposta parcial:
+    assert any(r["price_brl"] == 150.0 for r in routes)
+
+
+def test_be1_sequential_deadline_stops_remaining_sources(monkeypatch):
+    """BE-1 no modo sequencial (rollback): o prazo global corta a fila de
+    fontes — a fonte 'b' infinita não trava a busca."""
+    routes, elapsed = _run_direct_phase(monkeypatch, parallel=False)
+    assert elapsed < 8
+    assert any(r["price_brl"] == 150.0 for r in routes)
+
+
+def test_be1_deadline_default_is_240s():
+    """config.scraping.search_deadline_seconds: default do yaml (BE-1)."""
+    assert main.settings.scraping.search_deadline_seconds == 240
+
+
+# ---------------------------------------------------------------- BE-4
+# shape contratual idêntico em HIT e MISS de cache
+
+
+def test_be4_cache_hit_response_has_same_shape_as_miss(client, mocked_search):
+    """BE-4/CR-4: o caminho HIT projeta o shape contratual (cópia sem chaves
+    extras do raw — antes origin_city/destination_city/bus_type vazavam e o
+    _finalize mutava o dict do cache in place)."""
+    payload = {"origin": ORIGIN, "destination": DESTINATION, "date": DATE,
+               "providers": ["clickbus", "buser"]}
+    r1 = client.post("/api/search", params={"pageSize": 100}, json=payload)
+    assert r1.status_code == 200
+    calls_before = len(mocked_search)
+    r2 = client.post("/api/search", params={"pageSize": 100}, json=payload)
+    assert r2.status_code == 200
+    assert len(mocked_search) == calls_before  # HIT — nada foi re-scrape
+    routes1, routes2 = r1.json()["routes"], r2.json()["routes"]
+    assert routes1 == routes2
+    for r in routes2:
+        assert "origin_city" not in r
+        assert "destination_city" not in r
+        assert "bus_type" not in r
+    # o raw do cache segue intocado (a mutação in place não polui a fonte)
+    key = main._cache_key(ORIGIN, DESTINATION, DATE, ["clickbus", "buser"])
+    raw = main._get_cached(key)["raw_routes"]
+    assert any("origin_city" in r for r in raw)  # extras só existem no raw
+
+
+# ---------------------------------------------------------------- BE-5
+# has_fresh_entries restringe ao(s) source(s) com filtro de providers
+
+
+def test_be5_pick_hubs_restricts_warm_check_to_sources(monkeypatch, hubs):
+    """BE-5: com filtro de providers ativo, a checagem de perna quente só
+    conta fonte(s) efetivamente habilitada(s)."""
+    sp = city_repo.resolve(ORIGIN)
+    rj = city_repo.resolve(DESTINATION)
+    seen: list = []
+
+    def fake_has_fresh_entries(origin, destination, travel_date, sources=None):
+        seen.append(sources)
+        return True
+
+    monkeypatch.setattr(cache_module.cache, "has_fresh_entries", fake_has_fresh_entries)
+    main._pick_hubs(list(hubs), sp, rj, date(2026, 9, 20), ClickBusScraper(),
+                    sources=["clickbus", "buser"])
+    assert seen
+    assert all(s == ["clickbus", "buser"] for s in seen)
+    # sem filtro (sources=None) → qualquer fonte, comportamento antigo:
+    seen.clear()
+    main._pick_hubs(list(hubs), sp, rj, date(2026, 9, 20), ClickBusScraper())
+    assert all(s is None for s in seen)
+
+
+def test_be5_execute_search_passes_active_sources_to_warm_check(mocked_search, monkeypatch):
+    """BE-5 no pipeline: providers=['clickbus'] → a checagem quente usa só
+    ['clickbus'] (não o cache inteiro de qualquer fonte)."""
+    sp = city_repo.resolve(ORIGIN)
+    rj = city_repo.resolve(DESTINATION)
+    captured: dict = {}
+    real = main._pick_hubs
+
+    def _capture(*args, **kwargs):
+        captured["sources"] = kwargs.get("sources", args[5] if len(args) > 5 else "<missing>")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(main, "_pick_hubs", _capture)
+    asyncio.run(main._execute_search(sp, rj, DATE, date(2026, 9, 20), "price",
+                                     ["clickbus"], None))
+    assert captured["sources"] == ["clickbus"]
+    # sem providers_filter → None (qualquer fonte)
+    captured.clear()
+    asyncio.run(main._execute_search(sp, rj, DATE, date(2026, 9, 20), "price",
+                                     None, None))
+    assert captured["sources"] is None
+
+
+# ---------------------------------------------------------------- BE-3
+# run_server.bat: cd p/ a raiz + PYTHONPATH correto
+
+
+def test_be3_run_server_bat_aligned_with_sh():
+    r"""BE-3: o .bat faz `cd` para a raiz (duplo clique funciona a partir de
+    backend/) e PYTHONPATH = raiz (antes era %~dp0..\\.. = pai da raiz)."""
+    text = (Path(__file__).resolve().parent.parent / "backend" / "run_server.bat").read_text(encoding="utf-8")
+    assert 'cd /d "%~dp0.."' in text
+    assert 'set "PYTHONPATH=%CD%"' in text
+    assert "python backend/main.py" in text
+
+
+# ---------------------------------------------------------------- W-1
+# sonda de liveness
+
+
+def test_w1_health_endpoint_returns_200_ok(client):
+    """W-1: GET /api/health → 200 + {"status": "ok"} (a sonda do webapp aponta
+    para cá; não depende de scrape/cache — só prova que a API está de pé)."""
+    resp = client.get("/api/health")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok"}
