@@ -4,7 +4,7 @@ GitHub Actions pipelines for FindBus. Files:
 
 | File | Triggers | Purpose |
 |---|---|---|
-| `.github/workflows/ci.yml` | push / PR to `main` | Fast gates: lint + no-network test suite (linux + windows), webapp build + component tests (vitest) |
+| `.github/workflows/ci.yml` | push / PR to `main` | Fast gates: lint + no-network test suite (linux + windows) + cobertura pytest-cov com artifact `coverage-report` (CV-1), webapp build + component tests (vitest) |
 | `.github/workflows/integration-daily.yml` | daily cron (`0 12 * * *` UTC) + manual dispatch | Real-network tests (`-m integration`) + offline/deterministic browser e2e |
 | — | — | Dependency updates are **manual** (dependabot desativado em 2026-12; sem PRs semanais) |
 
@@ -88,9 +88,9 @@ Next.js `engines` floor: `>=20.9.0`):
    script (`tsc --noEmit`) also exists but is not part of the CI gate.
 4. `npm run test` — component tests (Vitest + @testing-library/react +
    jsdom, configured in `webapp/vitest.config.mts`; tests live in
-   `webapp/test/`). No JS test runner existed before the FE-1 QA wave —
-   the webapp gate was build + lint only. The `test` script is
-   `vitest run` (single pass, CI-friendly).
+   `webapp/test/` — 56 testes em 9 arquivos em 31/12/2026). No JS test
+   runner existed before the FE-1 QA wave — the webapp gate was build +
+   lint only. The `test` script is `vitest run` (single pass, CI-friendly).
 
 ## Job: `integration` (integration-daily.yml)
 

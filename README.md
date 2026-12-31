@@ -86,14 +86,16 @@ Usuário digita: Ribeirão Preto → Curitiba, 25/12/2026
 ```
 findbus/
 ├── backend/                  # API FastAPI (rotas da API)
-│   ├── main.py               # Endpoints /api/search, /api/cities, /api/cities/search (roda em 127.0.0.1:8000)
+│   ├── main.py               # Endpoints /api/search, /api/search/stream (SSE), /api/sources, /api/cities, /api/cities/search, /api/health (roda em 127.0.0.1:8000)
+│   ├── security.py           # DE-2: middleware opcional 100% stdlib (rate-limit em memória por IP, auth X-API-Key, security headers)
 │   ├── run_server.bat        # atalho Windows (PYTHONPATH + python backend/main.py)
 │   ├── run_server.sh         # atalho Linux/Mac
 │   └── scripts/              # scripts de coleta/diagnóstico versionados (fetch_cities*, generate_major_cities.py, diagnose_scrapers.py; probes ad-hoc `probe_*.py` ficam gitignored)
 ├── src/
-│   ├── main.py               # CLI do stealth (subcomandos: findbus doctor / findbus prewarm / findbus wipe)
+│   ├── main.py               # CLI do stealth (subcomandos: findbus doctor / findbus prewarm / findbus prime / findbus wipe)
 │   │                         #   o modo interativo de busca foi removido (Fase 3)
 │   ├── config.py             # Settings (YAML + env)
+│   ├── utc.py                # relógio central (UT-1/UT-2): expirações em UTC-epoch; datas de usuário = data de calendário local; horas mudas do pacer seguem BRT
 │   ├── core/
 │   │   ├── models.py         # City, TripSegment, RouteOption
 │   │   ├── distance.py       # Haversine, hubs, BBOX pré-filtrado + desvio de rota
@@ -118,10 +120,10 @@ findbus/
 │   │       ├── stealth.py            # pacer (ritmo/ciclo) + BFF + comportamento humano
 │   │       └── slugify.py
 │   └── cache/
-│       └── sqlite_cache.py   # cache SQLite com TTL
+│       └── sqlite_cache.py   # cache SQLite com TTL (expiração estocada em UTC-epoch — `src/utc.py`)
 ├── .github/
 │   └── workflows/            # CI: fast, fast-windows e webapp (PR) + integration e e2e offline (diário)
-├── webapp/                   # Frontend Next.js (env em webapp/.env.example)
+├── webapp/                   # Frontend Next.js (PWA offline, i18n pt/en, CSP em produção; env em webapp/.env.example)
 ├── docs/
 │   ├── ci.md                 # como o CI roda + equivalentes locais
 │   └── archive/              # obsoletos (expansion-plan.md arquivado em 2026-12-28; demo.py em 2026-12-30)
@@ -135,8 +137,15 @@ findbus/
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
 ├── scripts/                  # one-shots versionados (dedup_cities.py, probes _probe_*.py, qa_manual_simulation.py, run_browser_test.py)
-└── tests/                    # suíte rápida (246, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 42 testes próprios em `webapp/test/` (Vitest)
+└── tests/                    # suíte rápida (302, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 56 testes próprios em 9 arquivos em `webapp/test/` (Vitest)
 ```
+
+**Relógio e fusos (UT-1/UT-2, `src/utc.py`):** as expirações de cache,
+config e seed do e2e são estocadas em **UTC-epoch** (`time.time()`) —
+independente do fuso da máquina/CI, reproduzível em qualquer runner. As
+datas de usuário continuam sendo **DATA de calendário local** (o "hoje" do
+viajante, BRT) e a janela de horas mudas do pacer segue BRT — é regra de
+negócio, não dado de expiração, por isso não foi migrada.
 
 ---
 
@@ -348,26 +357,40 @@ export CAPTCHA_API_KEY="sua-chave"
 # Webapp (exemplo em webapp/.env.example; copie para .env.local):
 #   API_BASE_INTERNAL     # rewrites do next.config.js (não exposto ao browser) — default http://127.0.0.1:8000
 #   (o fetch do browser é relativo /api/* reescrito no servidor — não existe variável NEXT_PUBLIC_)
+
+# Segurança da API (opcional; ver .env.example e backend/security.py):
+#   FINDBUS_RATE_LIMIT    # req/min por IP (default 120) — estouro devolve 429
+#   FINDBUS_API_KEY       # ao definir, exige o header X-API-Key (saem abertos /api/health e /api/cities*)
 ```
 
 ---
 
 ## Uso
 
-### CLI (só o stealth — a busca não faz mais parte do CLI)
+### CLI (operacional — a busca não faz mais parte do CLI)
 
 O modo interativo de busca foi removido (Fase 3). A CLI `findbus` hoje tem
-os subcomandos operacionais do anti-detecção + o canal de eliminação (LGPD):
+os subcomandos operacionais do anti-detecção + pré-estocagem de top rotas
+(`prime`) + o canal de eliminação (LGPD):
 
 ```bash
 findbus doctor            # diagnóstico (sair exit 0 = sistema ok; --json p/ máquina)
 findbus prewarm          # pré-aquece o pool de saídas (--force = refresh imediato)
+findbus prime           # pré-estoca as top rotas no cache SQLite (data padrão: AMANHÃ;
+                        #   padrão: SP→Rio de Janeiro/Curitiba/Belo Horizonte/Fortaleza/Porto Alegre;
+                        #   --routes 'São Paulo -> Rio de Janeiro,Curitiba -> BH' / --date YYYY-MM-DD / --force)
 findbus wipe            # apaga o estado local (data/stealth_state/, data/browser_profile/, data/*.db, data/*.html, data/*.log, data/malhas_cache.json); --yes pular a confirmação
 
 # equivalentes via módulo (sem instalar o projeto):
 python -m src.scrapers.stealth.doctor [--json]
 python -m src.scrapers.stealth.prewarm [--force]
 ```
+
+O `prime` não tem equivalente via módulo: ele roda o MESMO pipeline da API
+(`backend.safe_search` → `scraper.search()` com cache), por FONTE — pula a
+fonte cuja entrada está fresca, `--force` purga o expirado antes — e exige o
+extra `backend` instalado (`uv sync --extra backend`). `--routes`/`--date`
+são opcionais (default: as 5 rotas SP acima, na data de amanhã).
 
 Rode sem argumento para ver a mensagem que aponta para a API/webapp.
 
@@ -389,8 +412,49 @@ curl -X POST http://127.0.0.1:8000/api/search \
 
 Outros endpoints: `GET /api/cities` (todas as cidades),
 `GET /api/cities/search?q=...` (busca por nome — usado pelo autocomplete do
-front) e `GET /api/health` (sonda de liveness: sempre 200 +
-`{"status": "ok"}`; a sonda de "API caída" do webapp aponta para ela).
+front), `GET /api/health` (sonda de liveness: sempre 200 +
+`{"status": "ok"}` — minimal de propósito; o resumo das fontes ficou no
+`/api/sources` abaixo) e `GET /api/sources`.
+
+**`GET /api/sources` — saúde das 7 fontes:** por fonte devolve `name`,
+`enabled`/`priority` (da config), `last_success` (ISO-UTC da última linha do
+cache SQLite por fonte) e `success_rate` (janela recente da auditoria do
+stealth) + `summary` (total/habilitadas). `last_success`/`success_rate` são
+`null` honestas quando o estado ainda não existe — sem métrica inventada.
+O front consome este endpoint no `SourcesPanel`.
+
+**`GET /api/search/stream` — streaming SSE da busca (ST-1):** o MESMO
+pipeline do POST /api/search, emitido como `text/event-stream` (o front usa
+`EventSource`, que só suporta GET — por isso o endpoint é um GET à parte;
+o **POST /api/search segue intacto** como fallback/rollback). Contrato exato:
+
+- `partial` → `{"source": nome_da_fonte, "routes": [...]}` — um por fonte da
+  fase de diretas, na ordem de conclusão (paralelo) ou da fila (sequencial);
+  pode vir com `"routes": []` (fonte completou sem trechos válidos); no
+  cache HIT não há `partial`;
+- `done` → payload final **IDÊNTICO** ao corpo do POST /api/search
+  (`routes`/`total`/`page`/`pageSize`/`return_routes`/`return_total`);
+- `error` → `{"error": mensagem}` (mesmas validações do POST).
+
+O stream sempre termina em EXATAMENTE um evento final (`done` OU `error`) e,
+se o cliente corta a conexão, a busca por trás é cancelada.
+
+**Segurança opcional (DE-2) — `backend/security.py`, 100% stdlib:**
+middleware ativo em toda resposta com três frentes, todas lidas POR PEDIDO
+via env (exemplo em `.env.example` — ajustar não exige restart do servidor):
+
+- **Rate-limit em memória** por IP (token bucket): env `FINDBUS_RATE_LIMIT`
+  (req/min; default 120, generoso p/ dev; valor inválido/<1 cai no default).
+  Estouro → 429 + `Retry-After`.
+- **Auth opcional:** com `FINDBUS_API_KEY` definida, o header `X-API-Key`
+  passa a ser obrigatório em todos os endpoints, **exceto** os abertos
+  (`/api/health`, `/api/cities`, `/api/cities/search` — sonda e referência de
+  cidades, sem dado sensível). Sem a env, nada muda em relação ao
+  comportamento antigo.
+- **Security headers** em toda resposta (inclusive o streaming SSE):
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: strict-origin-when-cross-origin`,
+  `Cache-Control: no-store`.
 
 **Contrato de erro do `/api/search` (BE-7):** falhas — cidade não encontrada,
 data inválida, provedor inválido/desabilitado, erro interno — devolvem
@@ -413,6 +477,33 @@ O front fala com a API por `rewrites` do Next (`API_BASE_INTERNAL`, default
 servidor do Next faz o proxy para o backend — sem CORS e sem variável
 `NEXT_PUBLIC_`. Configurável via `webapp/.env.example`.
 
+**Recursos da onda P5 (31/12/2026):**
+
+- **Render progressivo** — a busca sai por `EventSource` no
+  `GET /api/search/stream`: o evento `partial` mostra os lotes por fonte
+  enquanto o stream corre (substituindo o skeleton), `done` entrega o
+  payload final e `error` de transporte cai no **fallback POST /api/search**
+  (mesmo caminho sem `EventSource` — jsdom, browsers antigos).
+- **CSP em produção** — headers `Content-Security-Policy` restritos
+  (`script-src 'self'`, sem `'unsafe-inline'`) aplicados **só** no
+  `next start` (em dev o Next injeta scripts inline — lá, sem CSP). O build
+  de produção é **forçado para webpack** (`npm run build` =
+  `next build --webpack`): o Turbopack injeta um bootstrap inline que
+  violaria a CSP e quebraria a hidratação — a decisão está documentada em
+  `webapp/next.config.js`.
+- **PWA offline** — `public/manifest.webmanifest` + service worker
+  (`public/sw.js`): estáticos do build em **cache-first**, `/api/*` em
+  **network-first** com fallback de cache (offline ⇒ JSON de erro honesto) e
+  página "você está offline" em pt-BR. O **registro só acontece em
+  produção** (`webapp/lib/pwa.ts` + `_document.tsx` omitem a tag em dev).
+- **i18n pt/en sem dependência nova** (`webapp/i18n/` + seletor de idioma):
+  SSR e 1ª hidratação sempre em pt (default); o idioma salvo em
+  `localStorage` é aplicado pós-mount. Só as frases da UI são traduzidas —
+  **dados** (preços BRL, cidades, horários) não são.
+- **Painel de saúde das fontes** — `SourcesPanel` (roda na home, abaixo dos
+  resultados) consome `GET /api/sources` e **se oculta** quando o endpoint
+  não existe (builds antigos do backend), sem erro na UI.
+
 Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pages/privacidade.tsx)
 (a versão completa está em [`docs/privacy.md`](docs/privacy.md)).
 
@@ -420,7 +511,7 @@ Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pag
 
 ## Testes
 
-O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser**, em três níveis. A suíte rápida cresce com o repositório (246 testes em 30/12/2026); as contagens exatas ficam no CI/`docs/ci.md`.
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **56 testes de componente da webapp (Vitest, em 9 arquivos)**. A suíte rápida cresce com o repositório (302 testes em 31/12/2026); as contagens exatas ficam no CI/`docs/ci.md`.
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 
@@ -480,6 +571,13 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 > os PIDs dos dois servidores em `.e2e_backend.pid`/`.e2e_webapp.pid` e o
 > teardown (`if: always()`) mata **somente** esses PIDs. Detalhes em `docs/ci.md`.
 
+> **Reprodutibilidade entre fusos/máquinas (UT-1/UT-2):** as expirações
+> (cache SQLite, config, seed do e2e) são estocadas em **UTC-epoch**
+> (`src/utc.py` — `time.time()`, independente do fuso local), então a suíte
+> e o e2e offline reproduzem em qualquer runner/máquina. O que **não** migrou:
+> datas de usuário (DATA de calendário local — o "hoje" do viajante, BRT) e
+> a janela de horas mudas do pacer (regra de negócio, segue BRT).
+
 ---
 
 ## Progresso atual
@@ -494,9 +592,13 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 | Cálculo de rotas | ✅ Concluído | Haversine + graph + hubs + **BBOX pré-filtrado** + desvio de rota |
 | **Anti-detecção** | ✅ Concluído | pool IP + identidades + rotação + ritmo + comportamento + captcha opcional |
 | **Operação do stealth** | ✅ Concluído | `doctor` (diagnóstico), `prewarm` (pool quente), `audit` (histórico JSONL) |
-| **CLI enxuta** | ✅ Concluído | modo interativo removido (Fase 3); `findbus` = `doctor`/`prewarm`/`wipe` |
-| **CI/CD** | ✅ Concluído | GitHub Actions: `fast` + `fast-windows` + `webapp` (PR) e `integration` + `e2e offline` (diário) |
-| Cache | ✅ Funcional | SQLite, TTL 6h, cache-first |
+| **CLI enxuta** | ✅ Concluído | modo interativo removido (Fase 3); `findbus` = `doctor`/`prewarm`/`prime`/`wipe` |
+| **CI/CD** | ✅ Concluído | GitHub Actions: `fast` (+ cobertura CV-1 com artifact `coverage-report`) + `fast-windows` + `webapp` (PR) e `integration` + `e2e offline` (diário); actions rodando em Node 24 |
+| **API P4** | ✅ Concluído | streaming SSE `GET /api/search/stream` (partial/done/error; POST intacto = fallback) + `GET /api/sources` + segurança opcional DE-2 (`backend/security.py`: rate-limit em memória, auth `X-API-Key`, security headers — 100% stdlib) |
+| **Webapp P5** | ✅ Concluído | render progressivo (EventSource + fallback POST), CSP em produção (build forçado p/ webpack), PWA offline (registro só em produção), i18n pt/en sem dep nova, `SourcesPanel` |
+| **UTC (UT-1/UT-2)** | ✅ Concluído | expirações em UTC-epoch (`src/utc.py`) — reprodutível entre fusos/máquinas; datas de usuário e horas mudas do pacer seguem BRT |
+| **Cobertura (CV-1)** | ✅ Concluído | passo instrumentado (`--cov=src`) no job `fast` + artifact `coverage-report` — medida observada, **não** gate (referência TOTAL 76% em 31/12/2026) |
+| Cache | ✅ Funcional | SQLite, TTL 6h, cache-first (expiração estocada em UTC-epoch) |
 | API REST / Frontend | ✅ Funcionais | FastAPI (`backend/`, extra `backend`) + Next.js 16 (`webapp/`), CORS restrito a localhost |
 
 ---
