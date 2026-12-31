@@ -6,7 +6,17 @@ Não é teste permanente — serve à esteira de full-teste. Invariantes:
 3. Trecho válido: duração >= 0; chegada +1 dia propagada.
 4. Booking URL do DeOnibus aponta sempre para deonibus.com (atribuição).
 """
+import sys
 from datetime import date, datetime
+from pathlib import Path
+
+# O installável do projeto (editable pth) expõe o CONTEÚDO de src/ —
+# ``import src`` só resolve se a raiz do repo estiver no sys.path; rodar o
+# probe como ``python scripts/_probe_invariants.py`` deixa sys.path[0] = scripts/.
+# Mesmo padrão defensivo de tests/e2e_seed_cache.py.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.core.models import City, TripSegment
 from src.scrapers.deonibus import build_deonibus_url, parse_deonibus_html

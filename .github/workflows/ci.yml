@@ -30,8 +30,9 @@ concurrency:
   cancel-in-progress: true
 
 # The repo only reads itself and runs checks — no write token needed.
-# SHA-pinning of actions/checkout & friends is delegated to Dependabot's
-# github-actions ecosystem (see .github/dependabot.yml).
+# Action versions are pinned by tag (@vN) and updated MANUALLY — dependabot
+# was disabled in 2026-12 (`.github/dependabot.yml` removed; no automatic
+# dependency PRs). See docs/ci.md ("Dependabot (desativado)").
 permissions:
   read-all
 

@@ -34,8 +34,9 @@ concurrency:
   cancel-in-progress: false
 
 # The repo only reads itself and runs checks — no write token needed.
-# SHA-pinning of actions/checkout & friends is delegated to Dependabot's
-# github-actions ecosystem (see .github/dependabot.yml).
+# Action versions are pinned by tag (@vN) and updated MANUALLY — dependabot
+# was disabled in 2026-12 (`.github/dependabot.yml` removed; no automatic
+# dependency PRs). See docs/ci.md ("Dependabot (desativado)").
 permissions:
   read-all
 
@@ -196,9 +197,21 @@ jobs:
 
       # test_e2e.py = API pipeline via TestClient (hermetic, no servers
       # needed); test_e2e_browser.py = the full browser flow against both
-      # servers started above.
+      # servers started above. tests/e2e_next16_flow_check.py is passed to
+      # pytest on purpose: it is versioned (the !tests/e2e_next16_flow_check.py
+      # exception in .gitignore) and its module-level import is exercised at
+      # collection time — the actual flow checks run in the next step.
       - name: Run e2e suite (TestClient + browser)
-        run: uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v
+        run: uv run pytest tests/test_e2e.py tests/test_e2e_browser.py tests/e2e_next16_flow_check.py -v
+
+      # e2e_next16_flow_check.py is script-style (a main() with verdicts, not
+      # test_* functions — pytest collects 0 tests from it), so the flow
+      # checks (a) results + a11y, (b) "Cancelar busca" (P32), (c) ida &
+      # volta (P06) and (d) a11y only run when the script is executed
+      # directly. Same offline/deterministic stack as the pytest step above
+      # (servers up, seeded cache, Playwright Chromium installed).
+      - name: Run Next 16 flow check (script-style, direct execution)
+        run: uv run python tests/e2e_next16_flow_check.py
 
       # Teardown: kill ONLY the PIDs this job registered.
       - name: Stop servers

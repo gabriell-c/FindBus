@@ -27,15 +27,17 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   - `doctor.py` — diagnóstico do sistema (`python -m src.scrapers.stealth.doctor [--json]`)
   - `audit.py` — histórico de rotações em JSONL (`data/stealth_state/rotation_events.jsonl`)
   - `captcha.py` — resolução opcional (2captcha via `CAPTCHA_API_KEY`); sem chave, só detecta e rotaciona
-  - `src/scrapers/utils/stealth.py` — pacer (ritmo humano + pausa de café; horas mudas agora logam e seguem sem bloquear; no CI é desligado via env `FINDBUS_PACING_DISABLED=1`) + BFF direta + comportamento (home, digitação, mouse/scroll)
+  - `src/scrapers/utils/stealth.py` — pacer (ritmo humano + pausa de café; nas horas mudas: loga e **mantém as proteções** (gap mínimo, teto/hora, pausa de café), cada espera tetada em 120s e **NUNCA dorme até a janela abrir**; no CI é desligado via env `FINDBUS_PACING_DISABLED=1`) + BFF direta + comportamento (home, digitação, mouse/scroll)
 - **Cache**: `src/cache/sqlite_cache.py`
 - **Config**: `config/default_settings.yaml` (seções `stealth:` e `scraping:` de ritmo), `config/hubs_coordenadas.json`
 - **Dados**: `data/cidades_brazil.json` (5.555 cidades)
 - **Estado stealth**: `data/stealth_state/` (pool/identidades/suspeitas/pares/eventos) + `data/browser_profile/` (ambos gerados, gitignored)
 - **CI/CD**: `.github/workflows/` (`fast`, `fast-windows` e `webapp` no PR; `integration` + `e2e offline` diários), `docs/ci.md`
 
-> Stealth é 100% grátis e construído do zero. CLI: `findbus doctor` (diagnóstico) e
-> `findbus prewarm` (pool quente). O modo interativo de busca foi **removido** (Fase 3):
+> Stealth é 100% grátis e construído do zero. CLI: `findbus doctor` (diagnóstico),
+> `findbus prewarm` (pool quente) e `findbus wipe` (canal de eliminação LGPD:
+> apaga estado stealth, perfis, caches `*.db`, debug `*.html`/`*.log` e
+> `malhas_cache.json`). O modo interativo de busca foi **removido** (Fase 3):
 > a busca sai pela API (`backend/main.py`) + webapp. Para rodar o browser de forma
 > mais difícil de detectar: `stealth.headed: true`. Para resolver captcha:
 > `stealth.captcha_solver: "2captcha"` + env `CAPTCHA_API_KEY`.
@@ -47,15 +49,19 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - Subir a API: `uv run uvicorn backend.main:app --port 8000`, ou
   `python backend/main.py` / `backend/run_server.bat` (Windows) / `run_server.sh`
   (fixam 127.0.0.1:8000). CORS é restrito a localhost/127.0.0.1 nas portas 3000/8000.
+  Endpoints: `POST /api/search`, `GET /api/health` (sonda de liveness: 200 +
+  `{"status": "ok"}` — usada pela badge do webapp e pelo CI), `GET /api/cities`
+  e `GET /api/cities/search`.
 - Webapp: `cd webapp && npm ci && npm run dev` (ou `npm run build && npm start`).
-  Env vars (exemplo em `webapp/.env.example`): `NEXT_PUBLIC_API_BASE` (fetch do browser,
-  inlined no build) e `API_BASE_INTERNAL` (rewrites do `next.config.js`) — ambas com
-  default `http://127.0.0.1:8000`.
+  Env var (exemplo em `webapp/.env.example`): `API_BASE_INTERNAL` (rewrites do
+  `next.config.js`) — default `http://127.0.0.1:8000`. O fetch do browser é
+  relativo (`/api/*`) e é reescrito no servidor (Next) — não existe variável
+  `NEXT_PUBLIC_` (o front não lê `process.env`).
 
 ## Plano de Expansão (Fases)
 1. ✅ Fase 1: Expandir DB de cidades — **concluído** (`data/cidades_brazil.json` tem 5.555 cidades)
 2. ✅ Fase 2: Melhorias no routing — **concluído** (BBOX pré-filtrado + desvio de rota em `distance.py`)
-3. ✅ Fase 3: Remover fallback sintético — **concluído** (fluxo interativo do `src/main.py` removido; CLI ficou só com `doctor`/`prewarm`; sem mocks nos resultados)
+3. ✅ Fase 3: Remover fallback sintético — **concluído** (fluxo interativo do `src/main.py` removido; CLI operou `doctor`/`prewarm`, e o `wipe` (canal de eliminação LGPD) chegou depois; sem mocks nos resultados)
 4. ✅ Fase 4a: Scraper QueroPassagem, DeOnibus — **concluído** (scrapers próprios em `src/scrapers/`, testados)
 5. ✅ Fase 4b: Buson, BlaBlaCar — **concluído** (implementado **sem** o pacote hydra — a dependência foi removida; scrapers próprios em `src/scrapers/`)
 6. ✅ Fase 5: Atualizar testes — **concluído** (201 testes rápidos + 4 marcados `integration` + ruff)
@@ -76,15 +82,16 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - Testes de scrapers: `test_clickbus_scraper.py`, `test_buser_scraper.py`, `test_flixbus_scraper.py`,
   `test_queropassagem_scraper.py`, `test_deonibus_scraper.py`, `test_buson_scraper.py`,
   `test_blaBLaCar_scraper.py`, `test_booking_urls.py`
-- E2E: `test_e2e.py` (pipeline via TestClient) + `test_e2e_browser.py` (fluxo completo no browser),
-  ambos manuais por padrão; o CI diário roda o fluxo offline com cache semeada
-  (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
-- **Total: suíte rápida (~200 testes, inclui os 13 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 18 testes nos 2 arquivos manuais de e2e + 41 de componente da webapp (Vitest, `webapp/test/`)**
+- E2E: `test_e2e.py` (pipeline via TestClient — hermético, **entra** no gate rápido) +
+  `test_e2e_browser.py` (fluxo completo no browser, manual por padrão); o CI diário roda o
+  fluxo offline com cache semeada (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
+  + a checagem de fluxo do Next 16 (`tests/e2e_next16_flow_check.py`)
+- **Total: suíte rápida (245 testes, inclui os 14 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 5 testes no e2e de browser manual + 42 de componente da webapp (Vitest, `webapp/test/`)**
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`; `test_e2e.py` é hermético e **entra** no gate)
   - Componentes (webapp): `cd webapp && npm run test` (Vitest)
   - Integração (CI diário): `python -m pytest tests/ -m integration -q`
-  - E2E offline (CI diário): `python tests/e2e_seed_cache.py` (seed determinístico, rotas de ida **e** volta) → sobe a API em `:8000` e a webapp em `:3000` → `python -m pytest tests/test_e2e.py tests/test_e2e_browser.py -v`
+  - E2E offline (CI diário): `python tests/e2e_seed_cache.py` (seed determinístico, rotas de ida **e** volta) → sobe a API em `:8000` e a webapp em `:3000` → `python -m pytest tests/test_e2e.py tests/test_e2e_browser.py tests/e2e_next16_flow_check.py -v` → `python tests/e2e_next16_flow_check.py` (flow check Next 16: P32/P06/a11y — script-style, executa direto; o pytest só valida o import)
 - **Lint**: `python -m ruff check src/ tests/` (config em `pyproject.toml`)
 - A suíte rápida + ruff devem passar antes de considerar qualquer tarefa concluída
 

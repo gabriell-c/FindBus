@@ -1,3 +1,20 @@
+# **[OBSOLETO — arquivado em 2026-12-30]** Demo do FindBus de uma versão
+# inicial (2026-09), mantido apenas como histórico. Ele NÃO é executável nem
+# representa o fluxo atual do projeto:
+#
+# 1. Chama `BaseScraper.search(...)` de forma síncrona — o `search` é `async`
+#    (TypeError em runtime; a chamada correta é `asyncio.run(scraper.search(...))`).
+# 2. Instrui `pip install -r requirements.txt` — o arquivo NÃO existe; o
+#    projeto usa uv/pyproject (`uv sync --extra backend`, ver README).
+# 3. Aponta para a porta 8002 e o endpoint `/api/search/location` — a API
+#    real roda em `127.0.0.1:8000` com `POST /api/search` (ver README, "Uso").
+# 4. Menciona "Scrapling" — dependência removida na Fase 4b; a anti-deteção
+#    atual é `src/scrapers/stealth/` (pool de saídas, identidades sintéticas,
+#    pacer, orquestrador — 100% grátis, do zero).
+#
+# O fluxo atual: busca pela API (`backend/main.py`) + webapp (`webapp/`),
+# com a CLI de stealth `findbus doctor` / `findbus prewarm` / `findbus wipe`.
+# Estado atual: `README.md` (seções "Arquitetura" e "Uso").
 """
 Findbus - Example Demonstrations
 ================================

@@ -1,6 +1,10 @@
 """
 Fetch all Brazilian municipalities from IBGE API and geocode with Nominatim.
-Produces data/cidades_brazil.json with 5,571 cities.
+Produces data/cidades_brazil.json.
+
+Coleta one-shot de 2026-09 (histórico): gerou 5,571 municípios na época.
+A base atual tem **5.555** cidades após a dedup (`scripts/dedup_cities.py`,
+commit 12da5b9) — reexecutar este script regenera a contagem antiga.
 Uses IBGE Malhas v3 for coordinates and SIDRA for population.
 """
 import json

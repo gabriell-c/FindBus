@@ -89,9 +89,9 @@ findbus/
 │   ├── main.py               # Endpoints /api/search, /api/cities, /api/cities/search (roda em 127.0.0.1:8000)
 │   ├── run_server.bat        # atalho Windows (PYTHONPATH + python backend/main.py)
 │   ├── run_server.sh         # atalho Linux/Mac
-│   └── scripts/              # scripts de diagnóstico/coleta (probe_*, fetch_cities*, etc.)
+│   └── scripts/              # scripts de coleta/diagnóstico versionados (fetch_cities*, generate_major_cities.py, diagnose_scrapers.py; probes ad-hoc `probe_*.py` ficam gitignored)
 ├── src/
-│   ├── main.py               # CLI do stealth (subcomandos: findbus doctor / findbus prewarm)
+│   ├── main.py               # CLI do stealth (subcomandos: findbus doctor / findbus prewarm / findbus wipe)
 │   │                         #   o modo interativo de busca foi removido (Fase 3)
 │   ├── config.py             # Settings (YAML + env)
 │   ├── core/
@@ -124,7 +124,7 @@ findbus/
 ├── webapp/                   # Frontend Next.js (env em webapp/.env.example)
 ├── docs/
 │   ├── ci.md                 # como o CI roda + equivalentes locais
-│   └── archive/              # planos obsoletos (expansion-plan.md, arquivado em 2026-12-28)
+│   └── archive/              # obsoletos (expansion-plan.md arquivado em 2026-12-28; demo.py em 2026-12-30)
 ├── config/
 │   ├── default_settings.yaml # seções app:, scraping:, stealth:, rules:, sources:
 │   └── hubs_coordenadas.json # hubs de escala e coordenadas
@@ -134,7 +134,8 @@ findbus/
 │   ├── stealth_state/        # estado do stealth (gerado, não versionado)
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
-└── tests/                    # suíte rápida (~200) + 4 `integration` (rede) + 18 e2e manuais (2 arquivos); a webapp tem testes próprios em `webapp/test/` (Vitest)
+├── scripts/                  # one-shots versionados (dedup_cities.py, probes _probe_*.py, qa_manual_simulation.py, run_browser_test.py)
+└── tests/                    # suíte rápida (245, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 42 testes próprios em `webapp/test/` (Vitest)
 ```
 
 ---
@@ -152,7 +153,7 @@ pontuado; as "pessoas" são fingerprints sintéticos coerentes.
 | **IdentityManager** | `stealth/identity.py` | Gera "pessoas" com UA/viewport/WebGL/locale/`sec-ch-ua`/hardware coerentes; retira a que queima |
 | **BlockDetector** | `stealth/block_detector.py` | Sinais (4xx, challenge, 0 trechos, timeout) → score de suspeita EWMA por IP |
 | **RotationPolicy** | `stealth/orchestrator.py` | Pares IP↔identidade, teto aleatório por par, cooldown, retry por IP direto |
-| **Pacer** | `utils/stealth.py` | Intervalo 3–8s, teto/hora, **horas mudas** (01–06h) e **pausa de café** (desligável em CI via `FINDBUS_PACING_DISABLED=1`) |
+| **Pacer** | `utils/stealth.py` | Intervalo 3–8s, teto/hora, **horas mudas** (01–06h: loga e mantém as proteções, cada espera tetada em 120s, **nunca dorme até a janela abrir**) e **pausa de café** (desligável em CI via `FINDBUS_PACING_DISABLED=1`) |
 | **Comportamento** | `utils/stealth.py` | Chega **pela home** (`warm_up_home`), mouse + scroll (`simulate_human_activity`) |
 | **Captcha** | `stealth/captcha.py` | Opcional: resolve reCAPTCHA/Turnstile via 2captcha (chave na env) |
 
@@ -197,7 +198,9 @@ python -m src.scrapers.stealth.prewarm --force # colhe agora
 tail data/stealth_state/rotation_events.jsonl
 
 # 4. Apagar o estado local (LGPD: canal de eliminação) — pede confirmação
-#    (ou --yes): remove data/stealth_state/, data/browser_profile/ e data/*.db
+#    (ou --yes): remove data/stealth_state/, data/browser_profile/,
+#    data/*.db (caches), data/*.html + data/*.log (artefatos de debug)
+#    e data/malhas_cache.json (cache de malhas IBGE dos scripts de coleta)
 findbus wipe
 ```
 
@@ -263,8 +266,10 @@ FindBus é um **projeto pessoal local-first** — os riscos abaixo são do usuá
   (link no rodapé do front). Documental: [`docs/privacy.md`](docs/privacy.md)
   (aviso completo + política de retenção + direitos do titular).
 - **O que fica no seu disco:** tudo em `data/` — cache de resultados
-  (`data/*.db`, TTL 6h), estado anti-detecção (`data/stealth_state/`) e
-  perfis de browser (`data/browser_profile/`). Nenhum dado de contato é
+  (`data/*.db`, TTL 6h), estado anti-detecção (`data/stealth_state/`),
+  perfis de browser (`data/browser_profile/`), artefatos de debug
+  (`data/*.html`, `data/*.log`) e cache de malhas IBGE
+  (`data/malhas_cache.json`). Nenhum dado de contato é
   coletado; a webapp não usa cookies nem rastreadores.
 - **IP público:** com o pool de proxies grátis ativo, **seu IP de origem é
   visível para os relés** (terceiros). Alternativa de baixo rastreamento:
@@ -273,9 +278,10 @@ FindBus é um **projeto pessoal local-first** — os riscos abaixo são do usuá
   [`docs/privacy.md`](docs/privacy.md) §3).
 - **Retenção:** cache 6h / saídas mortas 48h; estado stealth e perfis,
   recomenda-se apagar a cada ~30 dias sem uso.
-- **Esquecimento (LGPD art. 18):** `findbus wipe` apaga estado stealth +
-  perfis + caches em um comando (nada está em nuvem; o esquecimento é
-  imediato e local).
+- **Esquecimento (LGPD art. 18):** `findbus wipe` apaga estado stealth + perfis +
+  caches + artefatos de debug (`data/*.html`, `data/*.log`) + cache de malhas
+  (`data/malhas_cache.json`) em um comando (nada está em nuvem; o
+  esquecimento é imediato e local).
 
 ---
 
@@ -340,8 +346,8 @@ export CAPTCHA_API_KEY="sua-chave"
 # E no config/default_settings.yaml: stealth.captcha_solver: "2captcha"
 
 # Webapp (exemplo em webapp/.env.example; copie para .env.local):
-#   NEXT_PUBLIC_API_BASE  # fetch do browser (inlined no build) — default http://127.0.0.1:8000
-#   API_BASE_INTERNAL     # rewrites do next.config.js (não exposto ao browser) — default idem
+#   API_BASE_INTERNAL     # rewrites do next.config.js (não exposto ao browser) — default http://127.0.0.1:8000
+#   (o fetch do browser é relativo /api/* reescrito no servidor — não existe variável NEXT_PUBLIC_)
 ```
 
 ---
@@ -356,7 +362,7 @@ os subcomandos operacionais do anti-detecção + o canal de eliminação (LGPD):
 ```bash
 findbus doctor            # diagnóstico (sair exit 0 = sistema ok; --json p/ máquina)
 findbus prewarm          # pré-aquece o pool de saídas (--force = refresh imediato)
-findbus wipe            # apaga o estado local (data/stealth_state/, data/browser_profile/, data/*.db); --yes pular a confirmação
+findbus wipe            # apaga o estado local (data/stealth_state/, data/browser_profile/, data/*.db, data/*.html, data/*.log, data/malhas_cache.json); --yes pular a confirmação
 
 # equivalentes via módulo (sem instalar o projeto):
 python -m src.scrapers.stealth.doctor [--json]
@@ -381,8 +387,16 @@ curl -X POST http://127.0.0.1:8000/api/search \
   -d '{"origin": "São Paulo", "destination": "Curitiba", "date": "2026-12-25"}'
 ```
 
-Outros endpoints: `GET /api/cities` (todas as cidades) e
-`GET /api/cities/search?q=...` (busca por nome — usado pelo autocomplete do front).
+Outros endpoints: `GET /api/cities` (todas as cidades),
+`GET /api/cities/search?q=...` (busca por nome — usado pelo autocomplete do
+front) e `GET /api/health` (sonda de liveness: sempre 200 +
+`{"status": "ok"}`; a sonda de "API caída" do webapp aponta para ela).
+
+**Contrato de erro do `/api/search` (BE-7):** falhas — cidade não encontrada,
+data inválida, provedor inválido/desabilitado, erro interno — devolvem
+**HTTP 200 com corpo `{"error": "..."}`** (nunca 5xx). O webapp consome este
+contrato (checa a chave `error` na resposta); integrantes da API devem
+fazer o mesmo.
 CORS é restrito a `localhost`/`127.0.0.1` nas portas `3000` e `8000`
 (`allow_credentials=True`, methods/headers limitados ao que o front usa).
 
@@ -395,8 +409,9 @@ cd webapp && npm ci && npm run dev                  # terminal 2 (front em :3000
 ```
 
 O front fala com a API por `rewrites` do Next (`API_BASE_INTERNAL`, default
-`http://127.0.0.1:8000`); o fetch direto do navegador usa `NEXT_PUBLIC_API_BASE`
-(inlined no build, default o mesmo). Ambos configuráveis via `webapp/.env.example`.
+`http://127.0.0.1:8000`): o fetch do browser é relativo (`/api/*`) e o
+servidor do Next faz o proxy para o backend — sem CORS e sem variável
+`NEXT_PUBLIC_`. Configurável via `webapp/.env.example`.
 
 Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pages/privacidade.tsx)
 (a versão completa está em [`docs/privacy.md`](docs/privacy.md)).
@@ -405,7 +420,7 @@ Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pag
 
 ## Testes
 
-O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 18 testes e2e manuais**, em três níveis. A suíte rápida cresce com o repositório (~200 testes em 30/12/2026); as contagens exatas ficam no CI/`docs/ci.md`.
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser**, em três níveis. A suíte rápida cresce com o repositório (245 testes em 30/12/2026); as contagens exatas ficam no CI/`docs/ci.md`.
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 
@@ -437,18 +452,19 @@ e 3 buscas reais do `test_flixbus_scraper.py`. O restante cobre:
 uv run python tests/e2e_seed_cache.py                  # a) semeia data/scraper_cache.db (rotas/datas fixas, ida + pernas de volta)
 uv run uvicorn backend.main:app --port 8000 &          # b) API em :8000 (no CI, PID registrado em .e2e_backend.pid)
 cd webapp && npm ci && npm run build && npm run start -- -p 3000 &  # c) front em :3000 (.e2e_webapp.pid no CI)
-uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v   # d) suíte e2e (raiz do repositório)
+uv run pytest tests/test_e2e.py tests/test_e2e_browser.py tests/e2e_next16_flow_check.py -v   # d) suíte e2e (raiz do repositório)
+uv run python tests/e2e_next16_flow_check.py   # e) flow check Next 16 (P32 cancelamento, ida & volta P06, a11y)
 ```
 
 > No item (c), o `--` é obrigatório: sem ele o npm 11 consome o `-p` como
 > seu próprio `--prefix` e falha ("Invalid project directory"). No CI o
 > comando é `next start -H 127.0.0.1 -p 3000` (bind local-first, SEC-3).
 
-Os 2 arquivos de e2e (18 testes: 13 no `test_e2e.py`, pipeline hermético via
+Os 2 arquivos de e2e (19 testes: 14 no `test_e2e.py`, pipeline hermético via
 TestClient + 5 no `test_e2e_browser.py`, fluxo completo no browser). O
 `test_e2e_browser.py` é script-style e precisa da API em `:8000` e da webapp
 em `:3000` no ar; por isso só ele fica de fora da suíte rápida. O
-`test_e2e.py` (13 testes offline, ~3s) **entra** no gate de PR (jobs
+`test_e2e.py` (14 testes offline, ~3s) **entra** no gate de PR (jobs
 `fast`/`fast-windows`), porque o `safe_search` é mockado e não há rede.
 
 **Lint:** `ruff check src/ tests/` (config em `pyproject.toml`, `select = E,F,I,UP,B`). O
@@ -457,9 +473,12 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 > O job `e2e` diário é **offline/determinístico**: os resultados vêm de um
 > cache de scraper semeado (`tests/e2e_seed_cache.py`, rotas de ida **e**
 > volta — o fluxo ida & volta também fica offline) — nenhum scraper toca as
-> OTAs nem o pool de proxies. O job registra os PIDs dos dois servidores em
-> `.e2e_backend.pid`/`.e2e_webapp.pid` e o teardown (`if: always()`) mata
-> **somente** esses PIDs. Detalhes em `docs/ci.md`.
+> OTAs nem o pool de proxies. Além da suíte pytest (`test_e2e.py` +
+> `test_e2e_browser.py` + import do `e2e_next16_flow_check.py`), o job executa
+> o flow check Next 16 (`tests/e2e_next16_flow_check.py`, script-style: botão
+> "Cancelar busca" P32, ida & volta via DateGrid P06 e a11y). O job registra
+> os PIDs dos dois servidores em `.e2e_backend.pid`/`.e2e_webapp.pid` e o
+> teardown (`if: always()`) mata **somente** esses PIDs. Detalhes em `docs/ci.md`.
 
 ---
 
@@ -475,7 +494,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 | Cálculo de rotas | ✅ Concluído | Haversine + graph + hubs + **BBOX pré-filtrado** + desvio de rota |
 | **Anti-detecção** | ✅ Concluído | pool IP + identidades + rotação + ritmo + comportamento + captcha opcional |
 | **Operação do stealth** | ✅ Concluído | `doctor` (diagnóstico), `prewarm` (pool quente), `audit` (histórico JSONL) |
-| **CLI enxuta** | ✅ Concluído | modo interativo removido (Fase 3); `findbus` = só `doctor`/`prewarm` |
+| **CLI enxuta** | ✅ Concluído | modo interativo removido (Fase 3); `findbus` = `doctor`/`prewarm`/`wipe` |
 | **CI/CD** | ✅ Concluído | GitHub Actions: `fast` + `fast-windows` + `webapp` (PR) e `integration` + `e2e offline` (diário) |
 | Cache | ✅ Funcional | SQLite, TTL 6h, cache-first |
 | API REST / Frontend | ✅ Funcionais | FastAPI (`backend/`, extra `backend`) + Next.js 16 (`webapp/`), CORS restrito a localhost |

@@ -143,6 +143,8 @@ reproduce_*.py
 e2e_*.py
 # Script de seed do e2e offline do CI (roda no runner; versionado de propósito)
 !tests/e2e_seed_cache.py
+# Checagem de fluxo Next 16 (script-style) do job e2e diário — versionada de propósito
+!tests/e2e_next16_flow_check.py
 run_*.bat
 run_*.py
 scraper_debug*.py
@@ -204,8 +206,9 @@ webapp/out/
 # Build info incremental do TypeScript (gerado pelo tsc)
 webapp/tsconfig.tsbuildinfo
 
-# Backend scripts (temporary probes)
-backend/scripts/
+# backend/scripts: os 4 scripts de coleta/diagnóstico versionados ficam fora;
+# só os probes ad-hoc são ignorados (novos probes: prefixo probe_)
+backend/scripts/probe_*.py
 
 # Data files (runtime generated)
 data/*.db

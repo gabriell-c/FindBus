@@ -23,6 +23,8 @@ cada operadora.
 | Cache de preços/horários | `data/scraper_cache.db` (+ `*.db` em `data/`) | Resultados das operadoras, com TTL de 6h (`scraping.cache_ttl_hours`) |
 | Estado anti-detecção | `data/stealth_state/` | Pool de saídas IP (`pool.json`), identidades sintéticas de navegador (`identities/`), pares IP↔identidade, suspeitas e o log de rotações (`rotation_events.jsonl`) — **sem nenhum dado seu** |
 | Perfis de navegador | `data/browser_profile/` | Cookies das OTAs por fonte, para acelerar buscas repetidas |
+| Artefatos de debug | `data/*.html`, `data/*.log` | Dumps de página/log de depuração dos scrapers (gerados em sessões de desenvolvimento) |
+| Cache de coleta | `data/malhas_cache.json` | Cache das malhas IBGE usado pelos scripts one-shot de `backend/scripts/` (sem uso no fluxo normal da busca) |
 
 ### Por quê e para onde vai
 
@@ -51,17 +53,19 @@ são dados pessoais.
 findbus wipe          # pede confirmação; ou findbus wipe --yes
 ```
 
-O comando apaga `data/stealth_state/`, `data/browser_profile/` e os caches
-`*.db` em `data/` — **nada fica em nuvem, o esquecimento é imediato e
-local** (LGPD art. 18 — direitos de acesso e eliminação: acesso = ler os
-arquivos locais em `data/`; eliminação = `findbus wipe`).
+O comando apaga `data/stealth_state/`, `data/browser_profile/`, os caches
+`*.db` em `data/`, os artefatos de debug `data/*.html` e `data/*.log` e
+`data/malhas_cache.json` (cache de malhas IBGE dos scripts de coleta) —
+**nada fica em nuvem, o esquecimento é imediato e local** (LGPD art. 18 —
+direitos de acesso e eliminação: acesso = ler os arquivos locais em `data/`;
+eliminação = `findbus wipe`).
 
 Fallback manual, sem o comando:
 
 ```bash
-rm -rf data/stealth_state data/browser_profile data/*.db   # Linux/macOS
+rm -rf data/stealth_state data/browser_profile data/*.db data/*.html data/*.log data/malhas_cache.json   # Linux/macOS
 # Windows (PowerShell):
-Remove-Item -Recurse -Force data\stealth_state, data\browser_profile; Remove-Item -Force data\*.db
+Remove-Item -Recurse -Force data\stealth_state, data\browser_profile; Remove-Item -Force data\*.db, data\*.html, data\*.log, data\malhas_cache.json
 ```
 
 ---
@@ -80,6 +84,10 @@ Remove-Item -Recurse -Force data\stealth_state, data\browser_profile; Remove-Ite
 - **Perfis de navegador** (`data/browser_profile/`): cookies das OTAs, **sem
   expiração automática** — recomendar apagar a cada ~30 dias (ou ao trocar de
   máquina/fonte de coleta), por meio do `findbus wipe`.
+- **Artefatos de coleta/debug** (`data/*.html`, `data/*.log`,
+  `data/malhas_cache.json`): sem expiração técnica — varridos pelo
+  `findbus wipe` (o `malhas_cache.json` é consumido apenas pelos scripts
+  one-shot de `backend/scripts/`).
 - **O que é permanente (e por quê):**
   - `data/cidades_brazil.json` e `config/` — dados públicos versionados no
     repositório, sem dados pessoais: não há retenção a tratar.

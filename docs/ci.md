@@ -53,12 +53,12 @@ same ref are cancelled by newer pushes).
    and a browser). `test_e2e.py` **is** in the gate: it is the hermetic
    TestClient contract suite (safe_search monkeypatched, no network, ~2s),
    so regressions in the `/api/search` contract block PRs instead of
-   waiting for the nightly job (BE-5). The hermetic `test_e2e.py` (13
+   waiting for the nightly job (BE-5). The hermetic `test_e2e.py` (14
    contract tests, ~2s) is now part of the PR gate; the
    `integration`-marked tests (real network) and `test_e2e_browser.py`
    (needs servers + a browser) keep running in the nightly job instead.
    The fast suite stays seconds on a runner (the test count grows with
-   the repo — ~200 at the time of writing).
+   the repo — 245 at the time of writing).
 
 ### `webapp` (ubuntu-latest)
 
@@ -134,16 +134,31 @@ cache** (`data/scraper_cache.db`), not from the network:
    stops the runner's whole network from hitting the expensive,
    unauthenticated scraper rewrites), each with its PID registered in
    `.e2e_backend.pid` / `.e2e_webapp.pid` and a short curl health retry.
-3. `uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v` runs the
-   hermetic TestClient pipeline test plus the full browser flow.
-4. An `always()` teardown kills **only** the two registered PIDs.
+3. `uv run pytest tests/test_e2e.py tests/test_e2e_browser.py tests/e2e_next16_flow_check.py -v`
+   runs the hermetic TestClient pipeline test plus the full browser flow.
+   `tests/e2e_next16_flow_check.py` is versioned (exception
+   `!tests/e2e_next16_flow_check.py` in `.gitignore`, next to
+   `e2e_seed_cache.py`) and sits in the pytest list so its module-level
+   import is exercised at collection — but it is **script-style**
+   (a `main()` with verdicts, no `test_*` functions), so pytest collects 0
+   tests from it.
+4. `uv run python tests/e2e_next16_flow_check.py` runs the flow checks
+   themselves: (a) valid search produces results, (b) the "Cancelar busca"
+   button (P32) is visible during loading and the cancel leads to the
+   "Busca cancelada" state, (c) ida & volta (P06) via DateGrid with a
+   non-empty `return_routes` in the JSON, (d) a11y (combobox/aria-expanded,
+   labeled selects, `role=dialog` modal). Screenshots land in
+   `screenshots/` (gitignored; the runner is ephemeral).
+5. An `always()` teardown kills **only** the two registered PIDs.
 
 Job steps: check out → `astral-sh/setup-uv@v5` (Python 3.13, same pattern
 as the fast job) → `uv sync --locked --extra dev --extra backend` →
 Playwright
 Chromium (`install-deps` + `install`) → seed → backend → webapp
 (`npm ci` + `npm run build` + `next start -H 127.0.0.1 -p 3000`) → e2e
-suite → teardown.
+suite (pytest with `test_e2e.py`, `test_e2e_browser.py` and the
+`e2e_next16_flow_check.py` module import) → Next 16 flow check
+(`uv run python tests/e2e_next16_flow_check.py`) → teardown.
 
 ## Local equivalents
 
@@ -171,7 +186,8 @@ uv run python tests/e2e_seed_cache.py                      # a) deterministic se
 uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000 &  # b) API on :8000
 cd webapp && npm ci && npm run build && npm run start -- -p 3000 & # c) front on :3000
 uv run python -m playwright install chromium   # one-time (browser half)
-uv run pytest tests/test_e2e.py tests/test_e2e_browser.py -v  # d) suite (repo root)
+uv run pytest tests/test_e2e.py tests/test_e2e_browser.py tests/e2e_next16_flow_check.py -v  # d) suite (repo root)
+uv run python tests/e2e_next16_flow_check.py  # e) flow check Next 16 (P32/P06/a11y; exit 0 = ok)
 # The CI job registers the two server PIDs in `.e2e_backend.pid` /
 # `.e2e_webapp.pid` and an `always()` teardown kills only those PIDs.
 #
