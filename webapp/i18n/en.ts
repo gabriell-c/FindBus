@@ -29,8 +29,10 @@ export const en: Messages = {
   'search.roundTrip': 'Round trip',
   'search.origin': 'From',
   'search.destination': 'To',
-  'search.originPlaceholder': 'e.g. New York',
-  'search.destinationPlaceholder': 'e.g. Boston',
+  /* Cidades do dataset BR (5.555 municípios) — nomes próprios, sem tradução;
+     os exemplos espelham o pt (cidades fora do dataset não seriam achadas). */
+  'search.originPlaceholder': 'e.g. São Paulo',
+  'search.destinationPlaceholder': 'e.g. Curitiba',
   'search.swapAria': 'Swap origin and destination',
   'date.departure': 'Departure date',
   'date.return': 'Return date',
