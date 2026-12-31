@@ -23,6 +23,10 @@ class ScrapingConfig(BaseModel):
     # Prazo global da fase de fontes diretas no /api/search (BE-1): no
     # estouro, devolve o que já voltou + aviso — a busca não passa disso.
     search_deadline_seconds: int = 240
+    # TTL do cache de scrapers, em HORAS (unidade explícita no nome do campo;
+    # o yaml lê `cache_ttl_hours: 6` e não pode renomear sem quebrar a carga).
+    # O cache converte para segundos e grava a expiração como UTC-epoch (float
+    # unix, ver src/utc.py e src/cache/sqlite_cache.py) — independente de fuso.
     cache_ttl_hours: int
     browser_profile_dir: str = "data/browser_profile"
     human_delay_min_seconds: float = 3.0

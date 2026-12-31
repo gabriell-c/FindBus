@@ -45,6 +45,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from src import utc
 from src.cache.sqlite_cache import ScraperCache
 from src.config import settings
 from src.core.distance import CityRepository, filter_viable_hubs
@@ -195,13 +196,17 @@ def seed_e2e_cache(db_path: Path | None = None, travel_date: date | None = None)
 
     - ``db_path=None`` → o caminho padrão do módulo (``data/scraper_cache.db``,
       o mesmo que a API consulta).
-    - ``travel_date=None`` → data local de hoje; a data seguinte (amanhã)
-      também é semeada, para cobrir execução de CI que estoura a meia-noite.
+    - ``travel_date=None`` → data local de hoje (``src.utc.data_hoje_brt()``);
+      a data seguinte (amanhã) também é semeada, para cobrir execução de CI
+      que estoura a meia-noite.
 
     Zero rede, determinístico (dados e horários fixos; só timestamp e as
-    datas cobertas variam). Retorna ``(total_registros, db_path_efetivo)``.
+    datas cobertas variam). A expiração gravada pelo ``cache.set`` é
+    **UTC-epoch (float unix)** via ``ScraperCache`` (UT-2) — as datas de
+    busca continuam sendo datas de calendário local.
+    Retorna ``(total_registros, db_path_efetivo)``.
     """
-    base = travel_date or date.today()
+    base = travel_date or utc.data_hoje_brt()
     repo = CityRepository()
     keyer = ClickBusScraper()  # _cache_key é o mesmo em todos os scrapers (BaseScraper)
     cache = ScraperCache(settings.scraping.cache_ttl_hours, db_path=db_path)
