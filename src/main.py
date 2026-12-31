@@ -1,5 +1,6 @@
 import io
 import logging
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -12,13 +13,30 @@ INTERACTIVE_MODE_REMOVED_MESSAGE = (
     "Use a API em backend/main.py + webapp, ou os subcomandos do stealth:\n"
     "  findbus doctor   -> diagnostico do sistema anti-deteccao\n"
     "  findbus prewarm  -> pre-aquece o pool de saidas (com --force, refresh imediato)\n"
-    "  findbus wipe     -> apaga o estado local (data/stealth_state/, data/browser_profile/ e caches *.db)"
+    "  findbus wipe     -> apaga o estado local (data/stealth_state/, data/browser_profile/, "
+    "caches *.db, dumps *.html, logs *.log e malhas_cache.json)"
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # `findbus wipe` loga cada remoção (mesmo padrão de basicConfig do prewarm).
 WIPE_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+# FINDBUS_LOG_LEVEL: sobrepõe o nível do log do wipe (default INFO).
+# Ex.: FINDBUS_LOG_LEVEL=DEBUG findbus wipe. Valores inválidos caem p/ INFO.
+DEFAULT_WIPE_LOG_LEVEL = logging.INFO
+
+
+def _wipe_log_level() -> int:
+    raw = os.environ.get("FINDBUS_LOG_LEVEL", "").strip().upper()
+    if not raw:
+        return DEFAULT_WIPE_LOG_LEVEL
+    level = logging.getLevelNamesMapping().get(raw)
+    if level is None:
+        log.warning("FINDBUS_LOG_LEVEL=%r inválido; usando INFO", raw)
+        return DEFAULT_WIPE_LOG_LEVEL
+    return level
+
 
 # Respostas aceitas na confirmação interativa do wipe.
 _CONFIRMATION_ANSWERS = ("s", "sim", "y", "yes")
@@ -51,8 +69,9 @@ def _default_data_dir() -> Path:
 
 
 def wipe_targets(data_dir: Path) -> list[Path]:
-    """Caminhos que o `findbus wipe` remove: estado stealth, perfis de browser
-    e caches SQLite (``data/*.db``).
+    """Caminhos que o `findbus wipe` remove: estado stealth, perfis de browser,
+    caches SQLite (``data/*.db``), dumps de debug HTML (``data/*.html``),
+    logs (``data/*.log``) e a malha em cache (``data/malhas_cache.json``).
 
     Só caminhos existentes entram na lista; o que é versionado
     (``data/cidades_brazil.json``, ``config/``) fica fora por construção.
@@ -60,13 +79,16 @@ def wipe_targets(data_dir: Path) -> list[Path]:
     targets: list[Path] = [
         data_dir / "stealth_state",
         data_dir / "browser_profile",
+        data_dir / "malhas_cache.json",
     ]
-    targets.extend(sorted(data_dir.glob("*.db")))
+    for pattern in ("*.db", "*.html", "*.log"):
+        targets.extend(sorted(data_dir.glob(pattern)))
     return [t for t in targets if t.exists()]
 
 
 def wipe_data(data_dir: Path) -> list[Path]:
-    """Apaga o estado local gerado: stealth, perfis de browser e caches ``*.db``.
+    """Apaga o estado local gerado: stealth, perfis de browser, caches
+    ``*.db``, dumps ``*.html``, logs ``*.log`` e ``malhas_cache.json``.
 
     Canal de eliminação dos direitos do titular (LGPD art. 18) — seguro para
     rodar com ``data_dir`` inexistente ou vazio (retorna []). Devolve a lista
@@ -84,12 +106,20 @@ def wipe_data(data_dir: Path) -> list[Path]:
 
 
 def _confirm_wipe(targets: list[Path]) -> bool:
-    """Confirmação interativa: lista o que será apagado antes de tocar em algo."""
+    """Confirmação interativa: lista o que será apagado antes de tocar em algo.
+
+    Sem TTY / stdin fechado (CI, pipe vazio) o input() levanta EOFError —
+    trata como CANCELAMENTO (nunca assume 'sim' e apaga tudo sozinho).
+    """
     print("findbus wipe vai apagar (estado local; cidades_brazil.json e config/ são mantidos):")
     for target in targets:
         kind = "pasta" if target.is_dir() else "arquivo"
         print(f"  - {target.name} ({kind})")
-    answer = input("Confirma? [s/N] ").strip().lower()
+    try:
+        answer = input("Confirma? [s/N] ").strip().lower()
+    except EOFError:
+        log.warning("wipe: stdin fechado (sem TTY) — confirmando exige --yes")
+        return False
     return answer in _CONFIRMATION_ANSWERS
 
 
@@ -122,7 +152,12 @@ def cli_entrypoint() -> None:
         if not assume_yes and not _confirm_wipe(targets):
             print("Wipe cancelado: nada foi apagado.")
             return
-        logging.basicConfig(level=logging.INFO, format=WIPE_LOG_FORMAT)
+        # FINDBUS_LOG_LEVEL sobrepõe o nível (default INFO) — o setLevel no
+        # root (e não só basicConfig, que é no-op com handlers pré-existentes)
+        # garante que o valor da env seja efetivo em qualquer contexto.
+        level = _wipe_log_level()
+        logging.basicConfig(level=level, format=WIPE_LOG_FORMAT)
+        logging.getLogger().setLevel(level)
         removed = wipe_data(data_dir)
         print(f"Wipe: {len(removed)} item(ns) removido(s). O estado volta a ser gerado "
               "automaticamente nas próximas buscas (ou use 'findbus prewarm' para aquecer o pool).")

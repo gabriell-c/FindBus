@@ -467,14 +467,17 @@ def test_filter_viable_hubs_uses_config_min_population_for_hub(monkeypatch):
 
     baseline = [c.ibge_id for c in filter_viable_hubs(rp, curitiba, all_cities)]
     assert len(baseline) > 0
-    # O baseline carrega hubs com população real (80-150 mil) — abaixo de 1e9.
+    # O baseline carrega hubs com população real — abaixo de 1e9.
     assert any(c.population for c in filter_viable_hubs(rp, curitiba, all_cities))
+    # Nenhuma cidade do dataset tem population nula (CORE-P2: as 7 hubs que
+    # tinham a chave ausente foram preenchidas com Censo 2022) — o filtro
+    # alcança TODAS as cidades.
+    assert all(c.population for c in all_cities)
 
-    # População mínima absurda: nenhuma cidade com população real passa no filtro
-    # (só restariam cidades com population nula, que o filtro não alcança).
+    # População mínima absurda: nenhuma cidade passa (antes, as de population
+    # nula escapavam do filtro; hoje não há nenhuma).
     monkeypatch.setattr(settings.rules, "min_population_for_hub", 10**9)
-    for hub in filter_viable_hubs(rp, curitiba, all_cities):
-        assert hub.population is None or hub.population >= 10**9
+    assert filter_viable_hubs(rp, curitiba, all_cities) == []
 
 
 # ---------------------------------------------------------------------------

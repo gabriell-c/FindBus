@@ -88,12 +88,24 @@ def build_deonibus_url(origin: City, destination: City) -> str:
     return f"https://deonibus.com/passagens-de-onibus/{deonibus_slug(origin)}-todos-para-{deonibus_slug(destination)}-todos"
 
 
+# P6: fontes CONHECIDAS que não têm deep-link GET estável — a webapp faz
+# fallback para a home de busca da operadora. Tratadas à parte das fontes
+# desconhecidas: ambas caem em None, mas o warning muda ("sem URL de booking
+# (fallback p/ home)" vs. "fonte desconhecida").
+_KNOWN_SOURCES_WITHOUT_BOOKING_URL: frozenset[str] = frozenset(
+    {"queropassagem", "buson", "blablacar"}
+)
+
+
 def get_booking_url(source: str, origin: City, destination: City, travel_date: DateLike) -> str | None:
     """URL de booking por fonte.
 
-    Fonte desconhecida → None (com log.warning nomeando a source): quem chama
-    decide o fallback (ex.: a webapp leva à home de busca da operadora). Nunca
-    caímos silenciosamente em uma URL errada de outra operadora.
+    - fonte conhecida SEM deep-link (queropassagem/buson/blablacar) → None com
+      log.warning "sem URL de booking (fallback p/ home)" — nunca a mensagem
+      enganosa de "fonte desconhecida" (são conhecidas; só não têm URL
+      direta; quem chama cai na home da operadora);
+    - fonte desconhecida → None com log.warning nomeando a source.
+    Nunca caímos silenciosamente em uma URL errada de outra operadora.
     """
     source_lower = (source or "").lower()
     if "buser" in source_lower:
@@ -104,5 +116,12 @@ def get_booking_url(source: str, origin: City, destination: City, travel_date: D
         return build_flixbus_url(origin, destination, travel_date)
     if "deonibus" in source_lower:
         return build_deonibus_url(origin, destination)
+    # P6: fonte conhecida sem deep-link → None com o warning correto
+    if any(k in source_lower for k in _KNOWN_SOURCES_WITHOUT_BOOKING_URL):
+        log.warning(
+            "Fonte '%s' não tem URL de booking (deep-link GET) — "
+            "chamador deve fazer fallback p/ home da operadora.", source,
+        )
+        return None
     log.warning("Fonte desconhecida '%s' para URL de booking — retornando None.", source)
     return None

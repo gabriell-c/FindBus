@@ -9,18 +9,20 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = BASE_DIR / "config" / "default_settings.yaml"
 
 
-class AppConfig(BaseModel):
-    name: str
-    version: str
-    language: str
-    debug: bool
+# A seção `app.*` (name/version/language/debug) existia no yaml, mas nunca
+# teve consumidor no repo (chave morta) — removida. Se um dia for preciso,
+# recriar junto com o primeiro real leitor.
 
 
 class ScrapingConfig(BaseModel):
-    max_concurrent_requests: int
+    # Consumidos pelo safe_search do backend (timeout por tentativa / nº de
+    # retries) e pelo HTTP próprio de queropassagem. O default 45s no yaml
+    # reflete o comportamento de sempre do /api/search (não é 30: era drift).
     timeout_seconds: int
     retry_count: int
-    backoff_factor: float
+    # Prazo global da fase de fontes diretas no /api/search (BE-1): no
+    # estouro, devolve o que já voltou + aviso — a busca não passa disso.
+    search_deadline_seconds: int = 240
     cache_ttl_hours: int
     browser_profile_dir: str = "data/browser_profile"
     human_delay_min_seconds: float = 3.0
@@ -108,7 +110,6 @@ class SourcesConfig(BaseModel):
 
 
 class Settings(BaseSettings):
-    app: AppConfig
     scraping: ScrapingConfig
     rules: RulesConfig
     sources: SourcesConfig

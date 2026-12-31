@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 
 from src.core.models import City
@@ -59,3 +60,25 @@ def test_get_booking_url_unknown_source_returns_none():
     assert get_booking_url("xyz", origin, dest, datetime(2026, 10, 2)) is None
     assert get_booking_url("", origin, dest, datetime(2026, 10, 2)) is None
     assert get_booking_url(None, origin, dest, datetime(2026, 10, 2)) is None
+
+
+def test_get_booking_url_known_source_without_deeplink_returns_none(caplog):
+    """P6: queropassagem/buson/blablacar não têm deep-link GET — caem em None
+    com o warning 'não tem URL de booking (fallback p/ home)', NÃO a mensagem
+    enganosa de 'Fonte desconhecida' (são fontes conhecidas; o webapp faz
+    fallback para a home da operadora)."""
+    origin = _city("Ribeirão Preto", "SP")
+    dest = _city("São Paulo", "SP")
+    with caplog.at_level(logging.WARNING, logger="src.utils.booking_urls"):
+        for src in ("queropassagem", "buson", "blablacar"):
+            assert get_booking_url(src, origin, dest, datetime(2026, 10, 2)) is None
+        # todas as 3 fontes conhecidas sem deep-link caíram no caminho certo:
+        assert sum(
+            "não tem URL de booking" in r.getMessage()
+            for r in caplog.records if r.name == "src.utils.booking_urls"
+        ) == 3
+        # e NENHUMA foi tratada como 'desconhecida':
+        assert not any(
+            "Fonte desconhecida" in r.getMessage()
+            for r in caplog.records if r.name == "src.utils.booking_urls"
+        )
