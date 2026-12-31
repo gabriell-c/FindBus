@@ -10,6 +10,10 @@ const nextConfig = {
   async rewrites() {
     return [
       {
+        source: '/api/health',
+        destination: `${apiBase}/api/health`,
+      },
+      {
         source: '/api/cities/search',
         destination: `${apiBase}/api/cities/search`,
       },

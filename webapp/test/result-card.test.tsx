@@ -89,12 +89,15 @@ describe('ResultCard — formatação BRL', () => {
       direct_reference_price: 200.4,
     };
     render(<ResultCard trip={trip} />);
-    // O badge usa toFixed(2) sem virgula decimal (comportamento atual do
-    // componente; o preço principal usa BRL com virgula — registrar no docs
-    // se a equipe quiser alinhar).
-    expect(screen.getByText('Economia de R$ 40.50')).toBeInTheDocument();
+    // W-6 — badge de economia com vírgula decimal pt-BR (mesmo pattern do
+    // preço principal: toFixed(2).replace('.', ',')).
+    expect(screen.getByText('Economia de R$ 40,50')).toBeInTheDocument();
     expect(screen.getByText('20%')).toBeInTheDocument();
     expect(screen.getByText('R$ 200,40')).toBeInTheDocument();
+
+    // O resumo de preço do modal segue o mesmo formato (W-6, linha ~344).
+    fireEvent.click(screen.getByRole('button', { name: /Ver Detalhes e Timeline/ }));
+    expect(screen.getByText('Economize R$ 40,50 (20%)')).toBeInTheDocument();
   });
 
   it('classifica a rota como DIRETO quando tem uma perna', () => {
@@ -111,6 +114,11 @@ describe('ResultCard — rota com 2 pernas + aviso de escala', () => {
     expect(screen.getByText(/Via Limeira \(60m escala\)/)).toBeInTheDocument();
     expect(screen.getByText(/1º Trecho \(R\$ 90\)/)).toBeInTheDocument();
     expect(screen.getByText(/2º Trecho \(R\$ 150\)/)).toBeInTheDocument();
+
+    // W-6 — preços das pernas no modal com vírgula decimal pt-BR.
+    fireEvent.click(screen.getByRole('button', { name: /Ver Detalhes e Timeline/ }));
+    expect(screen.getByText('R$ 90,00')).toBeInTheDocument();
+    expect(screen.getByText('R$ 150,00')).toBeInTheDocument();
   });
 
   it('avisa "Conexão Curta" no modal quando a escala tem menos de 45min', () => {

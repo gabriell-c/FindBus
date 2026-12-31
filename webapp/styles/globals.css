@@ -161,6 +161,24 @@ button, select { font-family: inherit; }
 /* Q16b — placeholders por token de tema (inputs do CityInput/DateGrid). */
 input::placeholder { color: var(--muted); opacity: 0.7; }
 input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; }
+
+/* W-2 — ícones do toggle de tema guiados por [data-theme]: o boot script
+   do _document.tsx já resolveu o tema antes da 1ª pintura, então a
+   visibilidade do ícone correto é CSS-pura (sem flash de tema errado para
+   usuário dark) e o estado React `theme` não estiliza mais nenhum markup
+   (SSR ≡ hidratação ⇒ sem mismatch). */
+.theme-icon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--gold);
+  transition: opacity .5s ease, transform .5s ease;
+}
+.theme-icon-moon { opacity: 1; transform: rotate(0deg) scale(1); }
+.theme-icon-sun { opacity: 0; transform: rotate(90deg) scale(.6); }
+[data-theme="dark"] .theme-icon-moon { opacity: 0; transform: rotate(-90deg) scale(.6); }
+[data-theme="dark"] .theme-icon-sun { opacity: 1; transform: rotate(0deg) scale(1); }
 *:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px var(--gold-bg);

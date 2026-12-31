@@ -145,7 +145,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
         <div className="absolute -top-2 -right-2 z-10">
           <div className="flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-emerald-500 to-teal-500 text-white rounded-full shadow-lg text-xs font-bold">
             <Leaf />
-            <span>Economia de R$ {savings.toFixed(2)}</span>
+            <span>Economia de R$ {savings.toFixed(2).replace('.', ',')}</span>
             <span className="bg-white/20 px-1.5 py-0.5 rounded text-[10px]">
               {savingsPercent.toFixed(0)}%
             </span>
@@ -157,10 +157,13 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
       <div className="flex items-start justify-between mb-4">
         <div className="flex-1">
           <div className="flex items-center gap-2 mb-2">
+            {/* W-4 — chips por borda+texto tema-agnóstico (mesma abordagem
+                de CityInput.getMethodColor), em vez de bg-*-100 fixos que
+                viravam blocos pastel claros no dark. */}
             <span className={`px-3 py-1 rounded-full text-xs font-bold ${
               isDirect
-                ? 'bg-emerald-100 text-emerald-700 border border-emerald-200'
-                : 'bg-purple-100 text-purple-700 border border-purple-200'
+                ? 'border border-emerald-500/40 text-emerald-600'
+                : 'border border-purple-500/40 text-purple-600'
             }`}>
               {isDirect
                 ? 'DIRETO'
@@ -173,7 +176,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
             )}
             {trip.also_providers && trip.also_providers.length > 0 && (
               <span
-                className="px-2 py-1 bg-amber-100 text-amber-800 rounded-full text-[10px] font-semibold"
+                className="px-2 py-1 border border-amber-500/40 text-amber-600 rounded-full text-[10px] font-semibold"
                 title={`Também disponível em: ${trip.also_providers.join(', ')}`}
               >
                 Também em: {trip.also_providers.join(', ')}
@@ -269,7 +272,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                 <div className="w-4 h-4 rounded-full bg-purple-600 ring-4 ring-[var(--surface-2)] shadow-xs flex items-center justify-center">
                   <div className="w-1.5 h-1.5 bg-white rounded-full"></div>
                 </div>
-                <span className="text-[10px] text-purple-700 font-extrabold mt-1 bg-purple-100 px-1.5 py-0.5 rounded">
+                <span className="text-[10px] text-purple-600 font-extrabold mt-1 border border-purple-500/40 px-1.5 py-0.5 rounded">
                   {trip.connection?.hub_city}
                 </span>
               </div>
@@ -338,7 +341,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               {savings > 0 && (
                 <span className="flex items-center gap-1 px-3 py-1 bg-emerald-500 text-white rounded-full text-xs font-bold">
                   <Leaf />
-                  Economize R$ {savings.toFixed(2)} ({savingsPercent.toFixed(0)}%)
+                  Economize R$ {savings.toFixed(2).replace('.', ',')} ({savingsPercent.toFixed(0)}%)
                 </span>
               )}
             </div>
@@ -385,7 +388,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                   Passo a Passo da Viagem ({legs.length} Trechos)
                 </span>
                 {legs.length > 1 && (
-                  <span className="text-xs text-purple-600 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
+                  <span className="text-xs text-purple-600 px-2 py-0.5 rounded-full border border-purple-500/40">
                     Rota com Escala em {trip.connection?.hub_city}
                   </span>
                 )}
@@ -404,7 +407,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                         </span>
                       </div>
                       <span className="text-emerald-600 font-extrabold text-base">
-                        R$ {leg.price_brl?.toFixed(2)}
+                        R$ {leg.price_brl?.toFixed(2).replace('.', ',')}
                       </span>
                     </div>
 
@@ -443,24 +446,24 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                     {/* Layover Alert between legs */}
                     {i < legs.length - 1 && trip.connection && (
                       <div className="mt-4 pt-3 border-t border-[var(--line)]">
-                        <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-xs text-purple-900">
+                        <div className="p-3 bg-[var(--surface-2)] rounded-xl border border-purple-500/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs text-[var(--ink)]">
                             <span className="text-base">🕒</span>
                             <div>
                               <p className="font-bold">
                                 Escala no Terminal de {trip.connection.hub_city}
                               </p>
-                              <p className="text-purple-700">
+                              <p className="text-purple-600">
                                 Tempo de espera: <strong>{trip.connection.waiting_minutes?.toFixed(0)} minutos</strong>
                               </p>
                             </div>
                           </div>
                           {(trip.connection.waiting_minutes ?? 0) < 45 ? (
-                            <span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-2.5 py-1 rounded-full">
+                            <span className="text-[11px] font-bold text-amber-600 border border-amber-500/40 px-2.5 py-1 rounded-full">
                               ⚠️ Conexão Curta
                             </span>
                           ) : (
-                            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">
+                            <span className="text-[11px] font-bold text-emerald-600 border border-emerald-500/40 px-2.5 py-1 rounded-full">
                               ✅ Tempo Seguro
                             </span>
                           )}
@@ -475,9 +478,9 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
 
           {/* Stops */}
           {trip.stops && trip.stops.length > 0 && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
-              <p className="text-xs text-amber-700 font-medium mb-1">Paradas intermediárias</p>
-              <p className="text-xs text-amber-600">{trip.stops.join(', ')}</p>
+            <div className="bg-[var(--surface-2)] border border-amber-500/40 rounded-lg p-3">
+              <p className="text-xs text-amber-600 font-medium mb-1">Paradas intermediárias</p>
+              <p className="text-xs text-[var(--ink-3)]">{trip.stops.join(', ')}</p>
             </div>
           )}
 

@@ -2,7 +2,8 @@
  * Estados da página (grupo 1 do plano de teste do front, FE-1):
  * loading/skeleton, vazio, erro e cancelado — tudo com fetch mockado.
  * Renderiza a página real (pages/index.tsx) e mocka o `fetch` global para
- * `/api/search` (busca) e `/api/cities/search` (autocomplete do CityInput).
+ * `/api/search` (busca), `/api/cities/search` (autocomplete do CityInput)
+ * e `/api/health` (sonda de saúde da badge — W-1: antes era /api/cities).
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -42,9 +43,9 @@ function installFetch(handler: SearchHandler) {
       // Autocomplete do CityInput (debounce): sem sugestões.
       return Promise.resolve(jsonResponse([]));
     }
-    if (url.includes('/api/cities')) {
-      // Sonda de saúde da API (GET /api/cities, Q18 da página): "online".
-      return Promise.resolve(jsonResponse([{ name: 'São Paulo', state: 'SP' }]));
+    if (url.includes('/api/health')) {
+      // Sonda de saúde da API (GET /api/health, Q18/W-1 da página): 200 ok.
+      return Promise.resolve(jsonResponse({ status: 'ok' }));
     }
     return handler(init);
   });
@@ -66,6 +67,19 @@ afterEach(() => {
 });
 
 describe('Estados da página de busca', () => {
+  it('sonda a saúde da API em /api/health (W-1) e marca o badge "online" — sem baixar /api/cities', async () => {
+    const empty: SearchResponse = {
+      routes: [], total: 0, return_routes: [], return_total: 0,
+    };
+    const fn = installFetch(() => jsonResponse(empty));
+    render(<Home />);
+
+    expect(await screen.findByText('Sistema online')).toBeInTheDocument();
+    const urls = fn.mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.includes('/api/health'))).toBe(true);
+    expect(urls.some((u) => u.includes('/api/cities'))).toBe(false);
+  });
+
   it('mostra skeleton/cancelamento durante a busca (loading)', async () => {
     installFetch(() => pendingUntilAbort());
     render(<Home />);

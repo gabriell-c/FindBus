@@ -232,8 +232,10 @@ export default function Home() {
   const [companyFilter, setCompanyFilter] = useState('');
   const [hasSearched, setHasSearched] = useState(false);
   const resultsRef = useRef<HTMLDivElement>(null);
-  /* Q18 — a badge 'Sistema online' era decorativa: agora sonda a API
-     (GET /api/cities via rewrite) e mostra 'indisponível' quando não alcança. */
+  /* Q18/W-1 — a badge 'Sistema online' era decorativa: agora sonda a API
+     (GET /api/health via rewrite — payload mínimo) e mostra 'indisponível'
+     quando não alcança. Antes era /api/cities: ~515KB por load só para
+     checar res.ok. */
   const [apiHealth, setApiHealth] = useState<ApiHealth>('checking');
 
   useEffect(() => {
@@ -247,8 +249,11 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    /* W-1 — sonda de saúde leve: GET /api/health → 200 {"status":"ok"}; só
+       lê res.ok, não importa o payload (o endpoint não tem outro
+       consumidor no front). */
     let disposed = false;
-    fetch('/api/cities')
+    fetch('/api/health')
       .then((res) => { if (!disposed) setApiHealth(res.ok ? 'online' : 'offline'); })
       .catch(() => { if (!disposed) setApiHealth('offline'); });
     return () => { disposed = true; };
@@ -470,7 +475,7 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-2.5">
-            {/* Q18 — a badge agora reflete o estado real da API (GET /api/cities). */}
+            {/* Q18/W-1 — a badge agora reflete o estado real da API (GET /api/health). */}
             <div className="hidden sm:flex items-center gap-2.5 px-4 py-2 rounded-full"
               style={{ background: 'var(--surface)', border: '1px solid var(--line)', backdropFilter: 'blur(12px)' }}>
               <span className="relative flex w-2 h-2">
@@ -489,15 +494,18 @@ export default function Home() {
             <button
               onClick={toggleTheme}
               aria-label="Alternar tema"
-              className="relative w-11 h-11 rounded-full grid place-items-center overflow-hidden transition-colors duration-300 hover:scale-105 active:scale-95"
+              className="theme-toggle relative w-11 h-11 rounded-full grid place-items-center overflow-hidden transition-colors duration-300 hover:scale-105 active:scale-95"
               style={{ background: 'var(--surface)', border: '1px solid var(--line)' }}
             >
-              <div className="absolute inset-0 grid place-items-center transition-all duration-500"
-                style={{ opacity: theme === 'light' ? 1 : 0, transform: theme === 'light' ? 'rotate(0) scale(1)' : 'rotate(-90deg) scale(.6)', color: 'var(--gold)' }}>
+              {/* W-2 — visibilidade/rotação dos ícones guiadas por [data-theme]
+                  no globals.css (o boot script do _document já resolveu o tema
+                  antes da 1ª pintura). Sem estilo inline derivado do state
+                  `theme` ⇒ SSR e hidratação renderizam idêntico (sem warning)
+                  e não há flash de ícone errado para usuário dark. */}
+              <div className="theme-icon theme-icon-moon" aria-hidden>
                 <Moon s={18} />
               </div>
-              <div className="absolute inset-0 grid place-items-center transition-all duration-500"
-                style={{ opacity: theme === 'dark' ? 1 : 0, transform: theme === 'dark' ? 'rotate(0) scale(1)' : 'rotate(90deg) scale(.6)', color: 'var(--gold)' }}>
+              <div className="theme-icon theme-icon-sun" aria-hidden>
                 <Sun s={18} />
               </div>
             </button>
