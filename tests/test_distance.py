@@ -515,5 +515,44 @@ def test_city_repository_corrupted_hubs_file_raises(monkeypatch, tmp_path):
         CityRepository()
 
 
+# ---------------------------------------------------------------------------
+# DS-1: sanidade dos códigos IBGE no dataset
+#
+# "São Sebastião" SP estava registrada com o código 3551603, que é
+# oficialmente Serra Negra SP. Código oficial de São Sebastião SP = 3550704
+# (verificado na API IBGE v1: /localidades/municipios/3550704 e /3551603).
+# População ajustada para 81.595 — Censo 2022, fonte: pt.wikipedia,
+# "Lista de municípios de São Paulo por população (2022)" (linha 92º,
+# 81.595) e infobox da página São Sebastião (Censo 2022/IBGE).
+# ---------------------------------------------------------------------------
+
+def test_ds1_sao_sebastiao_sp_uses_official_ibge_code_3550704():
+    repo = CityRepository()
+    sao_sebastiao = [c for c in repo.cities if c.name == "São Sebastião" and c.state == "SP"]
+    assert len(sao_sebastiao) == 1
+    assert sao_sebastiao[0].ibge_id == "3550704"
+    assert sao_sebastiao[0].population == 81595  # Censo 2022 (pt-wiki/IBGE)
+    # 3551603 é Serra Negra SP; como não há entrada "Serra Negra" no dataset,
+    # o código não pode permanecer vinculado a outra cidade.
+    assert "3551603" not in {c.ibge_id for c in repo.cities}
+
+
+def test_ds1_dataset_has_no_duplicate_name_state_pairs():
+    seen: set[tuple[str, str]] = set()
+    duplicates: set[tuple[str, str]] = set()
+    for city in CityRepository().cities:
+        key = (_normalize_string(city.name), city.state.upper())
+        if key in seen:
+            duplicates.add(key)
+        seen.add(key)
+    assert not duplicates, f"Cidades duplicadas (nome, UF): {sorted(duplicates)}"
+
+
+def test_ds1_dataset_has_no_null_populations():
+    """Guarda da onda anterior: toda cidade do dataset tem population preenchida."""
+    nulls = [c.ibge_id for c in CityRepository().cities if c.population is None]
+    assert not nulls, f"Cidades com population nula: {nulls}"
+
+
 if __name__ == "__main__":
     unittest.main()
