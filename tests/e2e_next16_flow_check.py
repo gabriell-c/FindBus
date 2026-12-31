@@ -5,10 +5,18 @@ Complementa ``tests/test_e2e_browser.py`` com as ressalvas da onda do Next 16:
 * (a) busca válida pela UI produz resultados;
 * (b) o botão "Cancelar busca" (P32) é visível durante o loading e o
   cancelamento leva ao estado "Busca cancelada" — a lentidão é forçada no
-  browser (throttle de rede via CDP), com o backend real intacto;
-* (c) ida & volta (P06) via DateGrid: a seção "Volta" aparece no DOM e o
-  JSON do ``/api/search`` traz ``return_routes`` não vazia (cache seedeado,
-  100% offline — ver ``tests/e2e_seed_cache.py``);
+  browser (throttle de rede via CDP), com o backend real intacto. A busca
+  sai pelo fallback POST (``EventSource`` desligado na página): o stream
+  SSE não herda o throttle CDP no Chromium, e o contrato de cancelamento
+  do P32 é o mesmo nos dois transportes;
+* (c) ida & volta (P06): a seção "Volta" aparece no DOM e o JSON do
+  ``/api/search`` traz ``return_routes`` não vazia (cache seedeado,
+  100% offline — ver ``tests/e2e_seed_cache.py``). A validação do JSON é
+  por chamada DIRETA à API (urllib, sem dependência do transporte do
+  browser): o webapp consome a busca por SSE (GET /api/search/stream,
+  P5/ST-2) e o POST só é fallback — capturar a resposta do POST na UI
+  deixaria de cobrir o caminho real. O contrato asserido (return_total
+  coerente com return_routes) é o MESMO do payload final `done`;
 * (d) a11y: input de cidade com ``role=combobox`` + ``aria-expanded``
   (fechado e aberto), selects com ``aria-label``, Modal com ``role=dialog``.
 
@@ -33,6 +41,7 @@ from playwright.sync_api import sync_playwright
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
+API_URL = os.environ.get("API_URL", "http://127.0.0.1:8000")
 SCREENSHOTS_DIR = PROJECT_ROOT / "screenshots"
 SCREENSHOTS_DIR.mkdir(exist_ok=True)
 
@@ -182,6 +191,19 @@ def wait_for_cancel_button(page, timeout_s=40) -> bool:
     return False
 
 
+def _set_throttle(cdp, on: bool) -> None:
+    """Throttle 50 kbit/s (janela de loading) ou -1 (sem limite)."""
+    cdp.send(
+        "Network.emulateNetworkConditions",
+        {
+            "offline": False,
+            "latency": 0,
+            "downloadThroughput": _THROTTLE_KBIT if on else -1,
+            "uploadThroughput": _THROTTLE_KBIT if on else -1,
+        },
+    )
+
+
 def scenario_b_cancel(context) -> None:
     print("\n[b] 'Cancelar busca' visível durante o loading (P32)")
     page = new_page(context)
@@ -189,47 +211,43 @@ def scenario_b_cancel(context) -> None:
 
     cdp = context.new_cdp_session(page)
     cdp.send("Network.enable")
-    cdp.send(
-        "Network.emulateNetworkConditions",
-        {
-            "offline": False,
-            "latency": 0,
-            "downloadThroughput": _THROTTLE_KBIT,
-            "uploadThroughput": _THROTTLE_KBIT,
-        },
-    )
+    _set_throttle(cdp, True)
+    # P5/INTEG: força o caminho POST (fallback do P32) para esta página: o
+    # stream SSE (EventSource) pode não herdar o throttle CDP no Chromium,
+    # e o 'done' de cache-hit chegaria antes da janela de loading fechar.
+    # Com EventSource ausente, openStream() cai no POST — throttled de
+    # forma determinística (o fallback é contrato do P5: sem regressão).
+    page.evaluate("window.EventSource = undefined")
+    page.add_init_script("window.EventSource = undefined;")  # cobre o reload da tent. 2
     canceled_state = False
     for attempt in (1, 2):
         click_search(page)
         visible = wait_for_cancel_button(page)
         check(f"botão 'Cancelar busca' visível durante o loading (tent. {attempt})", visible)
         if visible:
-            shot(page, "e2e_next16_b_cancel_button")
             try:
-                page.locator('button:has-text("Cancelar busca")').first.click(timeout=8000)
+                # O clique vem ANTES de qualquer screenshot: a full-page shot
+                # gasta a janela de loading remanescente sob o throttle e o
+                # botão sumia do DOM antes do click (corrida P5, 2026-12-31).
+                page.locator('button:has-text("Cancelar busca")').first.click(timeout=15000)
                 # estado de cancelado só é visível sem resultados na tela (página limpa)
                 page.locator('text=Busca cancelada').first.wait_for(timeout=20000)
                 canceled_state = True
+                shot(page, "e2e_next16_b_cancel_button")
                 break
             except Exception as exc:
                 print(f"  [WARN] o clique perdeu a janela de loading; refaz de estado limpo: {exc}")
-        # estado limpo: a tela de 'Busca cancelada' exige results vazios
+        # estado limpo: a tela de 'Busca cancelada' exige results vazios.
+        # O reload roda SEM throttle (50 kbit/s levaria minutos); depois o
+        # throttle volta para a busca da tentativa 2 reabrir a janela.
+        _set_throttle(cdp, False)
         page.goto(FRONTEND_URL, wait_until="domcontentloaded")
         wait_stable(page)
         fill_cities(page, "São Paulo", "Curitiba")
+        _set_throttle(cdp, True)
     check("cancelamento leva ao estado 'Busca cancelada'", canceled_state)
     shot(page, "e2e_next16_b2_canceled")
-    # throughput -1 = sem limite (o método clearNetworkEmulation foi removido
-    # do CDP recente; reenviar as condições com valores negativos desliga)
-    cdp.send(
-        "Network.emulateNetworkConditions",
-        {
-            "offline": False,
-            "latency": 0,
-            "downloadThroughput": -1,
-            "uploadThroughput": -1,
-        },
-    )
+    _set_throttle(cdp, False)
     cdp.detach()
     page.close()
 
@@ -246,18 +264,6 @@ def scenario_c_return_flow(context) -> None:
     return_grid.click()
     page.locator('button:has-text("Amanhã")').first.click()  # return_date = amanhã (seedeado)
 
-    captured: dict[str, object] = {}
-
-    def on_response(resp):
-        if resp.request.method == "POST" and "/api/search" in resp.url:
-            try:
-                body = resp.json()
-                captured["return_routes"] = body.get("return_routes", [])
-                captured["return_total"] = body.get("return_total")
-            except Exception as exc:
-                print(f"  [WARN] falha ao ler o JSON da resposta: {exc}")
-
-    page.on("response", on_response)
     click_search(page)
     found = wait_results(page)
     check("busca ida & volta produz resultados de ida", found)
@@ -273,8 +279,39 @@ def scenario_c_return_flow(context) -> None:
             m.group(0) if m else text[:120].replace("\n", " "),
         )
 
-    return_routes = captured.get("return_routes", [])
-    return_total = captured.get("return_total")
+    # Contrato do JSON /api/search por chamada DIRETA (urllib, stdlib): a UI
+    # consome a busca por SSE (GET /api/search/stream, P5/ST-2) e o POST só é
+    # fallback — capturar a resposta do POST no browser deixaria de cobrir o
+    # caminho real (o capture antigo ficava vazio: return_total=None). O
+    # payload final `done` do stream é IDÊNTICO ao corpo deste POST (mesmo
+    # _build_search_response no backend), então o contrato asserido é o mesmo.
+    import json
+    import urllib.request
+    from datetime import date, timedelta
+
+    today = date.today()
+    payload = {
+        "origin": "São Paulo",
+        "destination": "Curitiba",
+        "date": today.isoformat(),
+        # a UI escolheu "Amanhã" no DateGrid (mesma data local)
+        "return_date": (today + timedelta(days=1)).isoformat(),
+    }
+    req = urllib.request.Request(
+        f"{API_URL}/api/search?page=1&pageSize=20&sort=price",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            api_body = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"  [WARN] falha na chamada direta à API ({API_URL}): {exc}")
+        api_body = {}
+
+    return_routes = api_body.get("return_routes", [])
+    return_total = api_body.get("return_total")
     check(
         "JSON /api/search: return_total == len(return_routes) > 0",
         isinstance(return_total, int) and return_total == len(return_routes) and return_total > 0,

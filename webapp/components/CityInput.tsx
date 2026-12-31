@@ -6,6 +6,16 @@
 import { useState, useRef, useEffect, useCallback, useMemo, useId } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useI18n } from '../i18n';
+import type { MessageKey } from '../i18n/pt';
+
+/* P5/PD-2 — rótulos de método de correspondência (chave estática por
+   método; o default volta para string vazia como antes). */
+const METHOD_KEYS: Record<string, MessageKey> = {
+  substring: 'cities.method.substring',
+  alias: 'cities.method.alias',
+  fuzzy: 'cities.method.fuzzy',
+};
 
 interface CitySuggestion {
   name: string;
@@ -41,6 +51,7 @@ export function CityInput({
   icon,
   debounceMs = 200,
 }: CityInputProps) {
+  const { t } = useI18n();
   const [suggestions, setSuggestions] = useState<CitySuggestion[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
@@ -148,16 +159,8 @@ export function CityInput({
   );
 
   const getMethodLabel = (method: string) => {
-    switch (method) {
-      case 'substring':
-        return 'Correspondência exata';
-      case 'alias':
-        return 'Correspondência de sinônimo';
-      case 'fuzzy':
-        return 'Correspondência aproximada';
-      default:
-        return '';
-    }
+    const key = METHOD_KEYS[method];
+    return key ? t(key) : '';
   };
 
   /* Q16b — chips por cor de borda/texto (tema-agnóstico em vez de
@@ -261,7 +264,7 @@ export function CityInput({
               </ul>
             ) : (
               <div className="px-4 py-3 text-sm" style={{ color: 'var(--muted)' }}>
-                Nenhuma cidade encontrada, tente outra ortografia
+                {t('cities.notfound')}
               </div>
             )}
           </div>

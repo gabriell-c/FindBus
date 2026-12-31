@@ -1,5 +1,6 @@
 import { Poppins } from 'next/font/google';
 import type { AppProps } from 'next/app';
+import { I18nProvider } from '../i18n';
 import '../styles/globals.css';
 
 // Poppins (substitui a injeção de <link> via JS no index.tsx).
@@ -16,9 +17,14 @@ const poppins = Poppins({
 });
 
 export default function MyApp({ Component, pageProps }: AppProps) {
+  /* P5/PD-2 — provider de i18n (pt/en, localStorage 'findbus.lang', default
+     pt-BR). SSR inicializa em 'pt' de ambos os lados; effect pós-mount aplica
+     o idioma salvo (mesmo padrão Q14/FE-2 da casa — sem mismatch). */
   return (
-    <div className={poppins.className}>
-      <Component {...pageProps} />
-    </div>
+    <I18nProvider>
+      <div className={poppins.className}>
+        <Component {...pageProps} />
+      </div>
+    </I18nProvider>
   );
 }

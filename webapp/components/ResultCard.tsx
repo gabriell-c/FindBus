@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Modal } from './Modal';
+import { useI18n } from '../i18n';
 import type { Trip } from '../types/trip';
 
 // Modern UI/UX icons
@@ -101,6 +102,7 @@ const bookingUrlFor = (source?: string, existing?: string): string => {
 
 
 export const ResultCard = ({ trip }: { trip: Trip }) => {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
 
   // Keyboard navigation - ESC to close modal
@@ -145,7 +147,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
         <div className="absolute -top-2 -right-2 z-10">
           <div className="flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-emerald-500 to-teal-500 text-white rounded-full shadow-lg text-xs font-bold">
             <Leaf />
-            <span>Economia de R$ {savings.toFixed(2).replace('.', ',')}</span>
+            <span>{t('card.save', { value: savings.toFixed(2).replace('.', ',') })}</span>
             <span className="bg-white/20 px-1.5 py-0.5 rounded text-[10px]">
               {savingsPercent.toFixed(0)}%
             </span>
@@ -166,8 +168,8 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                 : 'border border-purple-500/40 text-purple-600'
             }`}>
               {isDirect
-                ? 'DIRETO'
-                : `CONEXÃO VIA ${(trip.connection?.hub_city || legs?.[0]?.destination || 'ESCALA').toUpperCase()}`}
+                ? t('card.direct')
+                : t('card.connection', { hub: (trip.connection?.hub_city || legs?.[0]?.destination || 'ESCALA').toUpperCase() })}
             </span>
             {trip.source && (
               <span className="px-2 py-1 bg-[var(--surface-2)] text-[var(--ink-3)] rounded-full text-[10px] font-medium">
@@ -179,12 +181,12 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                 className="px-2 py-1 border border-amber-500/40 text-amber-600 rounded-full text-[10px] font-semibold"
                 title={`Também disponível em: ${trip.also_providers.join(', ')}`}
               >
-                Também em: {trip.also_providers.join(', ')}
+                {t('card.alsoIn')} {trip.also_providers.join(', ')}
               </span>
             )}
             {trip.is_best_price && (
               <span className="ml-1 px-2 py-1 bg-emerald-500 text-white rounded-full text-[10px] font-black">
-                Melhor Preço
+                {t('card.bestPrice')}
               </span>
             )}
           </div>
@@ -199,7 +201,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           <div className="flex items-baseline gap-1 justify-end">
             {trip.is_best_price && (
               <span className="mr-2 px-2 py-0.5 bg-emerald-500 text-white rounded-full text-[10px] font-black animate-pulse">
-                Melhor Preço
+                {t('card.bestPrice')}
               </span>
             )}
             <span className="text-xs text-[var(--muted)]">R$</span>
@@ -236,10 +238,13 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
             {isDirect ? (
               // "Direta" = uma perna, sem baldeação. Não é "sem paradas":
               // ônibus direto faz paradas (restroom, troca de tripulação, etc.).
-              <span className="text-[11px] text-emerald-600 font-bold tracking-tight">Rota direta</span>
+              <span className="text-[11px] text-emerald-600 font-bold tracking-tight">{t('card.routeDirect')}</span>
             ) : (
               <span className="text-[11px] text-purple-600 font-bold tracking-tight">
-                Via {trip.connection?.hub_city} ({trip.connection?.waiting_minutes?.toFixed(0)}m escala)
+                {t('card.via', {
+                  hub: trip.connection?.hub_city ?? '',
+                  mins: trip.connection?.waiting_minutes?.toFixed(0) ?? '0',
+                })}
               </span>
             )}
           </div>
@@ -264,7 +269,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               {/* Node 1: Origin */}
               <div className="relative z-10 flex flex-col items-center">
                 <div className="w-3.5 h-3.5 rounded-full bg-emerald-500 ring-4 ring-[var(--surface-2)] shadow-xs"></div>
-                <span className="text-[10px] text-[var(--muted)] font-bold mt-1">1ª Perna</span>
+                <span className="text-[10px] text-[var(--muted)] font-bold mt-1">{t('card.firstLeg')}</span>
               </div>
 
               {/* Node 2: Connection Hub */}
@@ -280,7 +285,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               {/* Node 3: Destination */}
               <div className="relative z-10 flex flex-col items-center">
                 <div className="w-3.5 h-3.5 rounded-full bg-indigo-600 ring-4 ring-[var(--surface-2)] shadow-xs"></div>
-                <span className="text-[10px] text-[var(--muted)] font-bold mt-1">Chegada</span>
+                <span className="text-[10px] text-[var(--muted)] font-bold mt-1">{t('card.arrival')}</span>
               </div>
             </div>
           </div>
@@ -292,14 +297,14 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
          não vende; a compra acontece no site da operadora. */}
       <p className="text-[11px] flex items-center gap-1.5 mb-3" style={{ color: 'var(--muted)' }}>
         <ExternalLink />
-        Você será redirecionado para o site da operadora para concluir a compra. O FindBus não vende passagens.
+        {t('card.bookingWarning')}
       </p>
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
         <button
           onClick={() => setOpen(true)}
           className="py-2.5 px-4 bg-[var(--surface-2)] text-[var(--ink)] rounded-xl font-semibold text-xs sm:text-sm hover:bg-[var(--line)] transition-all duration-200 active:scale-95 flex items-center justify-center gap-1.5"
         >
-          <span>Ver Detalhes e Timeline</span>
+          <span>{t('card.details')}</span>
         </button>
 
         {isDirect || !legs || legs.length <= 1 ? (
@@ -309,7 +314,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
             rel="noopener noreferrer"
             className="flex-1 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl font-semibold text-xs sm:text-sm hover:from-emerald-700 hover:to-teal-700 transition-all duration-200 flex items-center justify-center gap-2 shadow-md hover:shadow-lg active:scale-95"
           >
-            <span>Comprar Passagem Direta</span>
+            <span>{t('card.buyDirect')}</span>
             <ExternalLink />
           </a>
         ) : (
@@ -321,9 +326,9 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex-1 py-2 px-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl font-bold text-xs hover:from-indigo-700 hover:to-purple-700 transition-all duration-200 flex items-center justify-center gap-1 shadow-sm hover:shadow-md text-center"
-                title={`Comprar ${i + 1}º Trecho (${leg.origin} -> ${leg.destination})`}
+                title={t('card.legTitle', { n: i + 1, o: leg.origin ?? '', d: leg.destination ?? '' })}
               >
-                <span>{i + 1}º Trecho (R$ {leg.price_brl?.toFixed(0)})</span>
+                <span>{t('card.legFull', { n: i + 1, price: leg.price_brl?.toFixed(0) ?? '' })}</span>
                 <ExternalLink />
               </a>
             ))}
@@ -332,16 +337,19 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
       </div>
 
       {/* Modal */}
-      <Modal isOpen={open} onClose={() => setOpen(false)} title="Detalhes da Viagem">
+      <Modal isOpen={open} onClose={() => setOpen(false)} title={t('card.modalTitle')}>
         <div className="space-y-6">
           {/* Price Summary */}
           <div className="bg-[var(--surface-2)] rounded-xl p-4 border" style={{ borderColor: 'var(--line)' }}>
             <div className="flex items-center justify-between mb-3">
-              <span className="text-sm text-[var(--ink-3)] font-medium">Preço Total</span>
+              <span className="text-sm text-[var(--ink-3)] font-medium">{t('card.totalPrice')}</span>
               {savings > 0 && (
                 <span className="flex items-center gap-1 px-3 py-1 bg-emerald-500 text-white rounded-full text-xs font-bold">
                   <Leaf />
-                  Economize R$ {savings.toFixed(2).replace('.', ',')} ({savingsPercent.toFixed(0)}%)
+                  {t('card.saveBadge', {
+                    value: savings.toFixed(2).replace('.', ','),
+                    pct: savingsPercent.toFixed(0),
+                  })}
                 </span>
               )}
             </div>
@@ -350,11 +358,11 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               <span className="text-4xl font-black text-[var(--success)]">
                 {price.toFixed(2).replace('.', ',')}
               </span>
-              <span className="text-sm text-[var(--muted)] ml-2">por pessoa</span>
+              <span className="text-sm text-[var(--muted)] ml-2">{t('card.perPerson')}</span>
             </div>
             {trip.direct_reference_price && trip.direct_reference_price > price && (
               <p className="text-xs text-[var(--muted)] mt-2">
-                Preço de referência: <span className="line-through">R$ {trip.direct_reference_price.toFixed(2).replace('.', ',')}</span>
+                {t('card.reference')} <span className="line-through">R$ {trip.direct_reference_price.toFixed(2).replace('.', ',')}</span>
               </p>
             )}
           </div>
@@ -362,19 +370,19 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           {/* Trip Info Grid */}
           <div className="grid grid-cols-2 gap-4">
             <div className="bg-[var(--surface-2)] rounded-lg p-3">
-              <p className="text-xs text-[var(--muted)] mb-1">Data de Saída</p>
+              <p className="text-xs text-[var(--muted)] mb-1">{t('card.departureDate')}</p>
               <p className="font-semibold text-[var(--ink)]">{formatDate(trip.departure)}</p>
             </div>
             <div className="bg-[var(--surface-2)] rounded-lg p-3">
-              <p className="text-xs text-[var(--muted)] mb-1">Duração</p>
+              <p className="text-xs text-[var(--muted)] mb-1">{t('card.duration')}</p>
               <p className="font-semibold text-[var(--ink)]">{formatDuration(duration)}</p>
             </div>
             <div className="bg-[var(--surface-2)] rounded-lg p-3">
-              <p className="text-xs text-[var(--muted)] mb-1">Horário de Saída</p>
+              <p className="text-xs text-[var(--muted)] mb-1">{t('card.departureTime')}</p>
               <p className="font-semibold text-[var(--ink)]">{formatTime(trip.departure)}</p>
             </div>
             <div className="bg-[var(--surface-2)] rounded-lg p-3">
-              <p className="text-xs text-[var(--muted)] mb-1">Horário de Chegada</p>
+              <p className="text-xs text-[var(--muted)] mb-1">{t('card.arrivalTime')}</p>
               <p className="font-semibold text-[var(--ink)]">{formatTime(trip.arrival)}</p>
             </div>
           </div>
@@ -385,11 +393,11 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               <h3 className="font-bold text-[var(--ink)] text-sm mb-3 flex items-center justify-between">
                 <span className="flex items-center gap-2">
                   <Bus />
-                  Passo a Passo da Viagem ({legs.length} Trechos)
+                  {t('card.stepsTitle', { n: legs.length })}
                 </span>
                 {legs.length > 1 && (
                   <span className="text-xs text-purple-600 px-2 py-0.5 rounded-full border border-purple-500/40">
-                    Rota com Escala em {trip.connection?.hub_city}
+                    {t('card.hubBadge', { city: trip.connection?.hub_city ?? '' })}
                   </span>
                 )}
               </h3>
@@ -400,7 +408,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                     <div className="flex items-center justify-between mb-3">
                       <div className="flex items-center gap-2">
                         <span className="px-2 py-0.5 bg-indigo-600 text-white text-xs font-bold rounded-md">
-                          Passo {i + 1}
+                          {t('card.step', { n: i + 1 })}
                         </span>
                         <span className="font-bold text-[var(--ink)] text-sm">
                           {leg.origin} → {leg.destination}
@@ -415,7 +423,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                       <div className="flex items-center gap-2">
                         <Clock />
                         <span className="font-semibold text-[var(--ink)]">{formatTime(leg.departure)}</span>
-                        <span>até</span>
+                        <span>{t('card.until')}</span>
                         <span className="font-semibold text-[var(--ink)]">{formatTime(leg.arrival)}</span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -430,7 +438,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
 
                     <div className="flex items-center justify-between pt-1">
                       <span className="text-xs text-[var(--muted)] font-medium">
-                        Vendido por: <strong className="text-[var(--ink)] capitalize">{leg.source || 'Empresa'}</strong>
+                        {t('card.soldBy')} <strong className="text-[var(--ink)] capitalize">{leg.source || 'Empresa'}</strong>
                       </span>
                       <a
                         href={bookingUrlFor(leg.source, leg.booking_url)}
@@ -438,7 +446,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:from-emerald-700 hover:to-teal-700 rounded-lg text-xs font-bold transition-all duration-200 shadow-sm hover:shadow active:scale-95"
                       >
-                        <span>Comprar {i + 1}º Trecho</span>
+                        <span>{t('card.buyLeg', { n: i + 1 })}</span>
                         <ExternalLink />
                       </a>
                     </div>
@@ -451,20 +459,20 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                             <span className="text-base">🕒</span>
                             <div>
                               <p className="font-bold">
-                                Escala no Terminal de {trip.connection.hub_city}
+                                {t('card.hubStop', { city: trip.connection.hub_city })}
                               </p>
                               <p className="text-purple-600">
-                                Tempo de espera: <strong>{trip.connection.waiting_minutes?.toFixed(0)} minutos</strong>
+                                <strong>{t('card.waitTime', { n: trip.connection.waiting_minutes?.toFixed(0) ?? '0' })}</strong>
                               </p>
                             </div>
                           </div>
                           {(trip.connection.waiting_minutes ?? 0) < 45 ? (
                             <span className="text-[11px] font-bold text-amber-600 border border-amber-500/40 px-2.5 py-1 rounded-full">
-                              ⚠️ Conexão Curta
+                              ⚠️ {t('card.shortConnection')}
                             </span>
                           ) : (
                             <span className="text-[11px] font-bold text-emerald-600 border border-emerald-500/40 px-2.5 py-1 rounded-full">
-                              ✅ Tempo Seguro
+                              ✅ {t('card.safeTime')}
                             </span>
                           )}
                         </div>
@@ -479,7 +487,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           {/* Stops */}
           {trip.stops && trip.stops.length > 0 && (
             <div className="bg-[var(--surface-2)] border border-amber-500/40 rounded-lg p-3">
-              <p className="text-xs text-amber-600 font-medium mb-1">Paradas intermediárias</p>
+              <p className="text-xs text-amber-600 font-medium mb-1">{t('card.stopsTitle')}</p>
               <p className="text-xs text-[var(--ink-3)]">{trip.stops.join(', ')}</p>
             </div>
           )}
@@ -490,9 +498,8 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink-3)' }}>
               <ExternalLink />
               <span>
-                Para completar esta viagem, <strong style={{ color: 'var(--ink)' }}>compre os {legs.length} trechos individualmente</strong> —
-                cada um no site da respectiva operadora. O FindBus não vende passagens.
-                Se o navegador bloquear as {legs.length} abas, use o botão de cada trecho acima.
+                {t('card.buyEachPrefix')} <strong style={{ color: 'var(--ink)' }}>{t('card.buyEachStrong', { n: legs.length })}</strong>{' '}
+                {t('card.buyEachSuffix', { n: legs.length })}
               </span>
             </div>
           )}
@@ -509,7 +516,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                 }}
                 className="flex-1 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-xl font-bold text-sm hover:from-indigo-700 hover:to-purple-700 transition-all duration-200 flex items-center justify-center gap-2 shadow-lg hover:shadow-xl active:scale-95"
               >
-                <span>Comprar Todos os Trechos (Abrir {legs.length} Abas)</span>
+                <span>{t('card.buyAll', { n: legs.length })}</span>
                 <ExternalLink />
               </button>
             ) : (
@@ -519,7 +526,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
                 rel="noopener noreferrer"
                 className="flex-1 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl font-bold text-sm hover:from-emerald-700 hover:to-teal-700 transition-all duration-200 flex items-center justify-center gap-2 shadow-lg hover:shadow-xl active:scale-95"
               >
-                <span>Ir para Compra</span>
+                <span>{t('card.goBuy')}</span>
                 <ExternalLink />
               </a>
             )}
@@ -533,7 +540,7 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               }}
               className="px-6 py-3 bg-[var(--surface-2)] text-[var(--ink)] rounded-xl font-medium text-sm hover:bg-[var(--line)] transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--gold-border)] focus:ring-offset-2"
             >
-              Fechar (ESC)
+              {t('card.closeEsc')}
             </button>
           </div>
         </div>

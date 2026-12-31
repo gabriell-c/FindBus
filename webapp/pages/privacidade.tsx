@@ -2,6 +2,8 @@ import Head from 'next/head';
 import Link from 'next/link';
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
+import { LanguageSelector } from '../components/LanguageSelector';
+import { useI18n } from '../i18n';
 
 /*
  * Q22 — página de aviso de privacidade (/privacidade). Texto baseado no
@@ -13,6 +15,10 @@ import type { ReactNode } from 'react';
  * home). Aplicamos o atributo no <html> em effect pós-mount — não no state
  * inicial — para o HTML do SSR bater com o primeiro render do cliente
  * (sem mismatch de hidratação, mesmo problema apontado em FE-5).
+ *
+ * P5/PD-2 — textos via i18n (pt/en); trechos de código/comando
+ * (data/*, findbus wipe, rm -rf ...) NÃO são traduzidos. O <Head>
+ * (title/description) segue pt-BR: HTML estático do build SSG.
  */
 const applySavedTheme = () => {
   let saved = '';
@@ -72,6 +78,7 @@ const Code = ({ children }: { children: ReactNode }) => (
 );
 
 export default function Privacidade() {
+  const { t } = useI18n();
   useEffect(applySavedTheme, []);
 
   return (
@@ -96,43 +103,43 @@ export default function Privacidade() {
           <Link href="/" className="flex items-center gap-2.5 px-4 py-2.5 rounded-full transition-colors hover:opacity-80"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', color: 'var(--ink-3)' }}>
             <ArrowLeft s={15} />
-            <span className="text-[15px] tracking-wide font-medium">Voltar para a busca</span>
+            <span className="text-[15px] tracking-wide font-medium">{t('privacy.back')}</span>
           </Link>
-          <span className="text-[16px] tracking-[0.18em] uppercase font-medium" style={{ color: 'var(--muted)' }}>Privacidade</span>
+          <div className="flex items-center gap-3">
+            <LanguageSelector />
+            <span className="text-[16px] tracking-[0.18em] uppercase font-medium" style={{ color: 'var(--muted)' }}>{t('privacy.kicker')}</span>
+          </div>
         </header>
 
         {/* ── TÍTULO ── */}
         <div className="mb-10 animate-[fadeUp_.7s_ease-out_.08s_both]">
           <div className="flex items-center gap-3 mb-5">
             <span className="w-9 h-px" style={{ background: 'var(--gold)' }} />
-            <span className="text-[16px] tracking-[0.18em] uppercase font-medium" style={{ color: 'var(--gold)' }}>Aviso de privacidade</span>
+            <span className="text-[16px] tracking-[0.18em] uppercase font-medium" style={{ color: 'var(--gold)' }}>{t('privacy.kickerTop')}</span>
           </div>
           <h1 className="text-[2rem] md:text-[2.8rem] font-semibold leading-[1.05] tracking-[-0.035em]">
-            Seus dados ficam na sua máquina.
+            {t('privacy.title')}
           </h1>
           <p className="mt-4 text-[17px] leading-relaxed font-light" style={{ color: 'var(--ink-3)' }}>
-            O FindBus é <span style={{ color: 'var(--ink)', fontWeight: 500 }}>local-first</span>: as buscas rodam no seu
-            computador. Esta página diz o que é gerado, para onde vai e como apagar tudo — sem enrolação.
+            {t('privacy.subtitleA')} <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{t('privacy.localFirst')}</span>{t('privacy.subtitleB')}
           </p>
         </div>
 
         <div className="space-y-5">
 
-          <Section kicker="Nada de rastreamento" title="Sem cookies, sem cadastro, sem servidor nosso" delay={0}>
-            <p>A webapp não usa cookies, não rastreia e não envia seus dados a nenhum servidor. Não existe cadastro —
-              não coletamos nome, e-mail, telefone ou localização.</p>
-            <p>Os resultados que você vê são <strong style={{ color: 'var(--ink)', fontWeight: 500 }}>raspados de sites
-              públicos</strong> das operadoras (ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson e BlaBlaCar)
-              e não passam por nenhum servidor do FindBus.</p>
+          <Section kicker={t('privacy.s1Kicker')} title={t('privacy.s1Title')} delay={0}>
+            <p>{t('privacy.s1p1')}</p>
+            <p>{t('privacy.s1p2a')} <strong style={{ color: 'var(--ink)', fontWeight: 500 }}>{t('privacy.s1p2aStrong')}</strong>{' '}
+              {t('privacy.s1p2aB')}</p>
           </Section>
 
-          <Section kicker="No seu computador" title="O que é gerado (só em data/ do projeto)" delay={90}>
-            <p>Tudo que existe em disco fica na pasta <Code>data/</Code> do repositório, em três tipos de arquivo:</p>
+          <Section kicker={t('privacy.s2Kicker')} title={t('privacy.s2Title')} delay={90}>
+            <p>{t('privacy.s2IntroA')} <Code>data/</Code> {t('privacy.s2IntroB')}</p>
             <ul className="space-y-2.5 pl-4">
               {[
-                { item: 'data/scraper_cache.db', desc: 'cache de preços/horários das operadoras, com validade de 6h' },
-                { item: 'data/stealth_state/', desc: 'estado anti-detecção: pool de saídas IP, identidades sintéticas de navegador, eventos de rotação — sem nenhum dado seu' },
-                { item: 'data/browser_profile/', desc: 'perfis de navegador (cookies das operadoras) para acelerar buscas repetidas' },
+                { item: 'data/scraper_cache.db', desc: t('privacy.s2Item1') },
+                { item: 'data/stealth_state/', desc: t('privacy.s2Item2') },
+                { item: 'data/browser_profile/', desc: t('privacy.s2Item3') },
               ].map((row) => (
                 <li key={row.item} className="flex items-start gap-2.5">
                   <span className="mt-2 w-1.5 h-1.5 rounded-full shrink-0" style={{ background: 'var(--gold)' }} />
@@ -140,40 +147,33 @@ export default function Privacidade() {
                 </li>
               ))}
             </ul>
-            <p><strong style={{ color: 'var(--ink)', fontWeight: 500 }}>Por quê:</strong> para coletar passagens nas
-              operadoras sem ser bloqueado. <strong style={{ color: 'var(--ink)', fontWeight: 500 }}>Para onde vai:</strong>{' '}
-              nada sai para servidor nosso.</p>
+            <p><strong style={{ color: 'var(--ink)', fontWeight: 500 }}>{t('privacy.s2Why')}</strong> {t('privacy.s2WhyText')}{' '}
+              <strong style={{ color: 'var(--ink)', fontWeight: 500 }}>{t('privacy.s2Where')}</strong>{' '}
+              {t('privacy.s2WhereText')}</p>
           </Section>
 
-          <Section kicker="Seja transparente" title="Seu IP público pode ser visto por terceiros" delay={180}>
+          <Section kicker={t('privacy.s3Kicker')} title={t('privacy.s3Title')} delay={180}>
             <Callout>
-              <p><strong>Quando o pool de proxies grátis está ativo, o IP público da sua máquina é visível para os
-                relés de proxy</strong> (terceiros que podem registrá-lo) e para as listas públicas de onde o pool é
-                colhido. Não encaminhe dados sensíveis por esse caminho — o FindBus só trafega buscas de passagem
-                por sites públicos.</p>
+              <p><strong>{t('privacy.s3CalloutStrong')}</strong> {t('privacy.s3CalloutText')}</p>
             </Callout>
-            <p>Você pode desligar o pool de proxies e sair pela sua própria conexão: basta setar{' '}
-              <Code>stealth.enabled: false</Code> em <Code>config/default_settings.yaml</Code>
-              {' '}(&ldquo;modo direct&rdquo; — menos terceiros, porém a operadora vê seu IP residencial).</p>
-            <p>Se você configurar o solver de CAPTCHA opcional (<Code>2captcha</Code> via <Code>CAPTCHA_API_KEY</Code>),
-              os desafios de CAPTCHA são enviados a esse serviço. Sem a chave, o fluxo não sai da sua máquina.</p>
+            <p>{t('privacy.s3SetA')} <Code>stealth.enabled: false</Code> {t('privacy.s3SetB')}{' '}
+              <Code>config/default_settings.yaml</Code> {t('privacy.s3Direct')}</p>
+            <p>{t('privacy.s3CaptchaA')} (<Code>2captcha</Code> {t('privacy.s3CaptchaB')} <Code>CAPTCHA_API_KEY</Code>)
+              {t('privacy.s3CaptchaC')}</p>
           </Section>
 
-          <Section kicker="LGPD" title="Base legal e retenção" delay={270}>
-            <p><strong style={{ color: 'var(--ink)', fontWeight: 500 }}>Base legal (LGPD):</strong> legítimo interesse do
-              titular na busca local de preços, com minimização — nenhum dado de contato é tratado, e
-              preços/horários das operadoras não são dados pessoais.</p>
-            <p><strong style={{ color: 'var(--ink)', fontWeight: 500 }}>Retenção:</strong> o cache expira em 6h;
-              saídas mortas de proxy expiram em 48h. Para o resto (estado stealth e perfis de browser),
-              recomenda-se apagar a cada ~30 dias sem uso.</p>
+          <Section kicker={t('privacy.s4Kicker')} title={t('privacy.s4Title')} delay={270}>
+            <p><strong style={{ color: 'var(--ink)', fontWeight: 500 }}>{t('privacy.s4p1a')}</strong> {t('privacy.s4p1b')}</p>
+            <p><strong style={{ color: 'var(--ink)', fontWeight: 500 }}>{t('privacy.s4p2a')}</strong> {t('privacy.s4p2b')}</p>
           </Section>
 
-          <Section kicker="Seu direito" title="Como apagar tudo" delay={360}>
-            <p>Um comando apaga <Code>data/stealth_state</Code>, <Code>data/browser_profile</Code> e os caches <Code>*.db</Code> — nada fica em nuvem, o esquecimento é imediato e local:</p>
+          <Section kicker={t('privacy.s5Kicker')} title={t('privacy.s5Title')} delay={360}>
+            <p>{t('privacy.s5IntroA')} <Code>data/stealth_state</Code>, <Code>data/browser_profile</Code> {t('privacy.s5IntroB')}{' '}
+              <Code>*.db</Code> {t('privacy.s5IntroC')}</p>
             <Callout>
               <p className="font-mono text-[15px]">findbus wipe</p>
             </Callout>
-            <p>Manualmente (Linux/macOS): <Code>rm -rf data/stealth_state data/browser_profile data/*.db</Code>.</p>
+            <p>{t('privacy.s5ManualA')} <Code>rm -rf data/stealth_state data/browser_profile data/*.db</Code>.</p>
           </Section>
 
         </div>
@@ -181,9 +181,9 @@ export default function Privacidade() {
         {/* ── RODAPÉ ── */}
         <footer className="mt-12 pt-6 text-[15px] flex items-center justify-between flex-wrap gap-3 animate-[fadeUp_.6s_ease-out_.2s_both]"
           style={{ borderTop: '1px solid var(--line)', color: 'var(--muted)' }}>
-          <span>Documento completo no repositório: <Code>docs/privacy.md</Code></span>
+          <span>{t('privacy.footerDoc')} <Code>docs/privacy.md</Code></span>
           <Link href="/" className="flex items-center gap-2 transition-opacity hover:opacity-70" style={{ color: 'var(--ink-3)' }}>
-            <ArrowLeft s={14} /> Início
+            <ArrowLeft s={14} /> {t('privacy.footerHome')}
           </Link>
         </footer>
       </main>

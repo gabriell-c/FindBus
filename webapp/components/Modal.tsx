@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useI18n } from '../i18n';
 
 interface ModalProps {
   open?: boolean;
@@ -25,6 +26,7 @@ const FOCUSABLE_SELECTOR = [
 const noopSubscribe = () => () => {};
 
 export const Modal = ({ open: openProp, isOpen, onClose, onOpenChange, title, children }: ModalProps) => {
+  const { t } = useI18n();
   const isOpenState = openProp !== undefined ? openProp : isOpen;
   const mounted = useSyncExternalStore(noopSubscribe, () => true, () => false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -149,7 +151,7 @@ export const Modal = ({ open: openProp, isOpen, onClose, onOpenChange, title, ch
             <button
               type="button"
               onClick={close}
-              aria-label="Fechar"
+              aria-label={t('card.closeAria')}
               className="hover:bg-[var(--surface-2)] transition-colors"
               style={{
                 padding: '0.5rem',

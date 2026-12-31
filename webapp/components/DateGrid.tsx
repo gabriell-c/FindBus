@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FC } from 'react';
+import { useI18n } from '../i18n';
 
 interface DateGridProps {
   onDateSelect: (date: string) => void;
@@ -25,6 +26,7 @@ const formatDateISO = (d: Date) => {
 };
 
 export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, label, disabled, minDate }) => {
+  const { t } = useI18n();
   const [showGrid, setShowGrid] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const gridId = useId();
@@ -33,12 +35,12 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
      mismatch de hidratação; o atalho nunca fica congelado na data da build). */
   const today = new Date();
 
-  // Q17 — atalhos mantidos + calendário livre (abaixo).
+  // Q17 — atalhos mantidos + calendário livre (abaixo). Rótulos via i18n.
   const datesToShow = [
-    { label: 'Hoje', date: new Date(today), isToday: true },
-    { label: 'Amanhã', date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1), isToday: false },
-    { label: '+7 dias', date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 7), isToday: false },
-    { label: '+30 dias', date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30), isToday: false },
+    { label: t('date.today'), date: new Date(today), isToday: true },
+    { label: t('date.tomorrow'), date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1), isToday: false },
+    { label: t('date.plus7'), date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 7), isToday: false },
+    { label: t('date.plus30'), date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30), isToday: false },
   ];
 
   const closeGrid = () => setShowGrid(false);
@@ -86,7 +88,7 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
           {label && <span className="text-sm" style={{ color: 'var(--muted)' }}>{label}: </span>}
           {selectedDate
             ? formatDate(new Date(`${selectedDate}T00:00:00`))
-            : 'Selecionar data'}
+            : t('date.select')}
         </span>
         <svg
           aria-hidden
@@ -105,7 +107,7 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
         <div
           id={gridId}
           role="dialog"
-          aria-label={label ? `Selecionar ${label}` : 'Selecionar data'}
+          aria-label={label ? t('date.selectWith', { label }) : t('date.select')}
           className="absolute top-full left-0 right-0 mt-2 border rounded-xl overflow-hidden z-50 animate-[fadeIn_.18s_ease-out]"
           style={{
             background: 'var(--surface)',
@@ -139,7 +141,7 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
           {/* Q17 — calendário livre para datas fora dos atalhos. */}
           <div className="px-3 pb-3" style={{ borderTop: '1px solid var(--line)' }}>
             <label className="block text-xs mb-1.5 mt-2" style={{ color: 'var(--muted)' }} htmlFor={`${gridId}-calendario`}>
-              Outra data
+              {t('date.other')}
             </label>
             <input
               id={`${gridId}-calendario`}
@@ -166,7 +168,7 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
               className="w-full px-4 py-2 text-sm rounded-lg transition-colors hover:bg-[var(--surface-2)]"
               style={{ color: 'var(--muted)' }}
             >
-              Fechar
+              {t('date.close')}
             </button>
           </div>
         </div>

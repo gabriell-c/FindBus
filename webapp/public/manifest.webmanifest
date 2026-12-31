@@ -1,0 +1,27 @@
+{
+  "name": "FindBus",
+  "short_name": "FindBus",
+  "description": "Buscador local-first de passagens de ônibus: compare preços e encontre a rota mais barata, com escala quando compensa.",
+  "id": "findbus",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#08090d",
+  "theme_color": "#0c0f14",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

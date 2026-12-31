@@ -1,0 +1,3 @@
+# P5/PD-1 — ícones PWA: o .gitignore da raiz ignora *.png; os ícones do
+# manifest (public/icons/) SÃO fonte versionada — re-inclui explicitamente.
+!public/icons/*.png
