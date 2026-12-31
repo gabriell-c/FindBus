@@ -11,14 +11,18 @@ logging.getLogger().setLevel(logging.INFO)
 
 import asyncio
 import contextlib
-from datetime import date, datetime
+import json
+import sqlite3
+from datetime import date, datetime, UTC
 from time import time as _time
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from backend.security import SecurityMiddleware
 import src.cache.sqlite_cache as cache_module
 from src.config import settings
 from src.core.distance import CityRepository, filter_viable_hubs
@@ -54,8 +58,13 @@ app.add_middleware(
     ],
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["content-type", "authorization"],
+    allow_headers=["content-type", "authorization", "x-api-key"],
 )
+
+# DE-2: camada externa de segurança (rate limit por IP + auth X-API-Key opcional
+# + security headers). Envios lidos POR PEDIDO (FINDBUS_RATE_LIMIT/FINDBUS_API_KEY);
+# sem a chave, o auth fica desligado e nada muda em relação ao comportamento antigo.
+app.add_middleware(SecurityMiddleware)
 
 city_repo = CityRepository()
 
@@ -444,6 +453,51 @@ def _pick_hubs(hubs: list[City], origin: City, dest: City, travel_date: date, ke
     return hubs[:limit]
 
 
+def _direct_booking_url(trip: TripSegment, date_str: str) -> str:
+    """URL de reserva de um trecho direto (reconstrói quando o scraper devolve
+    URL local/intermediária) — mesma regra nos eventos partial do streaming
+    e na resposta final."""
+    b_url = trip.booking_url
+    if (
+        not b_url
+        or b_url.startswith("http://127.0.0.1")
+        or b_url.startswith("http://localhost")
+        or "/busca?" in b_url
+        or "/autocarro/" in b_url
+    ):
+        b_url = build_real_booking_url(
+            trip.origin_city, trip.destination_city,
+            date_str, trip.source or trip.bus_company
+        )
+    return b_url
+
+
+def _format_direct_trips(trips: list[TripSegment], date_str: str) -> list[dict[str, Any]]:
+    """Formato contratual das rotas diretas (idêntico ao shape do /api/search).
+
+    ST-1: extraído do passo 4 do _execute_search para que os eventos
+    ``partial`` do streaming reaproveitem o MESMO formatter — sem duplicar
+    a lógica de formatação.
+    """
+    formatted: list[dict[str, Any]] = []
+    for trip in trips:
+        formatted.append({
+            "type": "direct",
+            "is_direct": True,
+            "is_hub": False,
+            "origin": trip.origin_city.name,
+            "destination": trip.destination_city.name,
+            "departure": trip.departure.isoformat(),
+            "arrival": trip.arrival.isoformat(),
+            "duration_minutes": trip.duration_minutes,
+            "price_brl": trip.price_brl,
+            "bus_company": trip.bus_company,
+            "source": trip.source,
+            "booking_url": _direct_booking_url(trip, date_str),
+        })
+    return formatted
+
+
 async def _execute_search(
     origin_city: City,
     dest_city: City,
@@ -452,11 +506,17 @@ async def _execute_search(
     sort: str,
     providers_filter: list[str] | None,
     filter_company: str | None,
+    on_direct_source_done: Callable[[str, list[dict[str, Any]]], Awaitable[None]] | None = None,
 ) -> list[dict[str, Any]]:
     """Busca de UMA perna (ida ou volta): cache válido ou scrape + formatação.
 
     Devolve a lista COMPLETA de rotas (dedupe + filtro + sort + best price),
     sem paginação — o endpoint é quem pagina.
+
+    ST-1: ``on_direct_source_done`` (opcional) é chamado à medida que cada
+    fonte da fase de diretas completa, com (nome, rotas diretas formatadas
+    daquela fonte) — o streaming /api/search/stream usa isso para os eventos
+    ``partial``. Com None (POST /api/search) o comportamento é inalterado.
     """
     cache_key = _cache_key(origin_city.name, dest_city.name, date_str, providers_filter)
     cached = _get_cached(cache_key)
@@ -508,31 +568,71 @@ async def _execute_search(
         # Q6/PF-1: cache-miss roda as fontes em paralelo. asyncio.wait (e não
         # gather) para que o prazo global devolva o que JÁ voltou.
         direct_tasks = [asyncio.create_task(run_direct(n, s)) for n, s in enabled_scrapers]
-        if direct_tasks:
-            _, pending = await asyncio.wait(direct_tasks, timeout=deadline_s)
+        if on_direct_source_done is not None:
+            # ST-1 (streaming): a cada fonte que completa (FIRST_COMPLETED sob
+            # o prazo global), emite o lote dela; no estouro, o que já voltou
+            # segue no resultado — mesmas semânticas do caminho do POST.
+            task_names = {id(t): n for t, (n, _scr) in zip(direct_tasks, enabled_scrapers, strict=True)}
+            collected: dict[asyncio.Task, list[TripSegment]] = {}
+            pending = set(direct_tasks)
+            deadline_ts = _time() + deadline_s
+            while pending:
+                remaining = deadline_ts - _time()
+                if remaining <= 0:
+                    break
+                finished, pending = await asyncio.wait(
+                    pending, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+                )
+                for t in finished:
+                    try:
+                        res = t.result()
+                    except Exception:
+                        logger.exception("[Search] source task failed (streaming mode); skipping it")
+                        continue
+                    collected[t] = res if isinstance(res, list) else []
+                    # lote parcial: só os trechos válidos, no shape contratual
+                    await on_direct_source_done(
+                        task_names[id(t)],
+                        _format_direct_trips(filter_valid_trips(collected[t]), date_str),
+                    )
             if pending:
                 for t in pending:
                     t.cancel()
-                # Propaga o cancelamento antes de ler os resultados: t.cancel()
-                # só AGENDA o passo de cancel no event loop — sem este await,
-                # t.cancelled() segue False nas fontes pendentes e o
-                # t.result() logo abaixo levanta InvalidStateError, virando o
-                # log falso de "source task failed" (a fonte só estourou o
-                # prazo; não falhou).
                 await asyncio.gather(*pending, return_exceptions=True)
                 logger.warning(
                     "[Search] direct phase hit the %ss global deadline; using %d/%d source(s) that completed",
                     deadline_s, len(direct_tasks) - len(pending), len(direct_tasks),
                 )
-        for t in direct_tasks:
-            if t.cancelled():
-                continue
-            try:
-                res = t.result()
-            except Exception:
-                logger.exception("[Search] source task failed (deadline mode); skipping it")
-                continue
-            all_direct_trips.extend(res if isinstance(res, list) else [])
+            for t in direct_tasks:
+                if t.cancelled() or t not in collected:
+                    continue
+                all_direct_trips.extend(collected[t])
+        else:
+            if direct_tasks:
+                _, pending = await asyncio.wait(direct_tasks, timeout=deadline_s)
+                if pending:
+                    for t in pending:
+                        t.cancel()
+                    # Propaga o cancelamento antes de ler os resultados: t.cancel()
+                    # só AGENDA o passo de cancel no event loop — sem este await,
+                    # t.cancelled() segue False nas fontes pendentes e o
+                    # t.result() logo abaixo levanta InvalidStateError, virando o
+                    # log falso de "source task failed" (a fonte só estourou o
+                    # prazo; não falhou).
+                    await asyncio.gather(*pending, return_exceptions=True)
+                    logger.warning(
+                        "[Search] direct phase hit the %ss global deadline; using %d/%d source(s) that completed",
+                        deadline_s, len(direct_tasks) - len(pending), len(direct_tasks),
+                    )
+            for t in direct_tasks:
+                if t.cancelled():
+                    continue
+                try:
+                    res = t.result()
+                except Exception:
+                    logger.exception("[Search] source task failed (deadline mode); skipping it")
+                    continue
+                all_direct_trips.extend(res if isinstance(res, list) else [])
     else:
         # Q6/PF-1: rollback flag — sequencial, como era antes (evita
         # concorrência de Playwright no Windows). O prazo global vale aqui.
@@ -548,6 +648,14 @@ async def _execute_search(
                 logger.warning("[Search] direct phase exhausted the %ss global deadline mid-source; remaining source(s) skipped", deadline_s)
                 break
             all_direct_trips.extend(res if isinstance(res, list) else [])
+            if on_direct_source_done is not None:
+                # ST-1: no modo sequencial a fonte completa uma a uma — o
+                # partial sai no mesmo instante em que a resposta final usa o
+                # lote (mesmo filtro/formatter da fase paralela).
+                await on_direct_source_done(
+                    name,
+                    _format_direct_trips(filter_valid_trips(res if isinstance(res, list) else []), date_str),
+                )
 
     # Filter invalid trips
     all_direct_trips = filter_valid_trips(all_direct_trips)
@@ -622,36 +730,8 @@ async def _execute_search(
 
     logger.info("[Search] Found %d combined routes via hubs", len(all_combined_routes))
 
-    # 4. Format direct routes
-    formatted_routes: list[dict[str, Any]] = []
-    for trip in all_direct_trips:
-        b_url = trip.booking_url
-        if (
-            not b_url
-            or b_url.startswith("http://127.0.0.1")
-            or b_url.startswith("http://localhost")
-            or "/busca?" in b_url
-            or "/autocarro/" in b_url
-        ):
-            b_url = build_real_booking_url(
-                trip.origin_city, trip.destination_city,
-                date_str, trip.source or trip.bus_company
-            )
-
-        formatted_routes.append({
-            "type": "direct",
-            "is_direct": True,
-            "is_hub": False,
-            "origin": trip.origin_city.name,
-            "destination": trip.destination_city.name,
-            "departure": trip.departure.isoformat(),
-            "arrival": trip.arrival.isoformat(),
-            "duration_minutes": trip.duration_minutes,
-            "price_brl": trip.price_brl,
-            "bus_company": trip.bus_company,
-            "source": trip.source,
-            "booking_url": b_url,
-        })
+    # 4. Format direct routes (ST-1: formatter compartilhado com o streaming)
+    formatted_routes = _format_direct_trips(all_direct_trips, date_str)
 
     # 5. Format combined routes
     for route in all_combined_routes:
@@ -872,65 +952,14 @@ async def search_trips(
     sort: str = Query("price"),
     filterCompany: str | None = Query(None)
 ):
+    """POST original (rollback): contrato 200 + dict — validações/erros como
+    {"error": ...} (o webapp consome a chave 'error'). O corpo da busca foi
+    extraído para _build_search_response, compartilhado com o streaming."""
     try:
-        origin_city = city_repo.resolve(req.origin)
-        dest_city = city_repo.resolve(req.destination)
-
-        if not origin_city:
-            return {"error": f"Cidade de origem não encontrada: {req.origin}. Tente: São Paulo, Rio de Janeiro, Curitiba"}
-        if not dest_city:
-            return {"error": f"Cidade de destino não encontrada: {req.destination}. Tente: São Paulo, Rio de Janeiro, Curitiba"}
-
-        try:
-            travel_date = datetime.strptime(req.date, "%Y-%m-%d").date()
-        except ValueError:
-            return {"error": f"Formato de data inválido. Use YYYY-MM-DD: {req.date}"}
-        # Q3/CR-2: chave canônica da busca — "2026-9-20" e "2026-09-20"
-        # caem na MESMA entrada de cache em vez de linha dupla + re-scrape.
-        date_str = travel_date.isoformat()
-
-        providers_filter: list[str] | None = None
-        if req.providers:
-            # Q7/BUG-6: normalização de caixa ("ClickBus" == "clickbus") —
-            # sem isso o filtro zera o conjunto de scrapers e o vazio é
-            # cachado por 5 min.
-            providers_filter = [p.strip().lower() for p in req.providers]
-            unknown = sorted({p for p in providers_filter if p not in PROVIDER_NAMES})
-            if unknown:
-                return {"error": f"Provedor(es) não suportado(s): {', '.join(unknown)}. "
-                                 f"Suportados: {', '.join(PROVIDER_NAMES)}."}
-            if not get_enabled_scrapers(providers_filter):
-                requested = ", ".join(sorted(set(providers_filter)))
-                return {"error": f"Nenhum dos provedores solicitados está habilitado ({requested}). "
-                                 "Verifique sources.<nome>.enabled em config/default_settings.yaml."}
-
-        # Perna da IDA: lista completa (dedupe + sort) — paginação aqui no endpoint
-        routes = await _execute_search(origin_city, dest_city, date_str, travel_date, sort, providers_filter, filterCompany)
-
-        total = len(routes)
-        start_idx = (page - 1) * pageSize
-        page_items = routes[start_idx : start_idx + pageSize]
-
-        # Perna de VOLTA (P06): sempre presente na resposta; falha → vazio, nunca 500
-        return_routes, return_total = await _search_return_leg(
-            origin_city, dest_city, req.return_date, sort, providers_filter, filterCompany
+        return await _build_search_response(
+            req.origin, req.destination, req.date, req.return_date,
+            req.providers, page, pageSize, sort, filterCompany,
         )
-
-        response: dict[str, Any] = {
-            "routes": page_items,
-            "total": total,
-            "page": page,
-            "pageSize": pageSize,
-            "return_routes": return_routes,
-            "return_total": return_total,
-        }
-
-        # Return honest message if no results
-        if total == 0:
-            response["message"] = "Nenhuma viagem encontrada. Tente uma data diferente ou uma rota mais popular."
-
-        return response
-
     except HTTPException:
         raise
     except Exception:
@@ -944,13 +973,287 @@ async def search_trips(
         return {"error": "Falha interna na busca. Tente novamente."}
 
 
+async def _build_search_response(
+    origin_name: str,
+    destination_name: str,
+    date_param: str,
+    return_date: str | None,
+    providers: list[str] | None,
+    page: int,
+    page_size: int,
+    sort: str,
+    filter_company: str | None,
+    on_direct_source_done: Callable[[str, list[dict[str, Any]]], Awaitable[None]] | None = None,
+) -> dict[str, Any]:
+    """ST-1: pipeline de busca compartilhado entre POST /api/search e o
+    streaming GET /api/search/stream — validações, perna de ida, paginação,
+    perna de volta e o dict de resposta EXATAMENTE como o POST devolve.
+
+    - Validação (cidade/data/provider) → dict {"error": ...} (o POST devolve
+      como 200; o stream o converte no evento ``error`` — mesmas mensagens).
+    - Falhas internas propagam (o POST converte para a mensagem genérica; o
+      stream, para o evento ``error``).
+    """
+    origin_city = city_repo.resolve(origin_name)
+    dest_city = city_repo.resolve(destination_name)
+
+    if not origin_city:
+        return {"error": f"Cidade de origem não encontrada: {origin_name}. Tente: São Paulo, Rio de Janeiro, Curitiba"}
+    if not dest_city:
+        return {"error": f"Cidade de destino não encontrada: {destination_name}. Tente: São Paulo, Rio de Janeiro, Curitiba"}
+
+    try:
+        travel_date = datetime.strptime(date_param, "%Y-%m-%d").date()
+    except ValueError:
+        return {"error": f"Formato de data inválido. Use YYYY-MM-DD: {date_param}"}
+    # Q3/CR-2: chave canônica da busca — "2026-9-20" e "2026-09-20"
+    # caem na MESMA entrada de cache em vez de linha dupla + re-scrape.
+    date_str = travel_date.isoformat()
+
+    providers_filter: list[str] | None = None
+    if providers:
+        # Q7/BUG-6: normalização de caixa ("ClickBus" == "clickbus") —
+        # sem isso o filtro zera o conjunto de scrapers e o vazio é
+        # cachado por 5 min.
+        providers_filter = [p.strip().lower() for p in providers]
+        unknown = sorted({p for p in providers_filter if p not in PROVIDER_NAMES})
+        if unknown:
+            return {"error": f"Provedor(es) não suportado(s): {', '.join(unknown)}. "
+                             f"Suportados: {', '.join(PROVIDER_NAMES)}."}
+        if not get_enabled_scrapers(providers_filter):
+            requested = ", ".join(sorted(set(providers_filter)))
+            return {"error": f"Nenhum dos provedores solicitados está habilitado ({requested}). "
+                             "Verifique sources.<nome>.enabled em config/default_settings.yaml."}
+
+    # Perna da IDA: lista completa (dedupe + sort) — paginação aqui no endpoint
+    routes = await _execute_search(
+        origin_city, dest_city, date_str, travel_date, sort, providers_filter, filter_company,
+        on_direct_source_done=on_direct_source_done,
+    )
+
+    total = len(routes)
+    start_idx = (page - 1) * page_size
+    page_items = routes[start_idx : start_idx + page_size]
+
+    # Perna de VOLTA (P06): sempre presente na resposta; falha → vazio, nunca 500
+    return_routes, return_total = await _search_return_leg(
+        origin_city, dest_city, return_date, sort, providers_filter, filter_company
+    )
+
+    response: dict[str, Any] = {
+        "routes": page_items,
+        "total": total,
+        "page": page,
+        "pageSize": page_size,
+        "return_routes": return_routes,
+        "return_total": return_total,
+    }
+
+    # Return honest message if no results
+    if total == 0:
+        response["message"] = "Nenhuma viagem encontrada. Tente uma data diferente ou uma rota mais popular."
+
+    return response
+
+
+def _sse_frame(event: str, payload: dict[str, Any]) -> str:
+    """ST-1: um quadro SSE = ``event: <tipo>`` + ``data: <json>`` + linha em
+    branco (separador de eventos do spec). O P5 (webapp) faz o parse por
+    blocos vazios; cada bloco tem exatamente uma linha ``event:`` e uma
+    linha ``data:``."""
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
+
+
+@app.get("/api/search/stream")
+async def search_stream(
+    origin: str = Query(...),
+    destination: str = Query(...),
+    date: str = Query(...),
+    return_date: str | None = Query(None),
+    providers: list[str] | None = Query(None),
+    page: int = Query(1, ge=1),
+    pageSize: int = Query(20, ge=1, le=100),
+    sort: str = Query("price"),
+    filterCompany: str | None = Query(None),
+):
+    """ST-1: streaming SSE da busca — MESMO pipeline do POST /api/search,
+    emitindo eventos à medida que as fontes completam (fase de diretas).
+
+    Contrato exato para o consumidor (webapp/P5):
+    - stream = sequência de quadros ``event: <tipo>\\ndata: <json>\\n\\n``
+      (``text/event-stream``, UTF-8), sempre terminando em EXATAMENTE um
+      evento final: ``done`` (sucesso) OU ``error``.
+    - ``partial`` → ``{"source": nome_da_fonte, "routes": [...]}`` — um por
+      fonte da fase de diretas, na ORDEM de conclusão (paralelo) ou ordem
+      da fila (sequencial). Cada lote usa o MESMO shape contratual das rotas
+      do POST, já filtrado (trechos inválidos fora). Pode vir com "routes":
+      [] (fonte completou sem trechos válidos). No cache HIT não há partial.
+    - ``done`` → payload final IDÊNTICO ao corpo do POST /api/search
+      (routes/total/page/pageSize/return_routes/return_total [+message]).
+    - ``error`` → ``{"error": mensagem}`` — mesmas validações do POST
+      (cidade/data/provider) e mensagem genérica em falha interna.
+    """
+    async def event_stream() -> Any:
+        frames: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
+
+        async def on_direct_source_done(name: str, routes: list[dict[str, Any]]) -> None:
+            await frames.put(("partial", {"source": name, "routes": routes}))
+
+        async def run_core() -> None:
+            try:
+                result = await _build_search_response(
+                    origin, destination, date, return_date, providers,
+                    page, pageSize, sort, filterCompany,
+                    on_direct_source_done=on_direct_source_done,
+                )
+                if "error" in result:
+                    await frames.put(("error", result))
+                else:
+                    await frames.put(("done", result))
+            except Exception:
+                # Q2/BE-1: detalhe só no log; evento error com mensagem genérica
+                # (mesmo padrão do POST: nunca vazar str(e) para o cliente).
+                logger.exception("Fatal error in /api/search/stream")
+                await frames.put(("error", {"error": "Falha interna na busca. Tente novamente."}))
+            finally:
+                # sentinela EXATAMENTE UMA vez, em todo o caminho (sucesso, erro de
+                # validação ou exceção interna) — sem ela o gerador do stream
+                # ficaria pendurado no próximo frames.get() (deadlock).
+                await frames.put(None)
+
+        runner = asyncio.create_task(run_core())
+        try:
+            while True:
+                item = await frames.get()
+                if item is None:
+                    break
+                event, payload = item
+                yield _sse_frame(event, payload)
+        finally:
+            # Client cortou o stream → não deixa a busca rodando escondida.
+            if not runner.done():
+                runner.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await runner
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+def _api_sources_summary() -> dict[str, int]:
+    """ST-3: resumo estático das fontes para /api/sources — zero I/O (só a
+    config em memória)."""
+    total = len(PROVIDER_NAMES)
+    enabled = sum(1 for name in PROVIDER_NAMES if getattr(settings.sources, name).enabled)
+    return {"total": total, "enabled": enabled}
+
+
+# ST-3: auditoria do stealth com eventos success/failure por fonte.
+_AUDIT_EVENTS_PATH = project_root / "data" / "stealth_state" / "rotation_events.jsonl"
+# Janela da taxa 'recente': os últimos N eventos success/failure por fonte.
+_AUDIT_RATE_WINDOW = 20
+
+
+def _last_success_per_source() -> dict[str, str]:
+    """ST-3: 'última vez com sucesso' por fonte = MAX(timestamp) da linha do
+    cache SQLite (data/scraper_cache.db, escrito só com trechos válidos).
+
+    Leitura em modo read-only num connection próprio — a API pública do cache
+    (set/get/has_fresh_entries/purge_expired/close) não expõe isso e o arquivo
+    pode estar aberto por outro processo. Sem arquivo/sem linhas → {}
+    (o endpoint devolve ``null`` honesto).
+    """
+    db_path = cache_module.cache.db_path
+    if not db_path.exists():
+        return {}
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, check_same_thread=False)
+    except sqlite3.Error as exc:
+        logger.warning("sources: cache ilegível em %s (%s); last_success indisponível", db_path, exc)
+        return {}
+    try:
+        out: dict[str, str] = {}
+        for source, ts in conn.execute("SELECT source, MAX(timestamp) FROM cache GROUP BY source"):
+            out[source] = datetime.fromtimestamp(ts, UTC).isoformat()
+        return out
+    finally:
+        conn.close()
+
+
+def _success_rate_per_source() -> dict[str, float]:
+    """ST-3: taxa de sucesso RECENTE por fonte, do audit JSONL do stealth
+    (rotation_events.jsonl): últimos _AUDIT_RATE_WINDOW eventos
+    'success'/'failure' de cada fonte → success / total, arredondado a 3
+    casas. Sem arquivo ou sem eventos → {} (o endpoint devolve ``null``
+    honesto, sem inventar métrica)."""
+    if not _AUDIT_EVENTS_PATH.exists():
+        return {}
+    counts: dict[str, dict[str, int]] = {}
+    try:
+        with open(_AUDIT_EVENTS_PATH, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                kind = event.get("event")
+                if kind not in ("success", "failure"):
+                    continue
+                source = event.get("source")
+                if not isinstance(source, str):
+                    continue
+                slot = counts.setdefault(source, {"success": 0, "failure": 0, "seen": 0})
+                slot["seen"] += 1
+                if slot["seen"] > _AUDIT_RATE_WINDOW:
+                    continue  # fora da janela 'recente'
+                slot[kind] += 1
+    except OSError as exc:
+        logger.warning("sources: auditoria ilegível em %s (%s); success_rate indisponível", _AUDIT_EVENTS_PATH, exc)
+        return {}
+    rates: dict[str, float] = {}
+    for source, slot in counts.items():
+        relevant = slot["success"] + slot["failure"]
+        if relevant:
+            rates[source] = round(slot["success"] / relevant, 3)
+    return rates
+
+
+@app.get("/api/sources")
+def sources() -> dict[str, Any]:
+    """ST-3: status por fonte — estático (config) + métricas reais quando o
+    estado existe.
+
+    - ``enabled``/``priority``: config/default_settings.yaml (sempre disponível);
+    - ``last_success``: ISO UTC da última linha do cache SQLite por fonte
+      (null se a fonte nunca estocou nada);
+    - ``success_rate``: taxa recente da auditoria do stealth (null quando
+      data/stealth_state/rotation_events.jsonl não existe — honesto, não
+      inventado);
+    - ``summary``: contagem total/habilitada (o resumo que ficou FORA do
+      /api/health minimal).
+    """
+    last_success = _last_success_per_source()
+    success_rates = _success_rate_per_source()
+    sources_out: list[dict[str, Any]] = []
+    for name in PROVIDER_NAMES:
+        cfg = getattr(settings.sources, name)
+        sources_out.append({
+            "name": name,
+            "enabled": bool(cfg.enabled),
+            "priority": cfg.priority,
+            "last_success": last_success.get(name),
+            "success_rate": success_rates.get(name),
+        })
+    return {"summary": _api_sources_summary(), "sources": sources_out}
+
+
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    """W-1: sonda de liveness (webapp/CI). 200 + {"status": "ok"}, leve.
-
-    Não depende de cidade/scrapers/cache — só prova que a app FastAPI subiu.
-    O webapp aponta a sua sonda de "API caída" para este endpoint.
-    """
+    """W-1/ST-3: sonda de liveness (webapp/CI). 200 + {"status": "ok"} —
+    MINIMAL de propósito (decisão P1/P4): a sonda do webapp assera exatamente
+    esse shape. O resumo das fontes ficou em GET /api/sources."""
     return {"status": "ok"}
 
 

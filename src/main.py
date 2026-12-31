@@ -1,3 +1,4 @@
+import asyncio
 import io
 import logging
 import os
@@ -11,9 +12,10 @@ from pathlib import Path
 INTERACTIVE_MODE_REMOVED_MESSAGE = (
     "Modo interativo removido: a busca de passagens nao faz mais parte do CLI (Fase 3).\n"
     "Use a API em backend/main.py + webapp, ou os subcomandos do stealth:\n"
-    "  findbus doctor   -> diagnostico do sistema anti-deteccao\n"
-    "  findbus prewarm  -> pre-aquece o pool de saidas (com --force, refresh imediato)\n"
-    "  findbus wipe     -> apaga o estado local (data/stealth_state/, data/browser_profile/, "
+    "  findbus doctor -> diagnostico do sistema anti-deteccao\n"
+    "  findbus prewarm -> pre-aquece o pool de saidas (com --force, refresh imediato)\n"
+    "  findbus prime   -> pre-estoca as top rotas no cache SQLite (data = amanha)\n"
+    "  findbus wipe    -> apaga o estado local (data/stealth_state/, data/browser_profile/, "
     "caches *.db, dumps *.html, logs *.log e malhas_cache.json)"
 )
 
@@ -66,6 +68,152 @@ def _default_data_dir() -> Path:
     para um tmp_path sem tocar os dados reais do repositório.
     """
     return BASE_DIR / "data"
+
+
+# ---------------------------------------------------------------- PR-1
+# `findbus prime`: pré-estoca as top rotas no cache SQLite via o MESMO
+# pipeline do /api/search (backend.safe_search -> scraper.search() com cache).
+
+# Pares (origem, destino) predefinidos — o mesmo nome que
+# CityRepository.resolve() entende. Data padrão do prime: AMANHÃ.
+PRIME_DEFAULT_ROUTES: tuple[tuple[str, str], ...] = (
+    ("São Paulo", "Rio de Janeiro"),
+    ("São Paulo", "Curitiba"),
+    ("São Paulo", "Belo Horizonte"),
+    ("São Paulo", "Fortaleza"),
+    ("São Paulo", "Porto Alegre"),
+)
+
+
+def _parse_prime_routes(raw: str) -> list[tuple[str, str]]:
+    """'São Paulo -> Rio de Janeiro, Curitiba -> Belo Horizonte' → [(o, d), ...].
+
+    Pares separados por vírgula; setor '->' entre origem e destino (strip
+    aplicado). Pares malformados são avisados e pulados (nunca abortam o
+    restante da lista).
+    """
+    pairs: list[tuple[str, str]] = []
+    for chunk in raw.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if "->" not in chunk:
+            log.warning("prime: par inválido %r (use 'Origem -> Destino') — pulando", chunk)
+            continue
+        origin, _, destination = chunk.partition("->")
+        pairs.append((origin.strip(), destination.strip()))
+    return pairs
+
+
+def _prime_run(routes: list[tuple[str, str]], travel_date, force: bool) -> int:
+    """PR-1: roda o pipeline por FONTE (só a perna O->D; as pernas de hub
+    continuam sendo descobertas pelo /api/search quando a busca real roda).
+
+    Regras de cache (API pública do ScraperCache):
+    - entrada FRESCA → pula a fonte (re-estocar não faria sentido: o
+      scraper.search() sairia do cache, sem rede);
+    - --force → purga o EXPIRADO antes e reprocessa todas as fontes; a
+      entrada ainda fresca continua voltando do cache interno do scraper
+      (resultado igual, sem rede), então force re-estoca de fato só o que
+      está vencido/ausente;
+    - trechos só entram no cache com preço válido (comportamento do pipeline).
+    """
+    import src.cache.sqlite_cache as cache_module
+
+    try:
+        import backend.main as backend_main
+    except ImportError as exc:
+        print(f"Prime: backend indisponível ({exc}). "
+              "Instale o extra de API: uv sync --extra backend (ou pip install -e '.[backend]').")
+        return 1
+
+    if force:
+        cache_module.cache.purge_expired()
+        print("Prime: cache expirado purgado (--force) — reprocessando tudo.")
+
+    from src.core.distance import CityRepository
+    repo = CityRepository()
+    enabled = backend_main.get_enabled_scrapers()
+    if not enabled:
+        print("Prime: nenhuma fonte habilitada em config/default_settings.yaml — nada para estocar.")
+        return 1
+
+    total_routes = len(routes)
+    stored = skipped = missing = 0
+    for idx, (origin_name, dest_name) in enumerate(routes, 1):
+        origin = repo.resolve(origin_name)
+        dest = repo.resolve(dest_name)
+        print(f"Prime [{idx}/{total_routes}] {origin_name} -> {dest_name} em {travel_date.isoformat()}")
+        if origin is None:
+            print(f"  origem não encontrada: {origin_name!r} — rota pulada")
+            missing += 1
+            continue
+        if dest is None:
+            print(f"  destino não encontrado: {dest_name!r} — rota pulada")
+            missing += 1
+            continue
+        for source_name, scraper in enabled:
+            key = scraper._cache_key(origin, dest, travel_date)
+            # BE-5/PR-1: checagem por FONTE — a PK do cache inclui source;
+            # 'qualquer fonte fresca' (sources=None) deixaria as demais fontes
+            # frias e o prime não cumpriria o objetivo de aquecer TODAS.
+            fresh = cache_module.cache.has_fresh_entries(*key, sources=[source_name])
+            if not force and fresh:
+                print(f"  {source_name}: fresco no cache — pulando")
+                skipped += 1
+                continue
+            trips = asyncio.run(backend_main.safe_search(scraper, origin, dest, travel_date))
+            if trips:
+                print(f"  {source_name}: {len(trips)} trecho(s) no cache" + ("" if fresh else " (estocado)"))
+                stored += 1
+            else:
+                print(f"  {source_name}: sem trechos (falha de scrape ou sem oferta) — nada estocado")
+                missing += 1
+
+    print(
+        f"Prime concluído: {stored} fonte(s) com trechos, {skipped} pulada(s) (frescas), "
+        f"{missing} falha(s)/não encontrada(s). Data: {travel_date.isoformat()}."
+    )
+    return 0 if missing == 0 else 1
+
+
+def _run_prime(args: list[str]) -> int:
+    """CLI: `findbus prime [--routes 'A -> B,C -> D'] [--date YYYY-MM-DD] [--force]`."""
+    import argparse
+    from datetime import date as date_cls, timedelta
+
+    parser = argparse.ArgumentParser(
+        prog="findbus prime",
+        description="Pré-estoca as top rotas no cache SQLite (pipeline do /api/search).",
+    )
+    parser.add_argument(
+        "--routes",
+        help="sobrescreve a lista padrão; pares 'Origem -> Destino' separados por vírgula "
+             "(ex.: 'São Paulo -> Rio de Janeiro,Curitiba -> Belo Horizonte')",
+    )
+    parser.add_argument("--date", help="data de viagem YYYY-MM-DD (default: amanhã)")
+    parser.add_argument("--force", "-f", action="store_true",
+                        help="re-estoca: purga o expirado e reprocessa tudo (inclusive entradas frescas)")
+    parsed = parser.parse_args(args)
+
+    routes = _parse_prime_routes(parsed.routes) if parsed.routes else [p for p in PRIME_DEFAULT_ROUTES]
+    if not routes:
+        log.error("prime: --routes não gerou par válido (use 'Origem -> Destino')")
+        return 1
+
+    if parsed.date:
+        try:
+            travel_date = date_cls.fromisoformat(parsed.date)
+        except ValueError:
+            log.error("prime: --date inválido %r (use YYYY-MM-DD)", parsed.date)
+            return 1
+    else:
+        travel_date = date_cls.today() + timedelta(days=1)  # padrão: amanhã
+
+    return _prime_run(routes, travel_date, parsed.force)
+
+
+# ---------------------------------------------------------------- fim PR-1
 
 
 def wipe_targets(data_dir: Path) -> list[Path]:
@@ -128,9 +276,10 @@ def cli_entrypoint() -> None:
     # Subcomandos operacionais do stealth (não exigem origem/destino/data):
     #   findbus doctor     -> diagnóstico do sistema anti-detecção
     #   findbus prewarm    -> pré-aquece o pool de saídas (com --force, refresh imediato)
+    #   findbus prime      -> pré-estoca as top rotas no cache SQLite (PR-1)
     #   findbus wipe       -> apaga o estado local (LGPD: canal de eliminação do titular)
     args = sys.argv[1:]
-    if args and args[0] in ("doctor", "prewarm", "wipe"):
+    if args and args[0] in ("doctor", "prewarm", "prime", "wipe"):
         cmd = args[0]
         if cmd == "doctor":
             from src.scrapers.stealth.doctor import main as doctor_main
@@ -142,6 +291,8 @@ def cli_entrypoint() -> None:
             print(f"Prewarm: {n} saídas válidas no pool de saídas"
                   f"{' (refresh imediato)' if force else ''}")
             return
+        if cmd == "prime":
+            sys.exit(_run_prime(args[1:]))
         # cmd == "wipe"
         assume_yes = any(a in ("--yes", "-y") for a in args[1:])
         data_dir = _default_data_dir()

@@ -542,8 +542,138 @@ def test_be3_run_server_bat_aligned_with_sh():
 
 
 def test_w1_health_endpoint_returns_200_ok(client):
-    """W-1: GET /api/health → 200 + {"status": "ok"} (a sonda do webapp aponta
-    para cá; não depende de scrape/cache — só prova que a API está de pé)."""
+    """W-1/ST-3: GET /api/health → 200 + {"status": "ok"} EXATAMENTE (a sonda
+    do webapp assera esse shape; decisão P1: health MINIMAL — o resumo das
+    fontes ficou em GET /api/sources)."""
     resp = client.get("/api/health")
     assert resp.status_code == 200
     assert resp.json() == {"status": "ok"}
+
+
+# ---------------------------------------------------------------- ST-3
+# /api/sources rico + /api/health com resumo de fontes
+
+
+def test_sources_endpoint_static_fields(client):
+    """ST-3: enabled/priority vêm da config (sempre disponíveis); métricas de
+    estado (last_success/success_rate) são null quando não existe métrica —
+    status estático honesto, sem inventar número."""
+    import backend.main as m
+
+    def fake_last():
+        return {}
+
+    def fake_rates():
+        return {}
+
+    with _patch_helpers(fake_last, fake_rates):
+        data = client.get("/api/sources").json()
+    sources = data["sources"]
+    by_name = {s["name"]: s for s in sources}
+    assert set(by_name) == set(m.PROVIDER_NAMES)
+    for name, s in by_name.items():
+        cfg = getattr(main.settings.sources, name)
+        assert s["enabled"] == cfg.enabled
+        assert s["priority"] == cfg.priority
+        # sem estado → métricas honestamente null:
+        assert s["last_success"] is None
+        assert s["success_rate"] is None
+
+
+def test_sources_endpoint_metrics_when_state_exists(client):
+    """ST-3: com last_success/success_rate disponíveis (helpers do main
+    mockados), o endpoint carrega as métricas por fonte."""
+    last = {"clickbus": "2026-09-20T12:00:00+00:00", "buser": "2026-09-20T13:30:00+00:00"}
+    rates = {"clickbus": 0.9, "buser": 0.5}
+    with _patch_helpers(lambda: last, lambda: rates):
+        data = client.get("/api/sources").json()
+    by_name = {s["name"]: s for s in data["sources"]}
+    assert by_name["clickbus"]["last_success"] == last["clickbus"]
+    assert by_name["clickbus"]["success_rate"] == rates["clickbus"]
+    assert by_name["buser"]["last_success"] == last["buser"]
+    # fonte fora dos dicts de métrica → null:
+    assert by_name["flixbus"]["last_success"] is None
+    assert by_name["flixbus"]["success_rate"] is None
+
+
+class _patch_helpers:
+    """Context manager: troca _last_success_per_source/_success_rate_per_source
+    (as funções que o endpoint chama) sem tocar em src/cache."""
+
+    def __init__(self, last_fn, rates_fn):
+        self.last_fn = last_fn
+        self.rates_fn = rates_fn
+        self._saved = None
+
+    def __enter__(self):
+        import backend.main as m
+        self._saved = (m._last_success_per_source, m._success_rate_per_source)
+        m._last_success_per_source = self.last_fn
+        m._success_rate_per_source = self.rates_fn
+        return self
+
+    def __exit__(self, *exc):
+        import backend.main as m
+        m._last_success_per_source, m._success_rate_per_source = self._saved
+        return False
+
+
+def test_sources_last_success_reader_reads_sqlite(tmp_path, monkeypatch):
+    """ST-3: o leitor real de 'last_success' lê MAX(timestamp) por source do
+    cache SQLite (API pública: db_path + connection read-only própria)."""
+    from src.cache.sqlite_cache import ScraperCache
+    from src.core.models import City, TripSegment
+    from datetime import UTC, datetime
+
+    db = tmp_path / "prime_cache.db"
+    cache = ScraperCache(24, db_path=db)
+    sp = City(name="SP", state="SP", lat=-23.5, lon=-46.6)
+    rj = City(name="Rio de Janeiro", state="RJ", lat=-22.9, lon=-43.2)
+    seg = TripSegment(
+        origin_city=sp, destination_city=rj,
+        departure=datetime(2026, 9, 20, 8), arrival=datetime(2026, 9, 20, 12),
+        price_brl=150.0, bus_company="Guaíra", source="clickbus",
+    )
+    cache.set("clickbus", "sp-sp", "rio-de-janeiro-rj", "2026-09-20", [seg])
+    cache.close()
+
+    import backend.main as m
+    monkeypatch.setattr(m.cache_module.cache, "db_path", db)
+    result = m._last_success_per_source()
+    assert set(result) == {"clickbus"}
+    ts = datetime.fromisoformat(result["clickbus"])
+    assert ts.tzinfo == UTC  # ISO em UTC, não local
+    assert abs((ts - datetime.now(UTC)).total_seconds()) < 120  # agora (UTC)
+
+
+def test_sources_rate_reader_reads_audit_jsonl(tmp_path, monkeypatch):
+    """ST-3: o leitor de taxa lê o audit JSONL do stealth — janela dos últimos
+    20 eventos success/failure por fonte; arquivo ausente → {} (null honesta)."""
+    import json as _json
+    import backend.main as m
+
+    audit = tmp_path / "rotation_events.jsonl"
+    audit.write_text("\n".join([
+        _json.dumps({"ts": 1.0, "event": "success", "source": "clickbus"}),
+        _json.dumps({"ts": 2.0, "event": "failure", "source": "clickbus"}),
+        _json.dumps({"ts": 3.0, "event": "success", "source": "clickbus"}),
+        _json.dumps({"ts": 4.0, "event": "pair_selected", "source": "buser"}),  # fora da métrica
+        _json.dumps({"ts": 5.0, "event": "failure", "source": "buser"}),
+    ]), encoding="utf-8")
+    monkeypatch.setattr(m, "_AUDIT_EVENTS_PATH", audit)
+    rates = m._success_rate_per_source()
+    assert rates["clickbus"] == 0.667  # round(2/3, 3) — janela de 20 eventos
+    assert rates["buser"] == 0.0
+
+    # sem arquivo: métrica indisponível (não inventada):
+    monkeypatch.setattr(m, "_AUDIT_EVENTS_PATH", tmp_path / "inexistente.jsonl")
+    assert m._success_rate_per_source() == {}
+
+
+def test_sources_summary_matches_config(client):
+    """ST-3: o resumo total/habilitada (que ficou FORA do /api/health minimal)
+    sai em /api/sources['summary'] e casa com a config."""
+    with _patch_helpers(lambda: {}, lambda: {}):
+        summary = client.get("/api/sources").json()["summary"]
+    enabled = sum(1 for n in main.PROVIDER_NAMES if getattr(main.settings.sources, n).enabled)
+    assert summary == {"total": len(main.PROVIDER_NAMES), "enabled": enabled}
