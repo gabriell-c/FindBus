@@ -55,14 +55,18 @@ jobs:
     env:
       FINDBUS_PACING_DISABLED: "1"
 
+    # Action tags bumped 2026-12 (CI-1) to the Node 24 majors — checkout
+    # v7 / setup-uv v10.4.2 / setup-node v7 (the runner's Node.js 20
+    # runtime is deprecated); verification + rationale in docs/ci.md
+    # ("Action runtimes").
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # uv provides the Python toolchain and the project venv; the cache
       # (keyed on uv.lock) makes installs fast on the nightly run too.
       - name: Set up uv (Python 3.13)
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.12.x"
           python-version: "3.13"
@@ -114,13 +118,13 @@ jobs:
     # (tests/e2e_seed_cache.py) — no OTA network, no proxy pool burn.
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Same uv pattern as the fast/integration jobs: Python 3.13 + the
       # locked environment (dev + backend extras carry pytest, uvicorn,
       # fastapi and the scraper stack).
       - name: Set up uv (Python 3.13)
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.12.x"
           python-version: "3.13"
@@ -169,8 +173,11 @@ jobs:
       # file is written to the repo root so the teardown below finds it.
       # Direct `node` launch keeps the PID exact (an `npm run` wrapper
       # would be a wrapper whose child outlives the kill).
+      # Node 24 LTS: alinhado com @types/node ^24 do webapp/package.json
+      # (mesma justificativa do job `webapp` em ci.yml; CI-1: setup-node
+      # v7 roda em node24 — v4/v5 miram node20, runtime deprecated no runner).
       - name: Set up Node.js (24 LTS)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm

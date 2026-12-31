@@ -34,7 +34,7 @@ same ref are cancelled by newer pushes).
 
 ### `fast` (ubuntu-latest) / `fast-windows` (windows-latest)
 
-1. `astral-sh/setup-uv@v5` (uv `0.12.x`, Python `3.13`, `cache: true` keyed
+1. `astral-sh/setup-uv@v10.4.2` (uv `0.12.x`, Python `3.13`, `cache: true` keyed
    on `uv.lock`), then `uv sync --locked --extra dev --extra backend` —
    locked env + dev extras
    (pytest, ruff, black) + backend extra (fastapi & friends). Needed even at
@@ -58,7 +58,21 @@ same ref are cancelled by newer pushes).
    `integration`-marked tests (real network) and `test_e2e_browser.py`
    (needs servers + a browser) keep running in the nightly job instead.
    The fast suite stays seconds on a runner (the test count grows with
-   the repo — 246 at the time of writing).
+   the repo — 302 at the time of writing, plus 4 `integration`-marked
+   tests deselected by the addopt).
+4. **Coverage (CV-1, explicit target):**
+   `pytest tests/ --cov=src --cov-report=term:skip-covered
+   --cov-report=json:coverage.json -q --ignore=tests/test_e2e_browser.py`
+   — a second, instrumented pass of the fast suite that prints the
+   `TOTAL` line (the `term:skip-covered` report lists only the files
+   below 100%) and writes `coverage.json`, uploaded as the
+   `coverage-report` artifact (`actions/upload-artifact@v7`). `--cov`
+   is deliberately **not** in the `[tool.pytest]` addopts, so the gate
+   in step 3 stays lean and the fast gate does not fail on coverage
+   percentage (no floor/threshold is enforced — coverage is observed,
+   not gated). How to read the artifact: "Cobertura (CV-1)" below.
+   Cost: one extra suite run (~1–3 min on a runner); still inside the
+   job's `timeout-minutes: 10` budget.
 
 ### `webapp` (ubuntu-latest)
 
@@ -151,7 +165,7 @@ cache** (`data/scraper_cache.db`), not from the network:
    `screenshots/` (gitignored; the runner is ephemeral).
 5. An `always()` teardown kills **only** the two registered PIDs.
 
-Job steps: check out → `astral-sh/setup-uv@v5` (Python 3.13, same pattern
+Job steps: check out → `astral-sh/setup-uv@v10.4.2` (Python 3.13, same pattern
 as the fast job) → `uv sync --locked --extra dev --extra backend` →
 Playwright
 Chromium (`install-deps` + `install`) → seed → backend → webapp
@@ -159,6 +173,100 @@ Chromium (`install-deps` + `install`) → seed → backend → webapp
 suite (pytest with `test_e2e.py`, `test_e2e_browser.py` and the
 `e2e_next16_flow_check.py` module import) → Next 16 flow check
 (`uv run python tests/e2e_next16_flow_check.py`) → teardown.
+
+## Action runtimes (Node 24)
+
+Em 2026-12 o runtime **Node.js 20** dos runners foi deprecated: ações
+que rodam em `node20` passaram a emitir o warning "Node.js 20 is
+deprecated" em todo run. Todos os `uses:` dos dois workflows foram
+subidos para majors que rodam em **node24** (CI-1, 2026-12):
+
+| Ação | Antes | Agora | Runtime verificado |
+|---|---|---|---|
+| `actions/checkout` | `@v4` | `@v7` | node24 |
+| `actions/setup-node` | `@v4` | `@v7` | node24 |
+| `astral-sh/setup-uv` | `@v5` | `@v10.4.2` (pin exato) | node24 |
+| `actions/upload-artifact` | (não usávamos) | `@v7` (novo, step de coverage) | node24 |
+
+**Como foi verificado:** o campo `runs.using` do `action.yml` de cada
+tag (fontes: `github.com/<repo>/releases` e o `action.yml` de cada tag,
+confere-se 2026-12-31):
+
+- `actions/checkout`: `v5`/`v6`/`v7` = `node24`; `v4` = `node20` (deprecated).
+- `actions/setup-node`: `v5`/`v6`/`v7` = `node24`; `v4` = `node20` (deprecated).
+- `astral-sh/setup-uv`: `v7`+ = `node24`; **`v6` e abaixo = `node20`** — por
+  isso o bump é p/ major 7+, não p/ "a menor tag mais alta".
+- `actions/upload-artifact`: `v6`/`v7` = `node24`; `v5` = `node20`.
+
+**Decisões:**
+
+- `setup-uv` parou de publicar tag "crua" de major depois de `v7`
+  (só existem `v4`…`v7` sem sufixo; `v8`/`v9`/`v10` existem apenas
+  como `vX.Y.Z`). O workflow usa o **pin exato `@v10.4.2`** (tag mais
+  recente do repo): reproduzível, alinhado com a filosofia
+  `uv sync --locked`. Atualização futura: trocar o número exato.
+- Inputs em uso continuam estáveis nos majors escolhidos:
+  `version`/`python-version`/`enable-cache` (setup-uv),
+  `node-version`/`cache`/`cache-dependency-path` (setup-node),
+  `name`/`path` (upload-artifact).
+- Breaking changes conferidas nos majors pulados:
+  - `setup-uv` v9.0.0: default de `prune-cache` → `false` (o save do
+    cache retém versões de Python não usadas — só o tamanho do cache
+    muda, não a correção).
+  - `setup-uv` v10.0.0: cache automático desligado em "sensitive
+    events" (medida de segurança) — não afeta `push` em `main` nem o
+    cron (ambos usam `enable-cache: true` de propósito).
+  - `checkout` v7.0.0: bloqueia checkout de PR de fork em
+    `pull_request_target`/`workflow_run` (supply-chain) — nossos
+    triggers são `push`/`pull_request`, fora do alcance; e o workflow
+    não consome secrets (`permissions: read-all`).
+- **Regra de manutenção:** se a tag mais recente de alguma ação ainda
+  não rodar em node24, mantém-se a tag atual e documenta-se o motivo
+  aqui (sem "fingir" um bump).
+
+## Cobertura (CV-1)
+
+- `pytest-cov` entrou no extra `dev` do `pyproject.toml` (floor
+  `pytest-cov>=7.0.0`; o `uv.lock` resolve `pytest-cov 7.1.0` +
+  `coverage 7.18.1`). A suíte padrão **segue sem `--cov`**: o
+  `[tool.pytest] addopts` continua apenas `-m 'not integration'` —
+  o gate rápido (passo 3 acima) não paga overhead de medição e
+  cobertura **não é floor/gate**: o % é observado, não bloqueante.
+- O alvo explícito é o passo 4 do job `fast` (ci.yml): um segundo
+  passe da suíte rápida instrumentado (`--cov=src`) que escreve
+  `coverage.json` e o sobe como artifact **`coverage-report`**.
+
+**Como ler o artifact** (em qualquer run do `fast`):
+
+1. Na página do run, seção *Artifacts* → baixar **`coverage-report`**
+   (contém `coverage.json`).
+2. `coverage.json` é o formato padrão da coverage.py:
+   - `% global` → `totals.percent_covered`;
+   - `% por arquivo/módulo` → `files["src/..."].summary.percent_covered`
+     (arquivos com 100% podem sumir do relatório `term` — o `skip-covered`
+     lista só o que cobre abaixo de 100%).
+3. Atalho num terminal:
+   - % global:
+     `python -c "import json; print(json.load(open('coverage.json'))['totals']['percent_covered'], '%')" `
+   - 5 piores módulos:
+     ```bash
+     python - <<'EOF'
+     import json
+     files = json.load(open('coverage.json'))['files']
+     worst = sorted(files.items(), key=lambda kv: kv[1]['summary']['percent_covered'])
+     for path, info in worst[:5]:
+         print(f"{info['summary']['percent_covered']:5.1f}%  {path}")
+     EOF
+     ```
+
+**Medida de referência local (2026-12-31, suíte de 302 testes verde):**
+TOTAL **76%** (2849 stmts, 694 missed); piores módulos:
+`src/scrapers/clickbus.py` 49%, `src/scrapers/stealth/doctor.py` 51%,
+`src/scrapers/stealth/captcha.py` 52%, `src/scrapers/buser.py` 54%,
+`src/scrapers/stealth/exit_pool.py` 58% — os primeiros são esperados
+(`clickbus` tem o formulário-humano com fallbacks que só a suíte de
+integração exercita de verdade; `src/main.py` está a 89% após o PR-1
+com `findbus prime`).
 
 ## Local equivalents
 
@@ -171,6 +279,11 @@ uv run ruff check src/ tests/
 
 # 3. Fast suite (hermetic test_e2e.py in; browser e2e out)
 uv run pytest tests/ -q --ignore=tests/test_e2e_browser.py
+
+# 3b. Coverage (CV-1 — same explicit target as the CI `fast` job;
+#     writes coverage.json at the repo root: a generated artifact,
+#     review the numbers and delete it — do not commit)
+uv run pytest tests/ --cov=src --cov-report=term:skip-covered --cov-report=json:coverage.json -q --ignore=tests/test_e2e_browser.py
 
 # 4. Webapp build + component tests
 cd webapp && npm ci && npm run build && npm run lint && npm run test
@@ -215,7 +328,10 @@ Dependências são atualizadas **manualmente**, quando necessário:
   requests, beautifulsoup4). Após mudar versão: `uv lock` (o `uv.lock` é a
   fonte da verdade; `uv lock --check` no CI garante coerência).
 - **npm** — `webapp/package-lock.json` (rodar `npm install <pkg>@<ver>` em `webapp/`).
-- **github-actions** — atualizar as tags `@vN` nos workflows quando quiser.
+- **github-actions** — atualizar as tags dos actions nos workflows quando
+  quiser: a maioria usa major tag (`@vN`); `astral-sh/setup-uv` usa pin
+  exato `@vX.Y.Z` (o repo não publica mais major tag "crua" — ver
+  "Action runtimes (Node 24)").
 
 Para reativar atualizações automáticas no futuro: recriar um
 `.github/dependabot.yml` com os ecossistemas `pip` (diretório `/`,

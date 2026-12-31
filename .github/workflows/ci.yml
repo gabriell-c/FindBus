@@ -43,14 +43,22 @@ jobs:
     timeout-minutes: 10
 
     steps:
+      # Action tags bumped 2026-12 (CI-1) to the Node 24 majors: the
+      # runner's Node.js 20 runtime is deprecated ("Node.js 20 is
+      # deprecated" warning). Verified against each repo's tags:
+      # checkout v7 / setup-node v7 / upload-artifact v7 run on node24,
+      # and setup-uv v7+ runs on node24 (setup-uv v6 and earlier are
+      # still node20; setup-uv stopped making bare major tags after v7,
+      # so it is pinned to the exact v10.4.2). Rationale + verification
+      # in docs/ci.md ("Action runtimes").
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # uv provides the Python toolchain (3.13) and the project venv.
-      # `enable-cache: true` (input do setup-uv v5) caches o download directory, keyed on uv.lock,
+      # `enable-cache: true` (input do setup-uv v10.4.2) caches o download directory, keyed on uv.lock,
       # so dependency downloads are fast on every run.
       - name: Set up uv (Python 3.13)
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.12.x"
           python-version: "3.13"
@@ -82,6 +90,21 @@ jobs:
       - name: Run fast test suite
         run: uv run pytest tests/ -q --ignore=tests/test_e2e_browser.py
 
+      # Coverage (CV-1): an EXPLICIT target — `--cov` is deliberately NOT in
+      # the [tool.pytest] addopts, so the fast gate above stays lean (no
+      # measurement overhead, no coverage.json churn). This step measures
+      # src/ with pytest-cov: `term:skip-covered` prints only the files
+      # below 100% plus the TOTAL % line; `json:coverage.json` feeds the
+      # artifact below (read it per docs/ci.md, "Cobertura").
+      - name: Run coverage report (pytest-cov)
+        run: uv run pytest tests/ --cov=src --cov-report=term:skip-covered --cov-report=json:coverage.json -q --ignore=tests/test_e2e_browser.py
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: coverage.json
+
   fast-windows:
     name: fast — lint + unit tests (Windows)
     runs-on: windows-latest
@@ -91,10 +114,10 @@ jobs:
     # Windows, so a platform-specific failure there must be caught here.
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up uv (Python 3.13)
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.12.x"
           python-version: "3.13"
@@ -120,12 +143,12 @@ jobs:
     # the committed package-lock.json, production build, then eslint.
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Node 24 LTS: alinhado com @types/node ^24 do webapp/package.json
       # (Next.js engines floor: >=20.9.0).
       - name: Set up Node.js (24 LTS)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
