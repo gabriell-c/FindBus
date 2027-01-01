@@ -141,7 +141,7 @@ findbus/
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
 ├── scripts/                  # one-shots versionados (dedup_cities.py, probes _probe_*.py, qa_manual_simulation.py, run_browser_test.py)
-└── tests/                    # suíte rápida (631, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 133 testes próprios em 18 arquivos em `webapp/test/` (Vitest)
+└── tests/                    # suíte rápida (638, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 134 testes próprios em 18 arquivos em `webapp/test/` (Vitest)
 ```
 
 **Relógio e fusos (UT-1/UT-2, `src/utc.py`):** as expirações de cache,
@@ -610,7 +610,7 @@ Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pag
 
 ## Testes
 
-O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **133 testes de componente da webapp (Vitest, em 18 arquivos)**. A suíte rápida cresce com o repositório (**631** testes em 01/01/2027, depois da onda T1–T31; antes era 386); as contagens exatas ficam no CI/`docs/ci.md`.
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **134 testes de componente da webapp (Vitest, em 18 arquivos)**. A suíte rápida cresce com o repositório (**638** testes em 01/01/2027, depois da onda T1–T31; antes era 386); as contagens exatas ficam no CI/`docs/ci.md`.
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 
@@ -698,7 +698,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 | **UTC (UT-1/UT-2)** | ✅ Concluído | expirações em UTC-epoch (`src/utc.py`) — reprodutível entre fusos/máquinas; datas de usuário e horas mudas do pacer seguem BRT |
 | **Cobertura (CV-1)** | ✅ Concluído | passo instrumentado (`--cov=src`) **no job diário `integration` (T29, 2027-01)** + artifact `coverage-report` — medida observada, **não** gate |
 | **Onda BFF** | ✅ Concluído | 7/7 fontes com caminho BFF: FlixBus, DeOnibus, Buson e BlaBlaCar (módulos `*_bff.py` com curl_cffi, BFF 1ª + fallback browser intacto; ClickBus/Buser já tinham BFF; QueroPassagem já era HTTP direto); suíte rápida 302 → 386 |
-| **Onda T1–T31** | ✅ Concluído | **8/8 fontes BFF** (BusBud T14 + qpx BFF T15 reativada); dados aditivos `TripSegment` (T3) + guard FlixBus (T4); sentinela de drift BFF (T1) + métricas por fonte (T2) + validador multi-alvo do pool (T13); `price_history` (T7) / `prices/calendar` (T8) / combo ida&volta (T9) / `passengers` (T10) / `watches` (T11) / `price_conflict` (T12); CLI `status`/`report`/`cities` + `prime --smart` (T5/T6/T26/T27/T28); webapp URL state/favoritos/calendário/a11y/.ics/summary/code-split/`SourcesPanel`+métricas (T18–T25); hardening de deploy público (T30); cobertura no CI diário (T29); higiene hermeticidade (T31). Suíte rápida 386 → **631**; webapp 65 → **133** |
+| **Onda T1–T31** | ✅ Concluído | **8/8 fontes BFF** (BusBud T14 + qpx BFF T15 reativada); dados aditivos `TripSegment` (T3) + guard FlixBus (T4); sentinela de drift BFF (T1) + métricas por fonte (T2) + validador multi-alvo do pool (T13); `price_history` (T7) / `prices/calendar` (T8) / combo ida&volta (T9) / `passengers` (T10) / `watches` (T11) / `price_conflict` (T12); CLI `status`/`report`/`cities` + `prime --smart` (T5/T6/T26/T27/T28); webapp URL state/favoritos/calendário/a11y/.ics/summary/code-split/`SourcesPanel`+métricas (T18–T25); hardening de deploy público (T30); cobertura no CI diário (T29); higiene hermeticidade (T31). Suíte rápida 386 → **638**; webapp 65 → **134** |
 | Cache | ✅ Funcional | SQLite, TTL 6h, cache-first (expiração estocada em UTC-epoch) + tabelas aditivas `price_history`/`watches` |
 | API REST / Frontend | ✅ Funcionais | FastAPI (`backend/`, extra `backend`) + Next.js 16 (`webapp/`), CORS restrito a localhost (T30: abrível por env em deploy público) |
 

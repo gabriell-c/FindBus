@@ -186,9 +186,9 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - **CI/hardening (T29/T30):** custo medido em minutos/job + 2º passe de cobertura movido p/ o job diário (T29); hardening de deploy público 100% stdlib (T30, ver seção de Segurança acima)
 - **Higiene (T31):** testes que escreviam em `data/stealth_state/rotation_events.jsonl` real viram p/ `tmp_path`; `data/cities.db` (órfão citado no mapa da onda) **não existia na árvore nem no histórico git — nada p/ ligar/remover** (veredicto registrado na integração)
 - **N2 (inventário LGPD):** `data/search_cache.db` era um artefato órfão de 2026 (0 bytes, zero referência — o "search_cache" do `distance.py` é um dict em memória): **removido** e o inventário fechado por PADRÃO — o glob `data/*.db` do `findbus wipe` cobre qualquer `.db` legado/órfão (documentado na docstring de `wipe_targets`)
-- **Fechamento pós-QA (correções dos vereditos da onda):** **T11 metade CLI** — `findbus watch add/list/check/remove` (`src/cli_watch.py`; `check --refresh` reusa o pipeline do `prime`, exit 1 = disparou); **C1** — upsert de watch p/ triplo de OUTRO watch vira `WatchConflict` → 409 (antes era 500 de `sqlite3.IntegrityError`); **C2** — capacidade diária do `findbus status` agora usa `available_healthy` do pool (antes `total_registered` — inflada ~3,5×); **P1** — `record_bff_drift` deduplica zeros com shape estável (`_last_bff_drift_shape`: mesmo shape sem chaves faltantes não re-grava — sem falso alerta nem absolvição prolongada); **P4** — a região `aria-live` do streaming existe **desde o início do loading** (antes do 1º lote, senão leitores de tela não anunciavam a 1ª chegada); **N1** — contagens de suíte recalculadas
+- **Fechamento pós-QA (correções dos vereditos da onda):** **T11 metade CLI** — `findbus watch add/list/check/remove` (`src/cli_watch.py`; `check --refresh` reusa o pipeline do `prime`, exit 1 = disparou); **C1** — upsert de watch p/ triplo de OUTRO watch vira `WatchConflict` → 409 (antes era 500 de `sqlite3.IntegrityError`); **C2** — capacidade diária do `findbus status` agora usa `available_healthy` do pool (antes `total_registered` — inflada ~3,5×); **P1** — `record_bff_drift` deduplica zeros com shape estável (`_last_bff_drift_shape`: mesmo shape sem chaves faltantes não re-grava — sem falso alerta nem absolvição prolongada); **P4** — a região `aria-live` do streaming existe **desde o início do loading** (antes do 1º lote, senão leitores de tela não anunciavam a 1ª chegada); **N1** — contagens de suíte recalculadas; **P2** — guard T4 do FlixBus compara o dia LOCAL da operadora (fuso da API), não o dia BRT-convertido: partida noturna de 23:40 numa cidade UTC-4 (Rio Branco, Acre) não é mais descartada como "vazamento" (`_parse_bff_datetime` devolve `(brt_naive, local_date)`); **P3** — a grade de calendário tem teto PRÓPRIO de fan-out (`CALENDAR_FANOUT_DEADLINE_S = 45s`, nunca acima do global) e o DateGrid carrega um guard de 60s/abort — a UI não segura o fetch até os 240s; o combo ida&volta (T9) continua no prazo global; **N3** — o teto de 10 watches é garantido ATOMICAMENTE no `upsert_watch` (verificação no mesmo lock + `ON CONFLICT` p/ triplo repetido; `WatchCapExceeded` → 409) — check-then-insert concorrente não estoura o teto nem vira IntegrityError
 
-- Contagens atuais: suíte rápida **631** testes (inclui os 14 do hermético `test_e2e.py`) + 4 `integration` + 5 e2e manuais; webapp **133** testes Vitest em 18 arquivos (`webapp/test/`)
+- Contagens atuais: suíte rápida **638** testes (inclui os 14 do hermético `test_e2e.py`) + 4 `integration` + 5 e2e manuais; webapp **134** testes Vitest em 18 arquivos (`webapp/test/`)
 
 ## Hooks Configurados
 - **SessionEnd**: Roda testes core ao final de cada sessão
@@ -212,7 +212,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   `test_e2e_browser.py` (fluxo completo no browser, manual por padrão); o CI diário roda o
   fluxo offline com cache semeada (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
   + a checagem de fluxo do Next 16 (`tests/e2e_next16_flow_check.py`)
-- **Total: suíte rápida (631 testes, inclui os 14 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 5 testes no e2e de browser manual + 133 de componente da webapp (Vitest, 18 arquivos em `webapp/test/`)**
+- **Total: suíte rápida (638 testes, inclui os 14 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 5 testes no e2e de browser manual + 134 de componente da webapp (Vitest, 18 arquivos em `webapp/test/`)**
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`; `test_e2e.py` é hermético e **entra** no gate)
   - Componentes (webapp): `cd webapp && npm run test` (Vitest)
@@ -224,7 +224,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 ## CI
 - `.github/workflows/ci.yml` — jobs `fast` (ubuntu; suíte rápida + ruff), `fast-windows`
   (windows) e `webapp` (npm ci + next build + eslint + **Vitest** `npm run test` —
-  133 testes em 18 arquivos), a cada push/PR em `main`
+  134 testes em 18 arquivos), a cada push/PR em `main`
 - `.github/workflows/integration-daily.yml` — jobs `integration` (suíte de rede real;
   **T29 (2027-01): 2º passe instrumentado de cobertura CV-1 (`--cov=src` + artifact
   `coverage-report`) AGORA roda aqui**, ANTES da suíte de rede — uma falha de rede
