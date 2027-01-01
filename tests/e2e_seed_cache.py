@@ -52,6 +52,7 @@ from src.core.distance import CityRepository, filter_viable_hubs
 from src.core.models import City, TripSegment
 from src.scrapers import (
     BlaBlaCarScraper,
+    BusBudScraper,
     BuserScraper,
     BusonScraper,
     ClickBusScraper,
@@ -104,10 +105,12 @@ _BUS_COMPANIES: dict[str, str] = {
     "deonibus": "Itaó",
     "buson": "Marataísa",
     "blablacar": "BlaBlaCar",
+    # T14: mesma empresa dos fixtures do BFF (tests/test_busbud_bff.py).
+    "busbud": "Expresso do Sul",
 }
 
-# Espelha ``get_enabled_scrapers`` (backend/main.py): os 7 providers
-# habilitados em config/default_settings.yaml.
+# Espelha ``get_enabled_scrapers`` (backend/main.py): os 8 providers
+# habilitados em config/default_settings.yaml (T14 acrescentou o busbud).
 SCRAPER_CLASSES = (
     ClickBusScraper,
     BuserScraper,
@@ -116,6 +119,7 @@ SCRAPER_CLASSES = (
     DeOnibusScraper,
     BusonScraper,
     BlaBlaCarScraper,
+    BusBudScraper,
 )
 
 
