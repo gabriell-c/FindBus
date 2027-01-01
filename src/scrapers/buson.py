@@ -1,15 +1,21 @@
-"""Buson scraper - API direta com Camoufox."""
+"""Buson scraper - BFF direta (napi v3 da BusBud) 1ª + Camoufox sync como fallback."""
 from __future__ import annotations
 
 import logging
-import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date
 
 from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
+# `parse_buson_trip` mora no módulo BFF (parser do payload napi) — reexportado
+# aqui pra compatibilidade com quem já importava de `src.scrapers.buson`.
+from src.scrapers.buson_bff import (
+    fetch_buson_bff,
+    parse_buson_bff,
+    parse_buson_trip,  # noqa: F401
+)
 from src.scrapers.utils.stealth import human_delay_ms
 from src.scrapers.stealth.block_detector import detect_challenge
 from src.scrapers.stealth.captcha import try_solve_challenge
@@ -23,63 +29,9 @@ log = logging.getLogger(__name__)
 _executor = ThreadPoolExecutor(max_workers=4)
 
 
-def parse_buson_trip(trip: dict, origin: City, destination: City, travel_date: date) -> TripSegment | None:
-    """Extrai uma viagem da resposta da API do Buson."""
-    # Extrair informações do segment_xid
-    # Formato: COMPANHIA:TIPO:2026-09-29T22:40:00:2026-09-30T05:10:00
-    prices = trip.get("prices", [])
-    if not prices:
-        return None
-
-    price_data = prices[0]
-    segment_xid = price_data.get("segment_xids", [""])[0]
-    # Formato: COMPANY:TYPE:YYYY-MM-DDTHH:MM:SS:YYYY-MM-DDTHH:MM:SS
-    # Usar regex para extrair corretamente os timestamps completos
-    match = re.match(
-        r"^(.+?):(.+?):(\d{4}-\d{2}-\d{2}T[\d:]+):(\d{4}-\d{2}-\d{2}T[\d:]+)$",
-        segment_xid,
-    )
-    if not match:
-        return None
-
-    company = match.group(1)
-    bus_type = match.group(2)
-    dep_str = match.group(3)
-    arr_str = match.group(4)
-
-    try:
-        dep = datetime.fromisoformat(dep_str)
-        arr = datetime.fromisoformat(arr_str)
-        # Verificar se a chegada é no dia seguinte antes de ajustar
-        if arr.date() != dep.date():
-            # Chegada no dia seguinte - ajustar para o dia da viagem + 1
-            arr = arr.replace(year=travel_date.year, month=travel_date.month, day=travel_date.day) + timedelta(days=1)
-        else:
-            # Mesmo dia - ajustar para o dia da viagem
-            arr = arr.replace(year=travel_date.year, month=travel_date.month, day=travel_date.day)
-        # Ajustar partida para o dia da viagem
-        dep = dep.replace(year=travel_date.year, month=travel_date.month, day=travel_date.day)
-    except (ValueError, TypeError):
-        return None
-
-    # Extrair preço
-    total_cents = price_data.get("total", 0)
-    price_brl = total_cents / 100
-
-    return TripSegment(
-        origin_city=origin,
-        destination_city=destination,
-        departure=dep,
-        arrival=arr,
-        price_brl=round(price_brl, 2),
-        bus_company=company,
-        source="buson",
-        bus_type=bus_type,
-    )
-
-
 class BusonScraper(BaseScraper):
-    """Scraper Buson: API direta com Camoufox."""
+    """Scraper Buson: BFF direta (napi v3 da BusBud, sem browser) 1º,
+    Camoufox como fallback (padrão ClickBus)."""
 
     source_name: str = "buson"
 
@@ -87,13 +39,26 @@ class BusonScraper(BaseScraper):
         return "https://www.buson.com.br"
 
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
-        """Executado em thread separada — Camoufox sync + par (saída, identidade)
-        via orquestrador."""
+        """Executado em thread separada — BFF direta + par (saída, identidade)
+        via orquestrador (o retry por IP direto vale só pro caminho browser)."""
         log.info(f"Buson: buscando {origin.name} -> {destination.name} em {travel_date}")
 
         session = orchestrator.begin_search(self.source_name)
         try:
-            # Passada principal + retry por IP direto (fluxo centralizado)
+            # 1) Tentativa barata: BFF direta (napi v3 que o front do Buson chama)
+            bff_data = fetch_buson_bff(origin, destination, travel_date,
+                                       proxies=session.proxies)
+            if bff_data:
+                bff_trips = parse_buson_bff(bff_data, origin, destination, travel_date)
+                if bff_trips:
+                    log.info(f"Buson: {len(bff_trips)} trechos via BFF direta (sem browser)")
+                    session.report()
+                    return bff_trips
+                log.warning("Buson: BFF trouxe dados mas nenhum segmento válido — usando browser")
+            else:
+                log.info("Buson: BFF indisponível — usando browser")
+
+            # 2) Camoufox: passada principal + retry por IP direto (fluxo centralizado)
             return self._scrape_with_direct_retry(
                 session, self._scrape_camoufox, origin, destination, travel_date
             )
