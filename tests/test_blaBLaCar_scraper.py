@@ -35,10 +35,15 @@ class _FakeSession:
 
 
 def _patch_orchestrator():
-    """Desativa o orquestrador real (rede/pacing) nos testes de browser."""
+    """Desativa o orquestrador real (rede/pacing) nos testes de browser.
+
+    ``fetch_blablacar_bff`` (BFF 1º do ``_search_sync``) também é desligado:
+    sem rede, a orquestração deve provar o fallback p/ o caminho Camoufox.
+    """
     return [
         patch.object(_stealth_orch, "begin_search", return_value=_FakeSession()),
         patch.object(_stealth_orch, "retry_direct", return_value=None),
+        patch("src.scrapers.blablacar.fetch_blablacar_bff", return_value=None),
     ]
 
 

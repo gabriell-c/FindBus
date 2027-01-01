@@ -1,4 +1,5 @@
-"""BlaBlaCar scraper - Camoufox sync no DOM real."""
+"""BlaBlaCar scraper - BFF direta 1ª (blablacar_bff) + Camoufox sync no DOM real
+como fallback."""
 from __future__ import annotations
 
 import logging
@@ -11,6 +12,7 @@ from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
+from src.scrapers.blablacar_bff import fetch_blablacar_bff, parse_blablacar_bff
 from src.scrapers.utils.stealth import human_delay_ms
 from src.scrapers.stealth.block_detector import detect_challenge
 from src.scrapers.stealth.captcha import try_solve_challenge
@@ -207,14 +209,30 @@ class BlaBlaCarScraper(BaseScraper):
             fox.__exit__(None, None, None)
 
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
-        """Executado em thread separada — Camoufox sync + par (saída, identidade)
-        via orquestrador."""
+        """Executado em thread separada — BFF direta 1ª, Camoufox sync + par
+        (saída, identidade) via orquestrador como fallback."""
         url = self._build_search_url(origin, destination, travel_date)
         log.info(f"BlaBlaCar: acessando {url}")
 
         session = orchestrator.begin_search(self.source_name)
         try:
-            # Passada principal + retry por IP direto (fluxo centralizado)
+            # 1) Tentativa barata: BFF direta (SSR com cache embutida do
+            #    /trip/search/v9, mesma saída do par)
+            bff_data = fetch_blablacar_bff(origin, destination, travel_date,
+                                           proxies=session.proxies)
+            if bff_data:
+                bff_trips = parse_blablacar_bff(
+                    bff_data, origin, destination, travel_date, booking_url=url
+                )
+                if bff_trips:
+                    log.info(f"BlaBlaCar: {len(bff_trips)} trechos via BFF direta")
+                    session.report()
+                    return bff_trips
+                log.warning("BlaBlaCar: BFF trouxe dados mas nenhum segmento válido")
+            else:
+                log.info("BlaBlaCar: BFF indisponível, usando browser")
+
+            # 2) Passada principal + retry por IP direto (fluxo centralizado)
             return self._scrape_with_direct_retry(
                 session, self._scrape_camoufox, origin, destination, travel_date, url
             )

@@ -1,0 +1,2217 @@
+{
+ "searchUUID": "f63793e6-004e-4765-9f4b-581045ae37fb",
+ "searchFlowUUID": "25857048-023e-45ae-8c3d-0b830345f680",
+ "resultsContent": {
+  "type": "RESULTS",
+  "resultsDatetime": "2027-01-08T00:00:00Z",
+  "searchItems": [
+   {
+    "type": "SUMMARY_HEADER",
+    "id": "SUMMARY_HEADER_0",
+    "date": "Sexta-feira, 8 de janeiro",
+    "departure": "São Paulo",
+    "arrival": "Rio de Janeiro",
+    "numberOfResults": "126 viagens disponíveis"
+   },
+   {
+    "type": "HIGHLIGHTED_TRIPS",
+    "id": "HIGHLIGHTED_TRIPS_0",
+    "trips": [
+     {
+      "profile": {
+       "type": "CARRIER",
+       "name": "AGUIA FLEX",
+       "logo": {
+        "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9869%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=2ea0b77976f485574ac37503292bcffe",
+        "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9869%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=2ea0b77976f485574ac37503292bcffe"
+       }
+      },
+      "additionalInfo": "Semileito   Aguiaflex",
+      "price": {
+       "prefix": "A partir de",
+       "tokenizedPrice": [
+        {
+         "type": "CURRENCY",
+         "value": "R$ "
+        },
+        {
+         "type": "INTEGER",
+         "value": "112"
+        },
+        {
+         "type": "FRACTION",
+         "value": ",71"
+        }
+       ],
+       "discount": {
+        "value": "-7%",
+        "tokenizedOriginalPrice": [
+         {
+          "type": "CURRENCY",
+          "value": "R$ "
+         },
+         {
+          "type": "INTEGER",
+          "value": "121"
+         },
+         {
+          "type": "FRACTION",
+          "value": ",65"
+         }
+        ],
+        "originalPriceA11yLabel": "Valor original",
+        "tag": "Promoção"
+       },
+       "additionalInfo": null
+      },
+      "detailedTrip": {
+       "multimodalId": {
+        "source": "PRO_PARTNER",
+        "id": "2027-01-08|MjIyMTR-MDE6MTV-MjM4Mjh-MDg6NDV-U0VNSUxFSVRPIC0gQUdVSUFGTEVYflZrbEJRMEZQSUVGSFZVbEJJRUpTUVU1RFFTQlRRWDQxT0RFPX41ODF-|SEMILEITO - AGUIAFLEX",
+        "pro_partner_id": "BUSFOR"
+       },
+       "action": {
+        "type": "OPEN_RIDE_DETAILS",
+        "parameters": {
+         "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+         "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+         "multimodalId": {
+          "source": "PRO_PARTNER",
+          "id": "2027-01-08|MjIyMTR-MDE6MTV-MjM4Mjh-MDg6NDV-U0VNSUxFSVRPIC0gQUdVSUFGTEVYflZrbEJRMEZQSUVGSFZVbEJJRUpTUVU1RFFTQlRRWDQxT0RFPX41ODF-|SEMILEITO - AGUIAFLEX",
+          "pro_partner_id": "BUSFOR"
+         },
+         "outboundMultimodalId": null,
+         "outboundFareClassCode": null,
+         "passengers": {
+          "type": "LIST",
+          "value": [
+           {
+            "ageCategoryCode": "adult",
+            "tariffCode": "Y02ce32ed4",
+            "id": null,
+            "discountCodes": [],
+            "age": null,
+            "outboundTariffCode": null
+           }
+          ]
+         },
+         "searchOrigin": "BUS_HOME"
+        },
+        "tracking": {
+         "gtm": {
+          "price": "R$ 112,71",
+          "departure_date": "2027-01-08",
+          "arrival_city": "Rio de Janeiro",
+          "departure_city": "São Paulo",
+          "event": "select_trip"
+         },
+         "tracktor": {
+          "name": "search_result_choice",
+          "data": {
+           "multimodal_source": "PRO_PARTNER",
+           "multimodal_pro_partner_id": "BUSFOR",
+           "multimodal_trip_id": "2027-01-08|MjIyMTR-MDE6MTV-MjM4Mjh-MDg6NDV-U0VNSUxFSVRPIC0gQUdVSUFGTEVYflZrbEJRMEZQSUVGSFZVbEJJRUpTUVU1RFFTQlRRWDQxT0RFPX41ODF-|SEMILEITO - AGUIAFLEX",
+           "choice_type": "TRIP_LIST",
+           "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+          }
+         }
+        }
+       },
+       "travelDetails": {
+        "itinerary": {
+         "departure": {
+          "primaryLocation": "São Paulo",
+          "secondaryLocation": "Rodoviária do Tietê",
+          "time": "01:15",
+          "coordinates": {
+           "latitude": -23.515996,
+           "longitude": -46.624286
+          }
+         },
+         "arrival": {
+          "primaryLocation": "Rio de Janeiro",
+          "secondaryLocation": "Via Parque Shopping (Embarque pode ser realizado em ônibus Águia Flex ou Águia Branca)",
+          "time": "08:45",
+          "coordinates": {
+           "latitude": -22.982658,
+           "longitude": -43.364191
+          }
+         },
+         "hasConnection": false,
+         "isOvernight": false,
+         "totalDuration": {
+          "label": "7h30",
+          "a11yLabel": "Duração total da viagem"
+         },
+         "dayDelta": null
+        },
+        "amenities": [
+         {
+          "id": "E_TICKET",
+          "label": "E-ticket"
+         },
+         {
+          "id": "SEAT_ANGLE_135",
+          "label": "135°"
+         },
+         {
+          "id": "PLUG_SOCKETS_USB_PORTS",
+          "label": "Tomadas USB"
+         }
+        ],
+        "provider": {
+         "supply": {
+          "type": "BUS",
+          "a11yLabel": "Ônibus"
+         },
+         "profiles": [
+          {
+           "type": "CARRIER",
+           "name": "AGUIA FLEX",
+           "logo": {
+            "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9869%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=2ea0b77976f485574ac37503292bcffe",
+            "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9869%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=2ea0b77976f485574ac37503292bcffe"
+           }
+          }
+         ],
+         "extraProvidersLabel": null,
+         "connections": null
+        }
+       },
+       "price": {
+        "prefix": "Semileito   Aguiaflex",
+        "tokenizedPrice": [
+         {
+          "type": "CURRENCY",
+          "value": "R$ "
+         },
+         {
+          "type": "INTEGER",
+          "value": "112"
+         },
+         {
+          "type": "FRACTION",
+          "value": ",71"
+         }
+        ],
+        "discount": {
+         "value": "-7%",
+         "tokenizedOriginalPrice": [
+          {
+           "type": "CURRENCY",
+           "value": "R$ "
+          },
+          {
+           "type": "INTEGER",
+           "value": "121"
+          },
+          {
+           "type": "FRACTION",
+           "value": ",65"
+          }
+         ],
+         "originalPriceA11yLabel": "Valor original",
+         "tag": "Promoção"
+        },
+        "additionalInfo": null
+       },
+       "scarcity": null,
+       "tags": [
+        {
+         "type": "CHEAPEST",
+         "label": "Mais barata"
+        }
+       ]
+      }
+     },
+     {
+      "profile": {
+       "type": "CARRIER",
+       "name": "Viação Nova",
+       "logo": {
+        "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10609%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=0ccd2ab8f74c3a41f383469b1c6d88ed",
+        "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10609%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=0ccd2ab8f74c3a41f383469b1c6d88ed"
+       }
+      },
+      "additionalInfo": "Semi Leito",
+      "price": {
+       "prefix": "A partir de",
+       "tokenizedPrice": [
+        {
+         "type": "CURRENCY",
+         "value": "R$ "
+        },
+        {
+         "type": "INTEGER",
+         "value": "119"
+        },
+        {
+         "type": "FRACTION",
+         "value": ",00"
+        }
+       ],
+       "discount": {
+        "value": "-14%",
+        "tokenizedOriginalPrice": [
+         {
+          "type": "CURRENCY",
+          "value": "R$ "
+         },
+         {
+          "type": "INTEGER",
+          "value": "138"
+         },
+         {
+          "type": "FRACTION",
+          "value": ",49"
+         }
+        ],
+        "originalPriceA11yLabel": "Valor original",
+        "tag": "Promoção"
+       },
+       "additionalInfo": null
+      },
+      "detailedTrip": {
+       "multimodalId": {
+        "source": "PRO_PARTNER",
+        "id": "2027-01-08|MjIxMTV-MTA6MzB-MjIyMDh-MTY6MzB-U0VNSSBMRUlUT35SVmhRVWtWVFUwOGdRVVJCVFVGT1ZFbE9RU0JNVkVSQmZqWTNNUT09fjY3MX4=|SEMI LEITO",
+        "pro_partner_id": "BUSFOR"
+       },
+       "action": {
+        "type": "OPEN_RIDE_DETAILS",
+        "parameters": {
+         "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+         "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+         "multimodalId": {
+          "source": "PRO_PARTNER",
+          "id": "2027-01-08|MjIxMTV-MTA6MzB-MjIyMDh-MTY6MzB-U0VNSSBMRUlUT35SVmhRVWtWVFUwOGdRVVJCVFVGT1ZFbE9RU0JNVkVSQmZqWTNNUT09fjY3MX4=|SEMI LEITO",
+          "pro_partner_id": "BUSFOR"
+         },
+         "outboundMultimodalId": null,
+         "outboundFareClassCode": null,
+         "passengers": {
+          "type": "LIST",
+          "value": [
+           {
+            "ageCategoryCode": "adult",
+            "tariffCode": "Y03928fd62",
+            "id": null,
+            "discountCodes": [],
+            "age": null,
+            "outboundTariffCode": null
+           }
+          ]
+         },
+         "searchOrigin": "BUS_HOME"
+        },
+        "tracking": {
+         "gtm": {
+          "price": "R$ 119,00",
+          "departure_date": "2027-01-08",
+          "arrival_city": "Rio de Janeiro",
+          "departure_city": "São Paulo",
+          "event": "select_trip"
+         },
+         "tracktor": {
+          "name": "search_result_choice",
+          "data": {
+           "multimodal_source": "PRO_PARTNER",
+           "multimodal_pro_partner_id": "BUSFOR",
+           "multimodal_trip_id": "2027-01-08|MjIxMTV-MTA6MzB-MjIyMDh-MTY6MzB-U0VNSSBMRUlUT35SVmhRVWtWVFUwOGdRVVJCVFVGT1ZFbE9RU0JNVkVSQmZqWTNNUT09fjY3MX4=|SEMI LEITO",
+           "choice_type": "TRIP_LIST",
+           "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+          }
+         }
+        }
+       },
+       "travelDetails": {
+        "itinerary": {
+         "departure": {
+          "primaryLocation": "São Paulo",
+          "secondaryLocation": "Rodoviária do Tietê",
+          "time": "10:30",
+          "coordinates": {
+           "latitude": -23.515996,
+           "longitude": -46.624286
+          }
+         },
+         "arrival": {
+          "primaryLocation": "Rio de Janeiro",
+          "secondaryLocation": "Rodoviária Novo Rio",
+          "time": "16:30",
+          "coordinates": {
+           "latitude": -22.899442,
+           "longitude": -43.20876
+          }
+         },
+         "hasConnection": false,
+         "isOvernight": false,
+         "totalDuration": {
+          "label": "6h00",
+          "a11yLabel": "Duração total da viagem"
+         },
+         "dayDelta": null
+        },
+        "amenities": [
+         {
+          "id": "E_TICKET",
+          "label": "E-ticket"
+         },
+         {
+          "id": "SEAT_ANGLE_135",
+          "label": "135°"
+         }
+        ],
+        "provider": {
+         "supply": {
+          "type": "BUS",
+          "a11yLabel": "Ônibus"
+         },
+         "profiles": [
+          {
+           "type": "CARRIER",
+           "name": "Viação Nova",
+           "logo": {
+            "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10609%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=0ccd2ab8f74c3a41f383469b1c6d88ed",
+            "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10609%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=0ccd2ab8f74c3a41f383469b1c6d88ed"
+           }
+          }
+         ],
+         "extraProvidersLabel": null,
+         "connections": null
+        }
+       },
+       "price": {
+        "prefix": "Semi Leito",
+        "tokenizedPrice": [
+         {
+          "type": "CURRENCY",
+          "value": "R$ "
+         },
+         {
+          "type": "INTEGER",
+          "value": "119"
+         },
+         {
+          "type": "FRACTION",
+          "value": ",00"
+         }
+        ],
+        "discount": {
+         "value": "-14%",
+         "tokenizedOriginalPrice": [
+          {
+           "type": "CURRENCY",
+           "value": "R$ "
+          },
+          {
+           "type": "INTEGER",
+           "value": "138"
+          },
+          {
+           "type": "FRACTION",
+           "value": ",49"
+          }
+         ],
+         "originalPriceA11yLabel": "Valor original",
+         "tag": "Promoção"
+        },
+        "additionalInfo": null
+       },
+       "scarcity": null,
+       "tags": null
+      }
+     },
+     {
+      "profile": {
+       "type": "CARRIER",
+       "name": "Viação Riodoce",
+       "logo": {
+        "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F8842%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=9007b66892e30b8285b4c9981e84a5c5",
+        "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F8842%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=9007b66892e30b8285b4c9981e84a5c5"
+       }
+      },
+      "additionalInfo": "Convencional",
+      "price": {
+       "prefix": "A partir de",
+       "tokenizedPrice": [
+        {
+         "type": "CURRENCY",
+         "value": "R$ "
+        },
+        {
+         "type": "INTEGER",
+         "value": "128"
+        },
+        {
+         "type": "FRACTION",
+         "value": ",99"
+        }
+       ],
+       "discount": {
+        "value": "-52%",
+        "tokenizedOriginalPrice": [
+         {
+          "type": "CURRENCY",
+          "value": "R$ "
+         },
+         {
+          "type": "INTEGER",
+          "value": "269"
+         },
+         {
+          "type": "FRACTION",
+          "value": ",50"
+         }
+        ],
+        "originalPriceA11yLabel": "Valor original",
+        "tag": "Promoção"
+       },
+       "additionalInfo": null
+      },
+      "detailedTrip": {
+       "multimodalId": {
+        "source": "PRO_PARTNER",
+        "id": "2027-01-08|MTg2OTd-MTA6MDB-MTQxOTl-MTY6MzB-Q09OVkVOQ0lPTkFMflZrbEJRMEZQSUZKSlQwUlBRMFVnVEZSRVFYNDFNRFU9fjUwNX4=|CONVENCIONAL",
+        "pro_partner_id": "BUSFOR"
+       },
+       "action": {
+        "type": "OPEN_RIDE_DETAILS",
+        "parameters": {
+         "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+         "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+         "multimodalId": {
+          "source": "PRO_PARTNER",
+          "id": "2027-01-08|MTg2OTd-MTA6MDB-MTQxOTl-MTY6MzB-Q09OVkVOQ0lPTkFMflZrbEJRMEZQSUZKSlQwUlBRMFVnVEZSRVFYNDFNRFU9fjUwNX4=|CONVENCIONAL",
+          "pro_partner_id": "BUSFOR"
+         },
+         "outboundMultimodalId": null,
+         "outboundFareClassCode": null,
+         "passengers": {
+          "type": "LIST",
+          "value": [
+           {
+            "ageCategoryCode": "adult",
+            "tariffCode": "Y0d5ade38a",
+            "id": null,
+            "discountCodes": [],
+            "age": null,
+            "outboundTariffCode": null
+           }
+          ]
+         },
+         "searchOrigin": "BUS_HOME"
+        },
+        "tracking": {
+         "gtm": {
+          "price": "R$ 128,99",
+          "departure_date": "2027-01-08",
+          "arrival_city": "Rio de Janeiro",
+          "departure_city": "São Paulo",
+          "event": "select_trip"
+         },
+         "tracktor": {
+          "name": "search_result_choice",
+          "data": {
+           "multimodal_source": "PRO_PARTNER",
+           "multimodal_pro_partner_id": "BUSFOR",
+           "multimodal_trip_id": "2027-01-08|MTg2OTd-MTA6MDB-MTQxOTl-MTY6MzB-Q09OVkVOQ0lPTkFMflZrbEJRMEZQSUZKSlQwUlBRMFVnVEZSRVFYNDFNRFU9fjUwNX4=|CONVENCIONAL",
+           "choice_type": "TRIP_LIST",
+           "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+          }
+         }
+        }
+       },
+       "travelDetails": {
+        "itinerary": {
+         "departure": {
+          "primaryLocation": "São Paulo",
+          "secondaryLocation": "Rodoviária do Tietê",
+          "time": "10:00",
+          "coordinates": {
+           "latitude": -23.515996,
+           "longitude": -46.624286
+          }
+         },
+         "arrival": {
+          "primaryLocation": "Rio de Janeiro",
+          "secondaryLocation": "Rodoviária Novo Rio",
+          "time": "16:30",
+          "coordinates": {
+           "latitude": -22.899442,
+           "longitude": -43.20876
+          }
+         },
+         "hasConnection": false,
+         "isOvernight": false,
+         "totalDuration": {
+          "label": "6h30",
+          "a11yLabel": "Duração total da viagem"
+         },
+         "dayDelta": null
+        },
+        "amenities": [
+         {
+          "id": "E_TICKET",
+          "label": "E-ticket"
+         },
+         {
+          "id": "SEAT_ANGLE_122",
+          "label": "122°"
+         }
+        ],
+        "provider": {
+         "supply": {
+          "type": "BUS",
+          "a11yLabel": "Ônibus"
+         },
+         "profiles": [
+          {
+           "type": "CARRIER",
+           "name": "Viação Riodoce",
+           "logo": {
+            "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F8842%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=9007b66892e30b8285b4c9981e84a5c5",
+            "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F8842%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=9007b66892e30b8285b4c9981e84a5c5"
+           }
+          }
+         ],
+         "extraProvidersLabel": null,
+         "connections": null
+        }
+       },
+       "price": {
+        "prefix": "Convencional",
+        "tokenizedPrice": [
+         {
+          "type": "CURRENCY",
+          "value": "R$ "
+         },
+         {
+          "type": "INTEGER",
+          "value": "128"
+         },
+         {
+          "type": "FRACTION",
+          "value": ",99"
+         }
+        ],
+        "discount": {
+         "value": "-52%",
+         "tokenizedOriginalPrice": [
+          {
+           "type": "CURRENCY",
+           "value": "R$ "
+          },
+          {
+           "type": "INTEGER",
+           "value": "269"
+          },
+          {
+           "type": "FRACTION",
+           "value": ",50"
+          }
+         ],
+         "originalPriceA11yLabel": "Valor original",
+         "tag": "Promoção"
+        },
+        "additionalInfo": null
+       },
+       "scarcity": "Esgotará em breve",
+       "tags": null
+      }
+     },
+     {
+      "profile": {
+       "type": "CARRIER",
+       "name": "AGUIA BRANCA",
+       "logo": {
+        "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b",
+        "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b"
+       }
+      },
+      "additionalInfo": "Semileito",
+      "price": {
+       "prefix": "A partir de",
+       "tokenizedPrice": [
+        {
+         "type": "CURRENCY",
+         "value": "R$ "
+        },
+        {
+         "type": "INTEGER",
+         "value": "129"
+        },
+        {
+         "type": "FRACTION",
+         "value": ",90"
+        }
+       ],
+       "discount": {
+        "value": "-31%",
+        "tokenizedOriginalPrice": [
+         {
+          "type": "CURRENCY",
+          "value": "R$ "
+         },
+         {
+          "type": "INTEGER",
+          "value": "188"
+         },
+         {
+          "type": "FRACTION",
+          "value": ",22"
+         }
+        ],
+        "originalPriceA11yLabel": "Valor original",
+        "tag": "Promoção"
+       },
+       "additionalInfo": null
+      },
+      "detailedTrip": {
+       "multimodalId": {
+        "source": "PRO_PARTNER",
+        "id": "2027-01-08|MjUyNDd-MjM6MzB-MjM4Mjh-MDY6NTB-U0VNSUxFSVRPflZrbEJRMEZQSUVGSFZVbEJJRUpTUVU1RFFTQlRRWDQxTnprPX41Nzl-|SEMILEITO",
+        "pro_partner_id": "BUSFOR"
+       },
+       "action": {
+        "type": "OPEN_RIDE_DETAILS",
+        "parameters": {
+         "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+         "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+         "multimodalId": {
+          "source": "PRO_PARTNER",
+          "id": "2027-01-08|MjUyNDd-MjM6MzB-MjM4Mjh-MDY6NTB-U0VNSUxFSVRPflZrbEJRMEZQSUVGSFZVbEJJRUpTUVU1RFFTQlRRWDQxTnprPX41Nzl-|SEMILEITO",
+          "pro_partner_id": "BUSFOR"
+         },
+         "outboundMultimodalId": null,
+         "outboundFareClassCode": null,
+         "passengers": {
+          "type": "LIST",
+          "value": [
+           {
+            "ageCategoryCode": "adult",
+            "tariffCode": "Y0f016f25d",
+            "id": null,
+            "discountCodes": [],
+            "age": null,
+            "outboundTariffCode": null
+           }
+          ]
+         },
+         "searchOrigin": "BUS_HOME"
+        },
+        "tracking": {
+         "gtm": {
+          "price": "R$ 129,90",
+          "departure_date": "2027-01-08",
+          "arrival_city": "Rio de Janeiro",
+          "departure_city": "São Paulo",
+          "event": "select_trip"
+         },
+         "tracktor": {
+          "name": "search_result_choice",
+          "data": {
+           "multimodal_source": "PRO_PARTNER",
+           "multimodal_pro_partner_id": "BUSFOR",
+           "multimodal_trip_id": "2027-01-08|MjUyNDd-MjM6MzB-MjM4Mjh-MDY6NTB-U0VNSUxFSVRPflZrbEJRMEZQSUVGSFZVbEJJRUpTUVU1RFFTQlRRWDQxTnprPX41Nzl-|SEMILEITO",
+           "choice_type": "TRIP_LIST",
+           "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+          }
+         }
+        }
+       },
+       "travelDetails": {
+        "itinerary": {
+         "departure": {
+          "primaryLocation": "São Paulo",
+          "secondaryLocation": "Shopping Metrô Itaquera- Entrada 3",
+          "time": "23:30",
+          "coordinates": {
+           "latitude": -23.540414,
+           "longitude": -46.470575
+          }
+         },
+         "arrival": {
+          "primaryLocation": "Rio de Janeiro",
+          "secondaryLocation": "Via Parque Shopping (Embarque pode ser realizado em ônibus Águia Flex ou Águia Branca)",
+          "time": "06:50",
+          "coordinates": {
+           "latitude": -22.982658,
+           "longitude": -43.364191
+          }
+         },
+         "hasConnection": false,
+         "isOvernight": true,
+         "totalDuration": {
+          "label": "7h20",
+          "a11yLabel": "Duração total da viagem"
+         },
+         "dayDelta": {
+          "label": "+1",
+          "a11yLabel": "Diferença entre os dias de partida e chegada"
+         }
+        },
+        "amenities": [
+         {
+          "id": "E_TICKET",
+          "label": "E-ticket"
+         },
+         {
+          "id": "SEAT_ANGLE_135",
+          "label": "135°"
+         },
+         {
+          "id": "PLUG_SOCKETS_USB_PORTS",
+          "label": "Tomadas USB"
+         }
+        ],
+        "provider": {
+         "supply": {
+          "type": "BUS",
+          "a11yLabel": "Ônibus"
+         },
+         "profiles": [
+          {
+           "type": "CARRIER",
+           "name": "AGUIA BRANCA",
+           "logo": {
+            "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b",
+            "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b"
+           }
+          }
+         ],
+         "extraProvidersLabel": null,
+         "connections": null
+        }
+       },
+       "price": {
+        "prefix": "Semileito",
+        "tokenizedPrice": [
+         {
+          "type": "CURRENCY",
+          "value": "R$ "
+         },
+         {
+          "type": "INTEGER",
+          "value": "129"
+         },
+         {
+          "type": "FRACTION",
+          "value": ",90"
+         }
+        ],
+        "discount": {
+         "value": "-31%",
+         "tokenizedOriginalPrice": [
+          {
+           "type": "CURRENCY",
+           "value": "R$ "
+          },
+          {
+           "type": "INTEGER",
+           "value": "188"
+          },
+          {
+           "type": "FRACTION",
+           "value": ",22"
+          }
+         ],
+         "originalPriceA11yLabel": "Valor original",
+         "tag": "Promoção"
+        },
+        "additionalInfo": null
+       },
+       "scarcity": null,
+       "tags": null
+      }
+     },
+     {
+      "profile": {
+       "type": "CARRIER",
+       "name": "NOVA ITAPEMIRIM",
+       "logo": {
+        "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10325%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=61d185c4767fad6c89571d397b9ee38e",
+        "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10325%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=61d185c4767fad6c89571d397b9ee38e"
+       }
+      },
+      "additionalInfo": "Convencional",
+      "price": {
+       "prefix": "A partir de",
+       "tokenizedPrice": [
+        {
+         "type": "CURRENCY",
+         "value": "R$ "
+        },
+        {
+         "type": "INTEGER",
+         "value": "124"
+        },
+        {
+         "type": "FRACTION",
+         "value": ",99"
+        }
+       ],
+       "discount": null,
+       "additionalInfo": null
+      },
+      "detailedTrip": {
+       "multimodalId": {
+        "source": "PRO_PARTNER",
+        "id": "2027-01-08|Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRiOThmYjN-MDc6MDB-Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRjZGJjOWF-MTM6MzB-Q29udmVuY2lvbmFsflNYUmhjR1Z0YVhKcGJYNDJOREE9fjY0MH4=|Convencional",
+        "pro_partner_id": "BUSFOR"
+       },
+       "action": {
+        "type": "OPEN_RIDE_DETAILS",
+        "parameters": {
+         "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+         "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+         "multimodalId": {
+          "source": "PRO_PARTNER",
+          "id": "2027-01-08|Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRiOThmYjN-MDc6MDB-Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRjZGJjOWF-MTM6MzB-Q29udmVuY2lvbmFsflNYUmhjR1Z0YVhKcGJYNDJOREE9fjY0MH4=|Convencional",
+          "pro_partner_id": "BUSFOR"
+         },
+         "outboundMultimodalId": null,
+         "outboundFareClassCode": null,
+         "passengers": {
+          "type": "LIST",
+          "value": [
+           {
+            "ageCategoryCode": "adult",
+            "tariffCode": "Y001e9c182",
+            "id": null,
+            "discountCodes": [],
+            "age": null,
+            "outboundTariffCode": null
+           }
+          ]
+         },
+         "searchOrigin": "BUS_HOME"
+        },
+        "tracking": {
+         "gtm": {
+          "price": "R$ 124,99",
+          "departure_date": "2027-01-08",
+          "arrival_city": "Rio de Janeiro",
+          "departure_city": "São Paulo",
+          "event": "select_trip"
+         },
+         "tracktor": {
+          "name": "search_result_choice",
+          "data": {
+           "multimodal_source": "PRO_PARTNER",
+           "multimodal_pro_partner_id": "BUSFOR",
+           "multimodal_trip_id": "2027-01-08|Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRiOThmYjN-MDc6MDB-Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRjZGJjOWF-MTM6MzB-Q29udmVuY2lvbmFsflNYUmhjR1Z0YVhKcGJYNDJOREE9fjY0MH4=|Convencional",
+           "choice_type": "TRIP_LIST",
+           "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+          }
+         }
+        }
+       },
+       "travelDetails": {
+        "itinerary": {
+         "departure": {
+          "primaryLocation": "São Paulo",
+          "secondaryLocation": "Rodoviária do Tietê",
+          "time": "07:00",
+          "coordinates": {
+           "latitude": -23.515996,
+           "longitude": -46.624286
+          }
+         },
+         "arrival": {
+          "primaryLocation": "Rio de Janeiro",
+          "secondaryLocation": "Rodoviária Novo Rio",
+          "time": "13:30",
+          "coordinates": {
+           "latitude": -22.899442,
+           "longitude": -43.20876
+          }
+         },
+         "hasConnection": false,
+         "isOvernight": false,
+         "totalDuration": {
+          "label": "6h30",
+          "a11yLabel": "Duração total da viagem"
+         },
+         "dayDelta": null
+        },
+        "amenities": [
+         {
+          "id": "E_TICKET",
+          "label": "E-ticket"
+         },
+         {
+          "id": "SEAT_ANGLE_122",
+          "label": "122°"
+         }
+        ],
+        "provider": {
+         "supply": {
+          "type": "BUS",
+          "a11yLabel": "Ônibus"
+         },
+         "profiles": [
+          {
+           "type": "CARRIER",
+           "name": "NOVA ITAPEMIRIM",
+           "logo": {
+            "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10325%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=61d185c4767fad6c89571d397b9ee38e",
+            "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10325%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=61d185c4767fad6c89571d397b9ee38e"
+           }
+          }
+         ],
+         "extraProvidersLabel": null,
+         "connections": null
+        }
+       },
+       "price": {
+        "prefix": "Convencional",
+        "tokenizedPrice": [
+         {
+          "type": "CURRENCY",
+          "value": "R$ "
+         },
+         {
+          "type": "INTEGER",
+          "value": "124"
+         },
+         {
+          "type": "FRACTION",
+          "value": ",99"
+         }
+        ],
+        "discount": null,
+        "additionalInfo": null
+       },
+       "scarcity": null,
+       "tags": null
+      }
+     },
+     {
+      "profile": {
+       "type": "CARRIER",
+       "name": "Viação Diamante",
+       "logo": {
+        "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F11036%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=dc4b78edfe06494728e49eecb6ad1c8e",
+        "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F11036%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=dc4b78edfe06494728e49eecb6ad1c8e"
+       }
+      },
+      "additionalInfo": "Semileito",
+      "price": {
+       "prefix": "A partir de",
+       "tokenizedPrice": [
+        {
+         "type": "CURRENCY",
+         "value": "R$ "
+        },
+        {
+         "type": "INTEGER",
+         "value": "145"
+        },
+        {
+         "type": "FRACTION",
+         "value": ",90"
+        }
+       ],
+       "discount": null,
+       "additionalInfo": null
+      },
+      "detailedTrip": {
+       "multimodalId": {
+        "source": "PRO_PARTNER",
+        "id": "2027-01-08|Mn4yMTowMH43fjA1OjIwflNlbWlsZWl0b35Wa2xCUTBGUElFUkpRVTFCVGxSRklFeFVSRUYtTmpjeX42NzJ-|Semileito",
+        "pro_partner_id": "BUSFOR"
+       },
+       "action": {
+        "type": "OPEN_RIDE_DETAILS",
+        "parameters": {
+         "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+         "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+         "multimodalId": {
+          "source": "PRO_PARTNER",
+          "id": "2027-01-08|Mn4yMTowMH43fjA1OjIwflNlbWlsZWl0b35Wa2xCUTBGUElFUkpRVTFCVGxSRklFeFVSRUYtTmpjeX42NzJ-|Semileito",
+          "pro_partner_id": "BUSFOR"
+         },
+         "outboundMultimodalId": null,
+         "outboundFareClassCode": null,
+         "passengers": {
+          "type": "LIST",
+          "value": [
+           {
+            "ageCategoryCode": "adult",
+            "tariffCode": "Y0ed8a53c9",
+            "id": null,
+            "discountCodes": [],
+            "age": null,
+            "outboundTariffCode": null
+           }
+          ]
+         },
+         "searchOrigin": "BUS_HOME"
+        },
+        "tracking": {
+         "gtm": {
+          "price": "R$ 145,90",
+          "departure_date": "2027-01-08",
+          "arrival_city": "Rio de Janeiro",
+          "departure_city": "São Paulo",
+          "event": "select_trip"
+         },
+         "tracktor": {
+          "name": "search_result_choice",
+          "data": {
+           "multimodal_source": "PRO_PARTNER",
+           "multimodal_pro_partner_id": "BUSFOR",
+           "multimodal_trip_id": "2027-01-08|Mn4yMTowMH43fjA1OjIwflNlbWlsZWl0b35Wa2xCUTBGUElFUkpRVTFCVGxSRklFeFVSRUYtTmpjeX42NzJ-|Semileito",
+           "choice_type": "TRIP_LIST",
+           "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+          }
+         }
+        }
+       },
+       "travelDetails": {
+        "itinerary": {
+         "departure": {
+          "primaryLocation": "São Paulo",
+          "secondaryLocation": "Barra Funda",
+          "time": "21:00",
+          "coordinates": {
+           "latitude": -23.526622,
+           "longitude": -46.665815
+          }
+         },
+         "arrival": {
+          "primaryLocation": "Rio de Janeiro",
+          "secondaryLocation": "Hotel Gloria",
+          "time": "05:20",
+          "coordinates": {
+           "latitude": -22.922097,
+           "longitude": -43.17443
+          }
+         },
+         "hasConnection": false,
+         "isOvernight": true,
+         "totalDuration": {
+          "label": "8h20",
+          "a11yLabel": "Duração total da viagem"
+         },
+         "dayDelta": {
+          "label": "+1",
+          "a11yLabel": "Diferença entre os dias de partida e chegada"
+         }
+        },
+        "amenities": [
+         {
+          "id": "E_TICKET",
+          "label": "E-ticket"
+         },
+         {
+          "id": "SEAT_ANGLE_135",
+          "label": "135°"
+         }
+        ],
+        "provider": {
+         "supply": {
+          "type": "BUS",
+          "a11yLabel": "Ônibus"
+         },
+         "profiles": [
+          {
+           "type": "CARRIER",
+           "name": "Viação Diamante",
+           "logo": {
+            "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F11036%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=dc4b78edfe06494728e49eecb6ad1c8e",
+            "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F11036%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=dc4b78edfe06494728e49eecb6ad1c8e"
+           }
+          }
+         ],
+         "extraProvidersLabel": null,
+         "connections": null
+        }
+       },
+       "price": {
+        "prefix": "Semileito",
+        "tokenizedPrice": [
+         {
+          "type": "CURRENCY",
+          "value": "R$ "
+         },
+         {
+          "type": "INTEGER",
+          "value": "145"
+         },
+         {
+          "type": "FRACTION",
+          "value": ",90"
+         }
+        ],
+        "discount": null,
+        "additionalInfo": null
+       },
+       "scarcity": null,
+       "tags": null
+      }
+     },
+     {
+      "profile": {
+       "type": "CARRIER",
+       "name": "VIAÇÃO ESMERALDA",
+       "logo": {
+        "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F8324%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=0389ac7ae484093ed8037fb0e577cf42",
+        "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F8324%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=0389ac7ae484093ed8037fb0e577cf42"
+       }
+      },
+      "additionalInfo": "Cama Dupla Superior",
+      "price": {
+       "prefix": "A partir de",
+       "tokenizedPrice": [
+        {
+         "type": "CURRENCY",
+         "value": "R$ "
+        },
+        {
+         "type": "INTEGER",
+         "value": "379"
+        },
+        {
+         "type": "FRACTION",
+         "value": ",90"
+        }
+       ],
+       "discount": null,
+       "additionalInfo": null
+      },
+      "detailedTrip": {
+       "multimodalId": {
+        "source": "PRO_PARTNER",
+        "id": "2027-01-08|MjE4NDd-MjI6NDB-MTQxOTl-MDU6MTB-Q0FNQSBEVVBMQSBJTkZFUklPUn5Wa2xCUTBGUElFVlRUVVZTUVV4RVFTQlVVa0ZPVTFCUFVsUkZVeUJNVkVSQmZqSXhPQT09fjIxOH4=|CAMA DUPLA SUPERIOR",
+        "pro_partner_id": "BUSFOR"
+       },
+       "action": {
+        "type": "OPEN_RIDE_DETAILS",
+        "parameters": {
+         "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+         "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+         "multimodalId": {
+          "source": "PRO_PARTNER",
+          "id": "2027-01-08|MjE4NDd-MjI6NDB-MTQxOTl-MDU6MTB-Q0FNQSBEVVBMQSBJTkZFUklPUn5Wa2xCUTBGUElFVlRUVVZTUVV4RVFTQlVVa0ZPVTFCUFVsUkZVeUJNVkVSQmZqSXhPQT09fjIxOH4=|CAMA DUPLA SUPERIOR",
+          "pro_partner_id": "BUSFOR"
+         },
+         "outboundMultimodalId": null,
+         "outboundFareClassCode": null,
+         "passengers": {
+          "type": "LIST",
+          "value": [
+           {
+            "ageCategoryCode": "adult",
+            "tariffCode": "Y0d045c59a",
+            "id": null,
+            "discountCodes": [],
+            "age": null,
+            "outboundTariffCode": null
+           }
+          ]
+         },
+         "searchOrigin": "BUS_HOME"
+        },
+        "tracking": {
+         "gtm": {
+          "price": "R$ 379,90",
+          "departure_date": "2027-01-08",
+          "arrival_city": "Rio de Janeiro",
+          "departure_city": "São Paulo",
+          "event": "select_trip"
+         },
+         "tracktor": {
+          "name": "search_result_choice",
+          "data": {
+           "multimodal_source": "PRO_PARTNER",
+           "multimodal_pro_partner_id": "BUSFOR",
+           "multimodal_trip_id": "2027-01-08|MjE4NDd-MjI6NDB-MTQxOTl-MDU6MTB-Q0FNQSBEVVBMQSBJTkZFUklPUn5Wa2xCUTBGUElFVlRUVVZTUVV4RVFTQlVVa0ZPVTFCUFVsUkZVeUJNVkVSQmZqSXhPQT09fjIxOH4=|CAMA DUPLA SUPERIOR",
+           "choice_type": "TRIP_LIST",
+           "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+          }
+         }
+        }
+       },
+       "travelDetails": {
+        "itinerary": {
+         "departure": {
+          "primaryLocation": "São Paulo",
+          "secondaryLocation": "(SALA VIP LEVARE)",
+          "time": "22:40",
+          "coordinates": {
+           "latitude": -23.520207,
+           "longitude": -46.667848
+          }
+         },
+         "arrival": {
+          "primaryLocation": "Rio de Janeiro",
+          "secondaryLocation": "Golden Park Rio de Janeiro Aeroporto (Sala VIP)",
+          "time": "05:10",
+          "coordinates": {
+           "latitude": -22.922161,
+           "longitude": -43.174458
+          }
+         },
+         "hasConnection": false,
+         "isOvernight": true,
+         "totalDuration": {
+          "label": "6h30",
+          "a11yLabel": "Duração total da viagem"
+         },
+         "dayDelta": {
+          "label": "+1",
+          "a11yLabel": "Diferença entre os dias de partida e chegada"
+         }
+        },
+        "amenities": [
+         {
+          "id": "E_TICKET",
+          "label": "E-ticket"
+         },
+         {
+          "id": "SEAT_ANGLE_180",
+          "label": "180°"
+         },
+         {
+          "id": "PLUG_SOCKETS_USB_PORTS",
+          "label": "Tomadas USB"
+         }
+        ],
+        "provider": {
+         "supply": {
+          "type": "BUS",
+          "a11yLabel": "Ônibus"
+         },
+         "profiles": [
+          {
+           "type": "CARRIER",
+           "name": "VIAÇÃO ESMERALDA",
+           "logo": {
+            "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F8324%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=0389ac7ae484093ed8037fb0e577cf42",
+            "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F8324%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=0389ac7ae484093ed8037fb0e577cf42"
+           }
+          }
+         ],
+         "extraProvidersLabel": null,
+         "connections": null
+        }
+       },
+       "price": {
+        "prefix": "Cama Dupla Superior",
+        "tokenizedPrice": [
+         {
+          "type": "CURRENCY",
+          "value": "R$ "
+         },
+         {
+          "type": "INTEGER",
+          "value": "379"
+         },
+         {
+          "type": "FRACTION",
+          "value": ",90"
+         }
+        ],
+        "discount": null,
+        "additionalInfo": null
+       },
+       "scarcity": null,
+       "tags": null
+      }
+     }
+    ]
+   },
+   {
+    "type": "TRIP",
+    "id": "TRIP_0",
+    "multimodalId": {
+     "source": "PRO_PARTNER",
+     "id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO",
+     "pro_partner_id": "BUSFOR"
+    },
+    "action": {
+     "type": "OPEN_RIDE_DETAILS",
+     "parameters": {
+      "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+      "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+      "multimodalId": {
+       "source": "PRO_PARTNER",
+       "id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO",
+       "pro_partner_id": "BUSFOR"
+      },
+      "outboundMultimodalId": null,
+      "outboundFareClassCode": null,
+      "passengers": {
+       "type": "LIST",
+       "value": [
+        {
+         "ageCategoryCode": "adult",
+         "tariffCode": "Y02130e640",
+         "id": null,
+         "discountCodes": [],
+         "age": null,
+         "outboundTariffCode": null
+        }
+       ]
+      },
+      "searchOrigin": "BUS_HOME"
+     },
+     "tracking": {
+      "gtm": {
+       "price": "R$ 179,91",
+       "departure_date": "2027-01-08",
+       "arrival_city": "Rio de Janeiro",
+       "departure_city": "São Paulo",
+       "event": "select_trip"
+      },
+      "tracktor": {
+       "name": "search_result_choice",
+       "data": {
+        "multimodal_source": "PRO_PARTNER",
+        "multimodal_pro_partner_id": "BUSFOR",
+        "multimodal_trip_id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO",
+        "choice_type": "TRIP_LIST",
+        "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+       }
+      }
+     }
+    },
+    "travelDetails": {
+     "itinerary": {
+      "departure": {
+       "primaryLocation": "São Paulo",
+       "secondaryLocation": "Rodoviária do Tietê",
+       "time": "00:05",
+       "coordinates": {
+        "latitude": -23.515996,
+        "longitude": -46.624286
+       }
+      },
+      "arrival": {
+       "primaryLocation": "Rio de Janeiro",
+       "secondaryLocation": "Rodoviária Novo Rio",
+       "time": "06:35",
+       "coordinates": {
+        "latitude": -22.899442,
+        "longitude": -43.20876
+       }
+      },
+      "hasConnection": false,
+      "isOvernight": false,
+      "totalDuration": {
+       "label": "6h30",
+       "a11yLabel": "Duração total da viagem"
+      },
+      "dayDelta": null
+     },
+     "amenities": [
+      {
+       "id": "E_TICKET",
+       "label": "E-ticket"
+      },
+      {
+       "id": "SEAT_ANGLE_160",
+       "label": "160°"
+      },
+      {
+       "id": "PLUG_SOCKETS_USB_PORTS",
+       "label": "Tomadas USB"
+      }
+     ],
+     "provider": {
+      "supply": {
+       "type": "BUS",
+       "a11yLabel": "Ônibus"
+      },
+      "profiles": [
+       {
+        "type": "CARRIER",
+        "name": "AGUIA BRANCA",
+        "logo": {
+         "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b",
+         "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b"
+        }
+       }
+      ],
+      "extraProvidersLabel": null,
+      "connections": null
+     }
+    },
+    "price": {
+     "prefix": "Leito",
+     "tokenizedPrice": [
+      {
+       "type": "CURRENCY",
+       "value": "R$ "
+      },
+      {
+       "type": "INTEGER",
+       "value": "179"
+      },
+      {
+       "type": "FRACTION",
+       "value": ",91"
+      }
+     ],
+     "discount": {
+      "value": "-37%",
+      "tokenizedOriginalPrice": [
+       {
+        "type": "CURRENCY",
+        "value": "R$ "
+       },
+       {
+        "type": "INTEGER",
+        "value": "283"
+       },
+       {
+        "type": "FRACTION",
+        "value": ",95"
+       }
+      ],
+      "originalPriceA11yLabel": "Valor original",
+      "tag": "Promoção"
+     },
+     "additionalInfo": null
+    },
+    "scarcity": null,
+    "tags": null
+   },
+   {
+    "type": "TRIP",
+    "id": "TRIP_1",
+    "multimodalId": {
+     "source": "PRO_PARTNER",
+     "id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO INDIVIDUAL",
+     "pro_partner_id": "BUSFOR"
+    },
+    "action": {
+     "type": "OPEN_RIDE_DETAILS",
+     "parameters": {
+      "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+      "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+      "multimodalId": {
+       "source": "PRO_PARTNER",
+       "id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO INDIVIDUAL",
+       "pro_partner_id": "BUSFOR"
+      },
+      "outboundMultimodalId": null,
+      "outboundFareClassCode": null,
+      "passengers": {
+       "type": "LIST",
+       "value": [
+        {
+         "ageCategoryCode": "adult",
+         "tariffCode": "Y08ce1a43f",
+         "id": null,
+         "discountCodes": [],
+         "age": null,
+         "outboundTariffCode": null
+        }
+       ]
+      },
+      "searchOrigin": "BUS_HOME"
+     },
+     "tracking": {
+      "gtm": {
+       "price": "R$ 199,90",
+       "departure_date": "2027-01-08",
+       "arrival_city": "Rio de Janeiro",
+       "departure_city": "São Paulo",
+       "event": "select_trip"
+      },
+      "tracktor": {
+       "name": "search_result_choice",
+       "data": {
+        "multimodal_source": "PRO_PARTNER",
+        "multimodal_pro_partner_id": "BUSFOR",
+        "multimodal_trip_id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO INDIVIDUAL",
+        "choice_type": "TRIP_LIST",
+        "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+       }
+      }
+     }
+    },
+    "travelDetails": {
+     "itinerary": {
+      "departure": {
+       "primaryLocation": "São Paulo",
+       "secondaryLocation": "Rodoviária do Tietê",
+       "time": "00:05",
+       "coordinates": {
+        "latitude": -23.515996,
+        "longitude": -46.624286
+       }
+      },
+      "arrival": {
+       "primaryLocation": "Rio de Janeiro",
+       "secondaryLocation": "Rodoviária Novo Rio",
+       "time": "06:35",
+       "coordinates": {
+        "latitude": -22.899442,
+        "longitude": -43.20876
+       }
+      },
+      "hasConnection": false,
+      "isOvernight": false,
+      "totalDuration": {
+       "label": "6h30",
+       "a11yLabel": "Duração total da viagem"
+      },
+      "dayDelta": null
+     },
+     "amenities": [
+      {
+       "id": "E_TICKET",
+       "label": "E-ticket"
+      },
+      {
+       "id": "SEAT_ANGLE_160",
+       "label": "160°"
+      },
+      {
+       "id": "PLUG_SOCKETS_USB_PORTS",
+       "label": "Tomadas USB"
+      }
+     ],
+     "provider": {
+      "supply": {
+       "type": "BUS",
+       "a11yLabel": "Ônibus"
+      },
+      "profiles": [
+       {
+        "type": "CARRIER",
+        "name": "AGUIA BRANCA",
+        "logo": {
+         "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b",
+         "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b"
+        }
+       }
+      ],
+      "extraProvidersLabel": null,
+      "connections": null
+     }
+    },
+    "price": {
+     "prefix": "Leito Individual",
+     "tokenizedPrice": [
+      {
+       "type": "CURRENCY",
+       "value": "R$ "
+      },
+      {
+       "type": "INTEGER",
+       "value": "199"
+      },
+      {
+       "type": "FRACTION",
+       "value": ",90"
+      }
+     ],
+     "discount": {
+      "value": "-23%",
+      "tokenizedOriginalPrice": [
+       {
+        "type": "CURRENCY",
+        "value": "R$ "
+       },
+       {
+        "type": "INTEGER",
+        "value": "259"
+       },
+       {
+        "type": "FRACTION",
+        "value": ",27"
+       }
+      ],
+      "originalPriceA11yLabel": "Valor original",
+      "tag": "Promoção"
+     },
+     "additionalInfo": null
+    },
+    "scarcity": "Esgotará em breve",
+    "tags": null
+   },
+   {
+    "type": "TRIP",
+    "id": "TRIP_4",
+    "multimodalId": {
+     "source": "PRO_PARTNER",
+     "id": "2027-01-08|Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRiOThmYjN-MDA6MzB-Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRjZGJjOWF-MDc6MDB-U2VtaS1MZWl0b35TWFJoY0dWdGFYSnBiWDQyTkRBPX42NDB-|Semi-Leito",
+     "pro_partner_id": "BUSFOR"
+    },
+    "action": {
+     "type": "OPEN_RIDE_DETAILS",
+     "parameters": {
+      "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+      "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+      "multimodalId": {
+       "source": "PRO_PARTNER",
+       "id": "2027-01-08|Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRiOThmYjN-MDA6MzB-Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRjZGJjOWF-MDc6MDB-U2VtaS1MZWl0b35TWFJoY0dWdGFYSnBiWDQyTkRBPX42NDB-|Semi-Leito",
+       "pro_partner_id": "BUSFOR"
+      },
+      "outboundMultimodalId": null,
+      "outboundFareClassCode": null,
+      "passengers": {
+       "type": "LIST",
+       "value": [
+        {
+         "ageCategoryCode": "adult",
+         "tariffCode": "Y025612c6c",
+         "id": null,
+         "discountCodes": [],
+         "age": null,
+         "outboundTariffCode": null
+        }
+       ]
+      },
+      "searchOrigin": "BUS_HOME"
+     },
+     "tracking": {
+      "gtm": {
+       "price": "R$ 134,99",
+       "departure_date": "2027-01-08",
+       "arrival_city": "Rio de Janeiro",
+       "departure_city": "São Paulo",
+       "event": "select_trip"
+      },
+      "tracktor": {
+       "name": "search_result_choice",
+       "data": {
+        "multimodal_source": "PRO_PARTNER",
+        "multimodal_pro_partner_id": "BUSFOR",
+        "multimodal_trip_id": "2027-01-08|Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRiOThmYjN-MDA6MzB-Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRjZGJjOWF-MDc6MDB-U2VtaS1MZWl0b35TWFJoY0dWdGFYSnBiWDQyTkRBPX42NDB-|Semi-Leito",
+        "choice_type": "TRIP_LIST",
+        "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+       }
+      }
+     }
+    },
+    "travelDetails": {
+     "itinerary": {
+      "departure": {
+       "primaryLocation": "São Paulo",
+       "secondaryLocation": "Rodoviária do Tietê",
+       "time": "00:30",
+       "coordinates": {
+        "latitude": -23.515996,
+        "longitude": -46.624286
+       }
+      },
+      "arrival": {
+       "primaryLocation": "Rio de Janeiro",
+       "secondaryLocation": "Rodoviária Novo Rio",
+       "time": "07:00",
+       "coordinates": {
+        "latitude": -22.899442,
+        "longitude": -43.20876
+       }
+      },
+      "hasConnection": false,
+      "isOvernight": false,
+      "totalDuration": {
+       "label": "6h30",
+       "a11yLabel": "Duração total da viagem"
+      },
+      "dayDelta": null
+     },
+     "amenities": [
+      {
+       "id": "E_TICKET",
+       "label": "E-ticket"
+      },
+      {
+       "id": "SEAT_ANGLE_135",
+       "label": "135°"
+      }
+     ],
+     "provider": {
+      "supply": {
+       "type": "BUS",
+       "a11yLabel": "Ônibus"
+      },
+      "profiles": [
+       {
+        "type": "CARRIER",
+        "name": "NOVA ITAPEMIRIM",
+        "logo": {
+         "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10325%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=61d185c4767fad6c89571d397b9ee38e",
+         "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10325%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=61d185c4767fad6c89571d397b9ee38e"
+        }
+       }
+      ],
+      "extraProvidersLabel": null,
+      "connections": null
+     }
+    },
+    "price": {
+     "prefix": "Semi Leito",
+     "tokenizedPrice": [
+      {
+       "type": "CURRENCY",
+       "value": "R$ "
+      },
+      {
+       "type": "INTEGER",
+       "value": "134"
+      },
+      {
+       "type": "FRACTION",
+       "value": ",99"
+      }
+     ],
+     "discount": null,
+     "additionalInfo": null
+    },
+    "scarcity": null,
+    "tags": null
+   },
+   {
+    "type": "TRIP",
+    "id": "TRIP_5",
+    "multimodalId": {
+     "source": "PRO_PARTNER",
+     "id": "2027-01-08|Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRiOThmYjN-MDA6MzB-Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRjZGJjOWF-MDc6MDB-U2VtaS1MZWl0b35TWFJoY0dWdGFYSnBiWDQyTkRBPX42NDB-|Cama",
+     "pro_partner_id": "BUSFOR"
+    },
+    "action": {
+     "type": "OPEN_RIDE_DETAILS",
+     "parameters": {
+      "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+      "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+      "multimodalId": {
+       "source": "PRO_PARTNER",
+       "id": "2027-01-08|Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRiOThmYjN-MDA6MzB-Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRjZGJjOWF-MDc6MDB-U2VtaS1MZWl0b35TWFJoY0dWdGFYSnBiWDQyTkRBPX42NDB-|Cama",
+       "pro_partner_id": "BUSFOR"
+      },
+      "outboundMultimodalId": null,
+      "outboundFareClassCode": null,
+      "passengers": {
+       "type": "LIST",
+       "value": [
+        {
+         "ageCategoryCode": "adult",
+         "tariffCode": "Y0691a4de6",
+         "id": null,
+         "discountCodes": [],
+         "age": null,
+         "outboundTariffCode": null
+        }
+       ]
+      },
+      "searchOrigin": "BUS_HOME"
+     },
+     "tracking": {
+      "gtm": {
+       "price": "R$ 399,99",
+       "departure_date": "2027-01-08",
+       "arrival_city": "Rio de Janeiro",
+       "departure_city": "São Paulo",
+       "event": "select_trip"
+      },
+      "tracktor": {
+       "name": "search_result_choice",
+       "data": {
+        "multimodal_source": "PRO_PARTNER",
+        "multimodal_pro_partner_id": "BUSFOR",
+        "multimodal_trip_id": "2027-01-08|Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRiOThmYjN-MDA6MzB-Mzc1ZGQ1ODc5MDAxYWNiZDg0YTQ2ODNkZWRjZGJjOWF-MDc6MDB-U2VtaS1MZWl0b35TWFJoY0dWdGFYSnBiWDQyTkRBPX42NDB-|Cama",
+        "choice_type": "TRIP_LIST",
+        "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+       }
+      }
+     }
+    },
+    "travelDetails": {
+     "itinerary": {
+      "departure": {
+       "primaryLocation": "São Paulo",
+       "secondaryLocation": "Rodoviária do Tietê",
+       "time": "00:30",
+       "coordinates": {
+        "latitude": -23.515996,
+        "longitude": -46.624286
+       }
+      },
+      "arrival": {
+       "primaryLocation": "Rio de Janeiro",
+       "secondaryLocation": "Rodoviária Novo Rio",
+       "time": "07:00",
+       "coordinates": {
+        "latitude": -22.899442,
+        "longitude": -43.20876
+       }
+      },
+      "hasConnection": false,
+      "isOvernight": false,
+      "totalDuration": {
+       "label": "6h30",
+       "a11yLabel": "Duração total da viagem"
+      },
+      "dayDelta": null
+     },
+     "amenities": [
+      {
+       "id": "E_TICKET",
+       "label": "E-ticket"
+      },
+      {
+       "id": "SEAT_ANGLE_180",
+       "label": "180°"
+      },
+      {
+       "id": "PLUG_SOCKETS_USB_PORTS",
+       "label": "Tomadas USB"
+      }
+     ],
+     "provider": {
+      "supply": {
+       "type": "BUS",
+       "a11yLabel": "Ônibus"
+      },
+      "profiles": [
+       {
+        "type": "CARRIER",
+        "name": "NOVA ITAPEMIRIM",
+        "logo": {
+         "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10325%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=61d185c4767fad6c89571d397b9ee38e",
+         "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F10325%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=61d185c4767fad6c89571d397b9ee38e"
+        }
+       }
+      ],
+      "extraProvidersLabel": null,
+      "connections": null
+     }
+    },
+    "price": {
+     "prefix": "Cama",
+     "tokenizedPrice": [
+      {
+       "type": "CURRENCY",
+       "value": "R$ "
+      },
+      {
+       "type": "INTEGER",
+       "value": "399"
+      },
+      {
+       "type": "FRACTION",
+       "value": ",99"
+      }
+     ],
+     "discount": null,
+     "additionalInfo": null
+    },
+    "scarcity": "Esgotará em breve",
+    "tags": null
+   },
+   {
+    "type": "TRIP",
+    "id": "TRIP_OWN_1",
+    "multimodalId": {
+     "source": "PRO_PARTNER",
+     "id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO",
+     "pro_partner_id": "BUSFOR"
+    },
+    "action": {
+     "type": "OPEN_RIDE_DETAILS",
+     "parameters": {
+      "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+      "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+      "multimodalId": {
+       "source": "PRO_PARTNER",
+       "id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO",
+       "pro_partner_id": "BUSFOR"
+      },
+      "outboundMultimodalId": null,
+      "outboundFareClassCode": null,
+      "passengers": {
+       "type": "LIST",
+       "value": [
+        {
+         "ageCategoryCode": "adult",
+         "tariffCode": "Y02130e640",
+         "id": null,
+         "discountCodes": [],
+         "age": null,
+         "outboundTariffCode": null
+        }
+       ]
+      },
+      "searchOrigin": "BUS_HOME"
+     },
+     "tracking": {
+      "gtm": {
+       "price": "R$ 179,91",
+       "departure_date": "2027-01-08",
+       "arrival_city": "Rio de Janeiro",
+       "departure_city": "São Paulo",
+       "event": "select_trip"
+      },
+      "tracktor": {
+       "name": "search_result_choice",
+       "data": {
+        "multimodal_source": "PRO_PARTNER",
+        "multimodal_pro_partner_id": "BUSFOR",
+        "multimodal_trip_id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO",
+        "choice_type": "TRIP_LIST",
+        "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+       }
+      }
+     }
+    },
+    "travelDetails": {
+     "itinerary": {
+      "departure": {
+       "primaryLocation": "São Paulo",
+       "secondaryLocation": "Rodoviária do Tietê",
+       "time": "23:59",
+       "coordinates": {
+        "latitude": -23.515996,
+        "longitude": -46.624286
+       }
+      },
+      "arrival": {
+       "primaryLocation": "Rio de Janeiro",
+       "secondaryLocation": "Rodoviária Novo Rio",
+       "time": "09:00",
+       "coordinates": {
+        "latitude": -22.899442,
+        "longitude": -43.20876
+       }
+      },
+      "hasConnection": false,
+      "isOvernight": true,
+      "totalDuration": {
+       "label": "6h30",
+       "a11yLabel": "Duração total da viagem"
+      },
+      "dayDelta": {
+       "label": "+1",
+       "a11yLabel": "Diferença entre os dias de partida e chegada"
+      }
+     },
+     "amenities": [
+      {
+       "id": "E_TICKET",
+       "label": "E-ticket"
+      },
+      {
+       "id": "SEAT_ANGLE_160",
+       "label": "160°"
+      },
+      {
+       "id": "PLUG_SOCKETS_USB_PORTS",
+       "label": "Tomadas USB"
+      }
+     ],
+     "provider": {
+      "supply": {
+       "type": "BUS",
+       "a11yLabel": "Ônibus"
+      },
+      "profiles": [
+       {
+        "type": "CARRIER",
+        "name": "AGUIA BRANCA",
+        "logo": {
+         "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b",
+         "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b"
+        }
+       }
+      ],
+      "extraProvidersLabel": null,
+      "connections": null
+     }
+    },
+    "price": {
+     "prefix": "Leito",
+     "tokenizedPrice": [
+      {
+       "type": "CURRENCY",
+       "value": "R$ "
+      },
+      {
+       "type": "INTEGER",
+       "value": "179"
+      },
+      {
+       "type": "FRACTION",
+       "value": ",91"
+      }
+     ],
+     "discount": {
+      "value": "-37%",
+      "tokenizedOriginalPrice": [
+       {
+        "type": "CURRENCY",
+        "value": "R$ "
+       },
+       {
+        "type": "INTEGER",
+        "value": "283"
+       },
+       {
+        "type": "FRACTION",
+        "value": ",95"
+       }
+      ],
+      "originalPriceA11yLabel": "Valor original",
+      "tag": "Promoção"
+     },
+     "additionalInfo": null
+    },
+    "scarcity": null,
+    "tags": null
+   },
+   {
+    "type": "TRIP",
+    "id": "TRIP_NOPRICE",
+    "multimodalId": {
+     "source": "PRO_PARTNER",
+     "id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO INDIVIDUAL",
+     "pro_partner_id": "BUSFOR"
+    },
+    "action": {
+     "type": "OPEN_RIDE_DETAILS",
+     "parameters": {
+      "searchUuid": "f63793e6-004e-4765-9f4b-581045ae37fb",
+      "searchFlowUuid": "25857048-023e-45ae-8c3d-0b830345f680",
+      "multimodalId": {
+       "source": "PRO_PARTNER",
+       "id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO INDIVIDUAL",
+       "pro_partner_id": "BUSFOR"
+      },
+      "outboundMultimodalId": null,
+      "outboundFareClassCode": null,
+      "passengers": {
+       "type": "LIST",
+       "value": [
+        {
+         "ageCategoryCode": "adult",
+         "tariffCode": "Y08ce1a43f",
+         "id": null,
+         "discountCodes": [],
+         "age": null,
+         "outboundTariffCode": null
+        }
+       ]
+      },
+      "searchOrigin": "BUS_HOME"
+     },
+     "tracking": {
+      "gtm": {
+       "price": "R$ 199,90",
+       "departure_date": "2027-01-08",
+       "arrival_city": "Rio de Janeiro",
+       "departure_city": "São Paulo",
+       "event": "select_trip"
+      },
+      "tracktor": {
+       "name": "search_result_choice",
+       "data": {
+        "multimodal_source": "PRO_PARTNER",
+        "multimodal_pro_partner_id": "BUSFOR",
+        "multimodal_trip_id": "2027-01-08|MjIyMTR-MDA6MDV-MjIyMDF-MDY6MzV-TEVJVE9-VmtsQlEwRlBJRUZIVlVsQklFSlNRVTVEUVNCVFFYNDFOems9fjU3OX4=|LEITO INDIVIDUAL",
+        "choice_type": "TRIP_LIST",
+        "uuid": "f63793e6-004e-4765-9f4b-581045ae37fb"
+       }
+      }
+     }
+    },
+    "travelDetails": {
+     "itinerary": {
+      "departure": {
+       "primaryLocation": "São Paulo",
+       "secondaryLocation": "Rodoviária do Tietê",
+       "time": "00:05",
+       "coordinates": {
+        "latitude": -23.515996,
+        "longitude": -46.624286
+       }
+      },
+      "arrival": {
+       "primaryLocation": "Rio de Janeiro",
+       "secondaryLocation": "Rodoviária Novo Rio",
+       "time": "06:35",
+       "coordinates": {
+        "latitude": -22.899442,
+        "longitude": -43.20876
+       }
+      },
+      "hasConnection": false,
+      "isOvernight": false,
+      "totalDuration": {
+       "label": "6h30",
+       "a11yLabel": "Duração total da viagem"
+      },
+      "dayDelta": null
+     },
+     "amenities": [
+      {
+       "id": "E_TICKET",
+       "label": "E-ticket"
+      },
+      {
+       "id": "SEAT_ANGLE_160",
+       "label": "160°"
+      },
+      {
+       "id": "PLUG_SOCKETS_USB_PORTS",
+       "label": "Tomadas USB"
+      }
+     ],
+     "provider": {
+      "supply": {
+       "type": "BUS",
+       "a11yLabel": "Ônibus"
+      },
+      "profiles": [
+       {
+        "type": "CARRIER",
+        "name": "AGUIA BRANCA",
+        "logo": {
+         "light": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b",
+         "dark": "https://blablacar-booking.imgix.net/https%3A%2F%2Fstorage.googleapis.com%2Fpmp-cdb-org-eu%2Fcdb-org%2Fbrands%2F9911%2Flogo.jpeg?fit=fill&fill=solid&w=160&h=80&s=c9515ab3b54924c0c412b8e99dfdc14b"
+        }
+       }
+      ],
+      "extraProvidersLabel": null,
+      "connections": null
+     }
+    },
+    "price": {
+     "prefix": "Leito Individual",
+     "tokenizedPrice": [],
+     "discount": {
+      "value": "-23%",
+      "tokenizedOriginalPrice": [
+       {
+        "type": "CURRENCY",
+        "value": "R$ "
+       },
+       {
+        "type": "INTEGER",
+        "value": "259"
+       },
+       {
+        "type": "FRACTION",
+        "value": ",27"
+       }
+      ],
+      "originalPriceA11yLabel": "Valor original",
+      "tag": "Promoção"
+     },
+     "additionalInfo": null
+    },
+    "scarcity": "Esgotará em breve",
+    "tags": null
+   }
+  ],
+  "pagination": {
+   "nextPageCursor": "cGFnZT0x"
+  }
+ }
+}
