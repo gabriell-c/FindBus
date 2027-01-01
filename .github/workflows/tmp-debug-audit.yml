@@ -1,0 +1,48 @@
+# DESCARTAVEL — diagnostico do flake deterministico em ubuntu do
+# test_audit_has_recent_event (rodar manual; remover o arquivo logo depois).
+name: tmp-debug-audit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  read-all
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.12.x"
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked --extra dev --extra backend
+      - name: Relogio + ambiente
+        run: |
+          date -u; python -c "import time; print('time.time()', time.time())"
+      - name: Teste isolado (o que falha no fast)
+        run: uv run pytest tests/test_stealth_system.py::test_audit_has_recent_event -vv 2>&1 | tail -20
+      - name: Diagnostico record/read
+        run: |
+          uv run python - <<'PY'
+          import time, pathlib
+          from src.scrapers.stealth.audit import RotationAudit
+          p = pathlib.Path("/tmp/diag_events.jsonl")
+          p.unlink(missing_ok=True)
+          aud = RotationAudit(path=p)
+          aud.record("bff_drift", exit_key="direct", source="clickbus",
+                     shape_hash="h", missing_keys=[])
+          print("existe:", p.exists(), "bytes:", p.stat().st_size if p.exists() else None)
+          print("conteudo:", repr(p.read_text(encoding="utf-8")) if p.exists() else None)
+          print("tail:", aud.tail(5))
+          e = aud.tail(1)
+          now = time.time()
+          if e:
+              print("ts:", e[0].get("ts"), "now:", now, "delta:", now - e[0].get("ts"))
+          print("has_recent:", aud.has_recent_event("bff_drift", source="clickbus", within_s=900.0))
+          PY
+      - name: Arquivo inteiro do test_stealth
+        run: uv run pytest tests/test_stealth_system.py -q 2>&1 | tail -5
