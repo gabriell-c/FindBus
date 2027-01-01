@@ -446,6 +446,22 @@ class TestBusonBffOrchestration(unittest.TestCase):
         self.assertEqual(len(trips), 1)
         self.assertEqual(trips[0].source, "buson")
 
+    def test_bff_gets_session_proxies(self):
+        """A saída do par (proxy) é repassada à BFF — mesma coerência do ClickBus."""
+        session = FakeSession()
+        captured: dict = {}
+
+        def _fake_fetch(origin, destination, travel_date, proxies=None):
+            captured["proxies"] = proxies
+            return BUSON_NAPI_SAMPLE
+
+        with patch.object(_stealth_orch, "begin_search", return_value=session), \
+             patch.object(_stealth_orch, "retry_direct", return_value=None), \
+             patch("src.scrapers.buson.fetch_buson_bff", side_effect=_fake_fetch), \
+             patch("src.scrapers.buson.Camoufox"):
+            self.scraper._search_sync(self.origin, self.destination, self.travel_date)
+        self.assertEqual(captured["proxies"], session.proxies)
+
 
 if __name__ == "__main__":
     unittest.main()

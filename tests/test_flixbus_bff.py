@@ -311,6 +311,22 @@ class TestFlixBusBffOrchestration(unittest.TestCase):
         self.assertEqual(len(trips), 1)
         self.assertEqual(trips[0].source, "flixbus")
 
+    def test_bff_gets_session_proxies(self):
+        """A saída do par (proxy) é repassada à BFF — mesma coerência do ClickBus."""
+        session = FakeSession()
+        captured: dict = {}
+
+        def _fake_fetch(origin, destination, travel_date, proxies=None):
+            captured["proxies"] = proxies
+            return FLIXBUS_BFF_SAMPLE
+
+        with patch.object(_stealth_orch, "begin_search", return_value=session), \
+             patch.object(_stealth_orch, "retry_direct", return_value=None), \
+             patch("src.scrapers.flixbus.fetch_flixbus_bff", side_effect=_fake_fetch), \
+             patch("src.scrapers.flixbus.Camoufox"):
+            self.scraper._search_sync(self.origin, self.destination, self.travel_date)
+        self.assertEqual(captured["proxies"], session.proxies)
+
 
 if __name__ == "__main__":
     unittest.main()
