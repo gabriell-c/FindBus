@@ -220,6 +220,9 @@ backend/scripts/probe_*.py
 data/*.db
 data/*.json
 data/malhas_cache.json
+# Evidências offline da onda BFF: dumps JS de debug (data/debug_*/) e listas
+# de URLs (data/debug_*_urls.txt) — nunca versionar
+data/debug_*
 # Progresso da expansão de cidades (estado de trabalho, gerado em runtime)
 data/.expansion_progress.json
 
