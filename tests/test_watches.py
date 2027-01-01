@@ -249,3 +249,47 @@ def test_watches_require_api_key_like_other_api_paths(client, cache, monkeypatch
     ok = client.get("/api/watches", headers={"X-API-Key": "chave-secreta"})
     assert ok.status_code == 200
     assert ok.json()["watches"] == []
+
+
+# ======================================================================
+# QA C1 — mover watch p/ triplo de OUTRO watch (conflito)
+# ======================================================================
+
+
+def test_upsert_by_id_to_foreign_triple_raises_watch_conflict(cache):
+    """C1: o UPDATE que levaria o triplo p/ um já vigiado por OUTRO id
+    levanta WatchConflict (a UNIQUE seria violada → antes era
+    sqlite3.IntegrityError não-tratada no endpoint)."""
+    from src.cache.sqlite_cache import WatchConflict
+    o, d, ts = _cache_keys()
+    wid_a, _ = cache.upsert_watch(origin=o, destination=d, travel_date=ts,
+                                  below_brl=150.0, created_at=1.0)
+    wid_b, _ = cache.upsert_watch(origin=o, destination=d, travel_date="2031-07-11",
+                                  below_brl=90.0, created_at=1.0)
+    # mover A para o triplo de B:
+    with pytest.raises(WatchConflict) as excinfo:
+        cache.upsert_watch(origin=o, destination=d, travel_date="2031-07-11",
+                           below_brl=90.0, created_at=1.0, watch_id=wid_a)
+    assert excinfo.value.other_watch_id == wid_b
+    # o próprio triplo (ou um livre) continua valendo:
+    cache.upsert_watch(origin=o, destination=d, travel_date=ts,
+                       below_brl=140.0, created_at=1.0, watch_id=wid_a)
+    assert cache.list_watches()[-1]["id"] in (wid_a, wid_b)
+
+
+def test_post_moving_watch_to_foreign_triple_409s(client, cache):
+    """C1 (endpoint): POST /api/watches com id → triplo de OUTRO watch = 409
+    (mensagem clara, não 500)."""
+    o, d, _ts = _cache_keys()
+    cache.upsert_watch(origin=o, destination=d, travel_date=TRAVEL_DATE,
+                       below_brl=150.0, created_at=1.0)
+    wid_b, _ = cache.upsert_watch(origin=o, destination=d, travel_date="2031-07-11",
+                                  below_brl=90.0, created_at=1.0)
+    resp = client.post("/api/watches", json={
+        "origin": ORIGIN, "destination": DESTINATION,
+        "travel_date": "2031-07-11", "below_brl": 80.0, "id": 1,
+    })
+    assert resp.status_code == 409
+    assert str(wid_b) in resp.json()["detail"] or "vigiado" in resp.json()["detail"]
+    # o watch B segue intacto:
+    assert cache.list_watches()[wid_b - 1]["below_brl"] == 90.0

@@ -14,6 +14,18 @@ from src import utc
 log = logging.getLogger(__name__)
 
 
+class WatchConflict(RuntimeError):
+    """T11 (QA C1): mover um watch (``upsert_watch`` com ``watch_id``) para um
+    triplo (origem, destino, data) JÁ vigiado por OUTRO watch — a UNIQUE da
+    tabela seria violada (sqlite3.IntegrityError → 500); em vez disso a
+    camada levanta este erro com o id do dono (``other_watch_id``) para o
+    endpoint responder 409 com mensagem clara."""
+
+    def __init__(self, other_watch_id: int) -> None:
+        super().__init__(f"watch {other_watch_id} já vigia esse triplo")
+        self.other_watch_id = other_watch_id
+
+
 class ScraperCache:
     """Simple SQLite cache for scraper results with TTL.
 
@@ -377,6 +389,9 @@ class ScraperCache:
 
         - ``watch_id`` presente → UPDATE dessa linha; id inexistente →
           ``None`` (o endpoint vira 404);
+        - UPDATE que levaria o triplo p/ um já vigiado por OUTRO watch →
+          ``WatchConflict`` com o id do dono (o endpoint vira 409 — QA C1:
+          antes era sqlite3.IntegrityError não-tratada → 500);
         - sem id → INSERT; triplo (origem, destino, data) já existente →
           UPDATE do ``below_brl`` (1 alerta por rota+data, documentado).
 
@@ -385,6 +400,16 @@ class ScraperCache:
         """
         with self._lock:
             if watch_id is not None:
+                owner = self.conn.execute(
+                    """
+                    SELECT id FROM watches
+                    WHERE origin = ? AND destination = ? AND travel_date = ?
+                      AND id != ? LIMIT 1
+                    """,
+                    (origin, destination, travel_date, watch_id),
+                ).fetchone()
+                if owner:
+                    raise WatchConflict(owner[0])
                 cur = self.conn.execute(
                     """
                     UPDATE watches

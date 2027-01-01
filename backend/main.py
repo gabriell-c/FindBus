@@ -1800,10 +1800,9 @@ def list_watches_endpoint() -> dict[str, Any]:
     Cada watch traz o ÚLTIMO PREÇO CONHECIDO da rota+data (a linha mais
     recente de ``price_history``, qualquer fonte) e ``triggered``
     (preço < below_brl; ``null`` quando ainda não há preço conhecido).
-    O "check" ativo (rodar a busca e comparar) fica na CLI
-    (``findbus watch``, reusando o pipeline do prime) — PENDÊNCIA da onda
-    T11: só a metade API/SQLite foi implementada; até o comando existir,
-    o check passa por este endpoint (last_known_price_brl + triggered).
+    O "check" ativo (rodar a busca e comparar) vive na CLI
+    (``findbus watch check``, reusando o pipeline do prime); sem a CLI,
+    este endpoint é o check (``last_known_price_brl`` + ``triggered``).
 
     ``origin``/``destination`` saem como as chaves canônicas do cache
     (``slug_clickbus`` ou nome — MESMA regra de price_history); a CLI/
@@ -1833,11 +1832,15 @@ def upsert_watch_endpoint(body: WatchRequest) -> dict[str, Any]:
     - com ``id``: UPDATE do watch (404 quando a id não existe);
     - TETO de ``WATCHES_MAX`` (10) vigias: INSERT novo acima do teto →
       409 com mensagem clara;
+    - UPDATE (com ``id``) p/ um triplo já vigiado por OUTRO watch → 409
+      (``WatchConflict`` da camada de cache — QA C1; antes era 500);
     - cidade fora do catálogo → 404; data fora do formato ou limiar <= 0 → 422.
 
     Resposta: ``{"created": bool, "watch": {...}}`` (200 em ambos os casos;
     ``created`` distingue insert de upsert).
     """
+    from src.cache.sqlite_cache import WatchConflict
+
     origin_city, dest_city = _resolve_cities_or_404(body.origin, body.destination)
     try:
         travel_date = datetime.strptime(body.travel_date, "%Y-%m-%d").date()
@@ -1857,14 +1860,25 @@ def upsert_watch_endpoint(body: WatchRequest) -> dict[str, Any]:
                     f"adicionar (DELETE /api/watches/<id>)."
                 ),
             )
-    result = cache_module.cache.upsert_watch(
-        origin=origin_key,
-        destination=dest_key,
-        travel_date=date_str,
-        below_brl=float(body.below_brl),
-        created_at=utc.agora_utc(),
-        watch_id=body.id,
-    )
+    try:
+        result = cache_module.cache.upsert_watch(
+            origin=origin_key,
+            destination=dest_key,
+            travel_date=date_str,
+            below_brl=float(body.below_brl),
+            created_at=utc.agora_utc(),
+            watch_id=body.id,
+        )
+    except WatchConflict as e:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"O triplo {origin_key!r} -> {dest_key!r} em {date_str} já é vigiado "
+                f"pelo watch {e.other_watch_id} — não é possível mover o watch "
+                f"{body.id} para ele. Remova um dos dois (DELETE /api/watches/<id>) "
+                f"antes de editar."
+            ),
+        )
     if result is None:
         raise HTTPException(status_code=404, detail=f"Watch com id {body.id} não existe")
     watch_id, was_insert = result
