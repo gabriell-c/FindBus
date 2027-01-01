@@ -76,7 +76,10 @@ _UF_NAMES = {
 # cache de processo (nome, UF) -> geo_entity_id; "não existe" também é memoizado
 _CITY_ID_CACHE: dict[tuple[str, str], str | None] = {}
 
-# teto do loop de poll (o napi devolve intervalo de 2s; 20 tentativas ≈ 60s)
+# teto do loop de poll (20 tentativas): ≈ 40–60s no caso típico (o napi
+# devolve intervalo de 2s); no pior caso o intervalo vem clampado a 10s
+# (~200s + tempo das requisições) — o fetch roda em thread dedicada, então
+# só ocupa um worker do executor sem travar a busca como um todo.
 _POLL_MAX_ATTEMPTS = 20
 
 
