@@ -128,6 +128,23 @@ def test_data_hoje_brt_e_date_de_calendario_local():
     assert d == date.today()
 
 
+def test_search_result_searched_at_default_e_aware_utc(monkeypatch):
+    """MODEL-1: ``SearchResult.searched_at`` sai AWARE UTC pelo relógio
+    central (utc_from_ts(agora_utc())), nunca naive local — o antigo
+    ``datetime.now()`` quebra o contrato do módulo utc (naive ≠ UTC)."""
+    import src.core.models as models_module
+    from src.core.models import City, SearchResult
+
+    fixed_epoch = 1_767_225_600.0  # 2026-01-01T00:00:00Z
+    monkeypatch.setattr(models_module, "agora_utc", lambda: fixed_epoch)
+
+    sp = City(name="São Paulo", state="SP", lat=-23.55, lon=-46.63)
+    rj = City(name="Rio de Janeiro", state="RJ", lat=-22.9, lon=-43.2)
+    sr = SearchResult(origin=sp, destination=rj, travel_date=date(2026, 12, 31))
+    assert sr.searched_at == datetime(2026, 1, 1, tzinfo=UTC)
+    assert sr.searched_at.tzinfo is not None and sr.searched_at.utcoffset() == timedelta(0)
+
+
 # ---------------------------------------------------------------------------
 # (a) fuso da máquina não altera o resultado
 # ---------------------------------------------------------------------------

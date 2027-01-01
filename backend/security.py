@@ -8,12 +8,20 @@ Três frentes, todas opcionais/leves por padrão:
    os testes forçarem limites pequenos). Estouro → 429 + Retry-After.
 2. **Auth opcional** — com ``FINDBUS_API_KEY`` definida, o header ``X-API-Key``
    passa a ser obrigatório em todos os endpoints, exceto os abertos
-   (``/api/health``, ``/api/cities``, ``/api/cities/search`` — sonda e
-   referência de cidades, sem dado sensível). Sem a env, nada muda.
+   (``/api/health`` e ``/api/cities/search`` — sonda e referência de
+   cidades, sem dado sensível). Sem a env, nada muda.
 3. **Security headers** — X-Content-Type-Options: nosniff,
    X-Frame-Options: DENY, Referrer-Policy: strict-origin-when-cross-origin,
    Cache-Control: no-store (respostas da API não devem ser armazenadas) —
    anexados a TODA resposta, inclusive o streaming SSE.
+
+SEC-1: as respostas REJEITADAS pelo próprio middleware (401/429) nunca
+chegam ao CORSMiddleware interno (o SecurityMiddleware é mais externo),
+então o cliente cross-origin não conseguiria lê-las. Elas carregam
+``Access-Control-Allow-Origin`` (eco da origem, quando pertence a
+``CORS_ALLOWED_ORIGINS``) + ``Access-Control-Allow-Credentials: true`` —
+as MESMAS origens credenciais do CORS de backend/main.py (fonte única:
+main importa ``CORS_ALLOWED_ORIGINS`` daqui, os dois lados não derivam).
 
 Implementação: middleware ASGI puro (NÃO BaseHTTPMiddleware) para manter o
 streaming (SSE) intacto e anexar os headers no ``http.response.start``.
@@ -29,10 +37,20 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_RATE_LIMIT_PER_MINUTE = 120
 
+# SEC-1: origens liberadas no CORS do app (backend/main.py) — localhost/127.0.0.1
+# nas portas 3000 (webapp dev) e 8000 (a própria API). O main importa esta
+# constante no CORSMiddleware; os rejeitos do middleware ecoam a origem só
+# quando pertence a esta lista (allow_credentials=True proíbe "*" por spec).
+CORS_ALLOWED_ORIGINS: frozenset[str] = frozenset({
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+})
+
 # DE-2: caminhos que permanecem ABERTOS mesmo com FINDBUS_API_KEY ligada.
 OPEN_PATHS: frozenset[str] = frozenset({
     "/api/health",
-    "/api/cities",
     "/api/cities/search",
 })
 
@@ -130,11 +148,30 @@ class SecurityMiddleware:
         return ""
 
     @staticmethod
+    def _cors_headers_for_rejection(scope: dict[str, Any]) -> tuple[tuple[bytes, bytes], ...]:
+        """SEC-1: headers CORS dos rejeitos (401/429), que pulam o
+        CORSMiddleware interno.
+
+        Eco a origem apenas se pertence a CORS_ALLOWED_ORIGINS (spec:
+        allow_credentials=True é inválido com "*") + credentials: true —
+        MESMO conjunto do CORS do app, para o cliente cross-origin conseguir
+        ler a resposta. Origem ausente/descarregada → sem headers.
+        """
+        origin = SecurityMiddleware._request_header(scope, "origin")
+        if origin not in CORS_ALLOWED_ORIGINS:
+            return ()
+        return (
+            (b"access-control-allow-origin", origin.encode("latin-1")),
+            (b"access-control-allow-credentials", b"true"),
+        )
+
+    @staticmethod
     async def _json_response(scope: dict[str, Any], send: Any, status: int, body: dict[str, Any],
                              extra_headers: tuple[tuple[bytes, bytes], ...] = ()) -> None:
         payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = [
             (b"content-type", b"application/json; charset=utf-8"),
+            *SecurityMiddleware._cors_headers_for_rejection(scope),
             *extra_headers,
             *_SECURITY_HEADERS,
         ]

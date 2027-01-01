@@ -57,7 +57,9 @@ class HarvestSource(BaseModel):
 class StealthConfig(BaseModel):
     """Sistema anti-detecção: pool de saídas grátis + identidades sintéticas + rotação."""
     enabled: bool = True
-    pool_size: int = 40
+    # (a chave `pool_size` era morta — nunca teve consumidor no repo: removida;
+    # o tamanho efetivo do pool é conduzido pela colheita + validação + GC do
+    # exit_pool, não por uma meta de tamanho no yaml)
     min_valid_pool: int = 4
     pool_refresh_minutes: int = 30
     pair_max_uses: int = 5

@@ -256,16 +256,22 @@ def filter_viable_hubs_bounded(
     destination: City,
     all_cities: list[City],
     min_population: int | None = None,
-    max_radius_km: int = 200,
+    max_radius_km: int | None = None,
 ) -> list[City]:
     """Filtro de hubs com pré-filtro BBOX: ~5.500 cidades → centenas de candidatas.
 
     Recupera da grade coarse cacheada só as cidades dentro do corredor
     origem→destino expandido (route_bbox) e aplica a mesma lógica exata de hoje.
     `min_population=None` usa settings.rules.min_population_for_hub.
+    `max_radius_km=None` usa settings.rules.max_hub_radius_km (HUBS-1): o raio
+    do filtro perpendicular e a expansão do BBOX derivam do MESMO valor —
+    mudar o yaml muda os dois juntos; o default do yaml (200) mantém o
+    comportamento de sempre.
     """
     if min_population is None:
         min_population = settings.rules.min_population_for_hub
+    if max_radius_km is None:
+        max_radius_km = settings.rules.max_hub_radius_km
     grid = _get_city_grid(all_cities)
     bbox = route_bbox(origin, destination, expansion_km=max_radius_km)
     candidates: list[City] = []
@@ -281,7 +287,7 @@ def filter_viable_hubs(
     destination: City,
     all_cities: list[City],
     min_population: int | None = None,
-    max_radius_km: int = 200,
+    max_radius_km: int | None = None,
 ) -> list[City]:
     """
     Filtra cidades-hub viáveis com base em:
@@ -290,6 +296,8 @@ def filter_viable_hubs(
     2. Distância perpendicular à linha origem-destino
     3. Distância máxima do raio
 
+    `max_radius_km=None` usa settings.rules.max_hub_radius_km (HUBS-1,
+    igual à versão bounded — raio e BBOX derivam do mesmo valor).
     Compat: delega para a versão com pré-filtro BBOX (mesma saída, mais rápido).
     """
     return filter_viable_hubs_bounded(origin, destination, all_cities, min_population, max_radius_km)

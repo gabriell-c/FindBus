@@ -21,6 +21,10 @@ INTERACTIVE_MODE_REMOVED_MESSAGE = (
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# UTC-1: toda a obtenção de "data de calendário local" passa pelo relógio
+# central do FindBus (src/utc) — um único ponto de monkeypatch em testes.
+from src.utc import data_hoje_brt
+
 # `findbus wipe` loga cada remoção (mesmo padrão de basicConfig do prewarm).
 WIPE_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
@@ -208,7 +212,9 @@ def _run_prime(args: list[str]) -> int:
             log.error("prime: --date inválido %r (use YYYY-MM-DD)", parsed.date)
             return 1
     else:
-        travel_date = date_cls.today() + timedelta(days=1)  # padrão: amanhã
+        # UTC-1: "amanhã" vem do relógio central (data de calendário local),
+        # não do date.today() direto — dá um ponto de injeção único p/ testes.
+        travel_date = data_hoje_brt() + timedelta(days=1)  # padrão: amanhã
 
     return _prime_run(routes, travel_date, parsed.force)
 

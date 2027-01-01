@@ -46,6 +46,9 @@ def utc_from_ts(ts: float | int) -> datetime:
 
     Aceita int (linhas legado do cache) ou float (gravadas a partir de UT-2).
     O resultado SEMPRE tem ``tzinfo=UTC`` — nunca devolver naive daqui.
+
+    UTC-2: sem consumidor de produção no momento — helper público para
+    chamadores futuros (mantido por contrato do módulo, coberto por testes).
     """
     return datetime.fromtimestamp(float(ts), tz=UTC)
 

@@ -648,22 +648,43 @@ def test_sources_last_success_reader_reads_sqlite(tmp_path, monkeypatch):
 
 def test_sources_rate_reader_reads_audit_jsonl(tmp_path, monkeypatch):
     """ST-3: o leitor de taxa lê o audit JSONL do stealth — janela dos últimos
-    20 eventos success/failure por fonte; arquivo ausente → {} (null honesta)."""
+    20 eventos success/failure por fonte; arquivo ausente → {} (null honesta).
+
+    SR-1: a janela é a CAUDA do arquivo (append-only: a última linha é o
+    evento mais novo). Com >20 eventos por fonte só os 20 mais RECENTES
+    contam — antes o bug contava as PRIMEIRAS 20 (janela antissistêmica)."""
     import json as _json
     import backend.main as m
 
-    audit = tmp_path / "rotation_events.jsonl"
-    audit.write_text("\n".join([
-        _json.dumps({"ts": 1.0, "event": "success", "source": "clickbus"}),
-        _json.dumps({"ts": 2.0, "event": "failure", "source": "clickbus"}),
-        _json.dumps({"ts": 3.0, "event": "success", "source": "clickbus"}),
-        _json.dumps({"ts": 4.0, "event": "pair_selected", "source": "buser"}),  # fora da métrica
-        _json.dumps({"ts": 5.0, "event": "failure", "source": "buser"}),
-    ]), encoding="utf-8")
-    monkeypatch.setattr(m, "_AUDIT_EVENTS_PATH", audit)
-    rates = m._success_rate_per_source()
-    assert rates["clickbus"] == 0.667  # round(2/3, 3) — janela de 20 eventos
+    def write_and_read(events):
+        audit = tmp_path / "rotation_events.jsonl"
+        audit.write_text("\n".join(_json.dumps(e) for e in events), encoding="utf-8")
+        monkeypatch.setattr(m, "_AUDIT_EVENTS_PATH", audit)
+        return m._success_rate_per_source()
+
+    # arquivo pequeno: tudo cabe na janela (eventos de outro tipo ficam fora
+    # da métrica — só success/failure contam).
+    rates = write_and_read([
+        {"ts": 1.0, "event": "success", "source": "clickbus"},
+        {"ts": 2.0, "event": "failure", "source": "clickbus"},
+        {"ts": 3.0, "event": "success", "source": "clickbus"},
+        {"ts": 4.0, "event": "pair_selected", "source": "buser"},
+        {"ts": 5.0, "event": "failure", "source": "buser"},
+    ])
+    assert rates["clickbus"] == 0.667  # round(2/3, 3)
     assert rates["buser"] == 0.0
+
+    # SR-1: >20 eventos por fonte. 20 failures (mais antigos) + 20 successes
+    # (mais recentes) → janela recente toda sucesso → 1.0.
+    n = 20
+    events = (
+        [{"ts": i, "event": "failure", "source": "clickbus"} for i in range(n)]
+        + [{"ts": 100 + i, "event": "success", "source": "clickbus"} for i in range(n)]
+    )
+    assert write_and_read(events)["clickbus"] == 1.0
+    # invertido (20 successes antigos + 20 failures recentes) → 0.0: se a
+    # janela fosse a CABEÇA (o bug antigo), esta asserção daria 1.0.
+    assert write_and_read(list(reversed(events)))["clickbus"] == 0.0
 
     # sem arquivo: métrica indisponível (não inventada):
     monkeypatch.setattr(m, "_AUDIT_EVENTS_PATH", tmp_path / "inexistente.jsonl")
@@ -677,3 +698,50 @@ def test_sources_summary_matches_config(client):
         summary = client.get("/api/sources").json()["summary"]
     enabled = sum(1 for n in main.PROVIDER_NAMES if getattr(main.settings.sources, n).enabled)
     assert summary == {"total": len(main.PROVIDER_NAMES), "enabled": enabled}
+
+
+# ---------------------------------------------------------------------------
+# API-CITIES: rota GET /api/cities removida (o /api/cities/search permanece)
+# ---------------------------------------------------------------------------
+
+
+def test_get_cities_route_removed(client):
+    """API-CITIES: GET /api/cities (catálogo inteiro, ~515KB) saiu do app;
+    o autocomplete segue em /api/cities/search."""
+    assert client.get("/api/cities").status_code == 404
+    # a rota de busca permanece viva e funcional:
+    ok = client.get("/api/cities/search", params={"q": "curitiba"})
+    assert ok.status_code == 200
+    assert any("Curitiba" in (c["name"] or "") for c in ok.json())
+
+
+def test_open_paths_excludes_removed_cities_route():
+    """API-CITIES: com auth ligada, /api/cities já nem existe — o caminho
+    aberto é só /api/cities/search (+ /api/health)."""
+    from backend.security import OPEN_PATHS
+
+    assert "/api/cities" not in OPEN_PATHS
+    assert "/api/cities/search" in OPEN_PATHS
+    assert "/api/health" in OPEN_PATHS
+
+
+# ---------------------------------------------------------------------------
+# CFG-1: chave morta stealth.pool_size fora do config (0 consumidores no repo)
+# ---------------------------------------------------------------------------
+
+
+def test_stealth_config_has_no_dead_pool_size_key():
+    """CFG-1: ``pool_size`` saiu do StealthConfig e do yaml (grep: 0
+    consumidores). O config carrega sem a chave e a seção stealth segue
+    intacta no resto."""
+    import yaml
+
+    from src.config import CONFIG_PATH, Settings, StealthConfig
+
+    assert "pool_size" not in StealthConfig.model_fields
+    raw = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+    assert "pool_size" not in raw["stealth"]
+    # a carga do yaml segue válida sem a chave morta (default de fallback):
+    loaded = Settings.load_from_yaml()
+    assert not hasattr(loaded.stealth, "pool_size")
+    assert loaded.stealth.min_valid_pool == raw["stealth"]["min_valid_pool"]

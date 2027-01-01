@@ -40,7 +40,6 @@ stealth:
   # seu próprio IP e o estado gerado em data/ diminui. Trade-off: a operadora
   # passa a ver seu IP residencial (maior risco de bloqueio). O pacer de ritmo
   # humano continua valendo nos dois modos.
-  pool_size: 40
   min_valid_pool: 4
   pool_refresh_minutes: 30
   pair_max_uses: 5

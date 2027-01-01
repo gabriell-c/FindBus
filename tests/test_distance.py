@@ -481,6 +481,83 @@ def test_filter_viable_hubs_uses_config_min_population_for_hub(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# HUBS-1: filtro de hubs deriva raio e BBOX de settings.rules.max_hub_radius_km
+# ---------------------------------------------------------------------------
+
+
+def test_filter_viable_hubs_bounded_derives_radius_from_config(monkeypatch):
+    """HUBS-1: sem ``max_radius_km`` explícito, o raio (filtro perpendicular)
+    E a expansão do BBOX derivam de ``settings.rules.max_hub_radius_km`` —
+    mudar a config muda os dois juntos (moldado no monkeypatch do
+    min_population_for_hub acima). O default do yaml (200) mantém o
+    comportamento de sempre."""
+    import src.core.distance as distance_module
+
+    repo = CityRepository()
+    rp = repo.resolve("Ribeirão Preto")
+    curitiba = repo.resolve("Curitiba")
+    all_cities = repo.get_all_cities()
+
+    # Espiona o route_bbox p/ provar que o BBOX recebe o MESMO valor do raio.
+    bbox_expansions: list = []
+    real_route_bbox = distance_module.route_bbox
+
+    def spy_route_bbox(origin, destination, expansion_km=None):
+        bbox_expansions.append(expansion_km)
+        return real_route_bbox(origin, destination, expansion_km)
+
+    monkeypatch.setattr(distance_module, "route_bbox", spy_route_bbox)
+
+    # config 200: sem raio explícito → 200 chega no BBOX e sai igual à
+    # chamada com raio explícito 200 (o default antigo era o literal 200).
+    monkeypatch.setattr(settings.rules, "max_hub_radius_km", 200)
+    bbox_expansions.clear()
+    hubs_default = filter_viable_hubs_bounded(rp, curitiba, all_cities)
+    assert bbox_expansions == [200]
+    bbox_expansions.clear()
+    hubs_explicit_200 = filter_viable_hubs_bounded(rp, curitiba, all_cities, max_radius_km=200)
+    assert [c.ibge_id for c in hubs_default] == [c.ibge_id for c in hubs_explicit_200]
+
+    # config 500: o yaml muda BBOX E raio juntos — a expansão do BBOX segue a
+    # config (antes era o literal 200 no filtro + literal 200 no BBOX, e
+    # max_hub_radius_km era no-op).
+    monkeypatch.setattr(settings.rules, "max_hub_radius_km", 500)
+    hubs_wide = filter_viable_hubs_bounded(rp, curitiba, all_cities)
+    assert bbox_expansions[-1] == 500
+    # raio efetivo 500 ⊇ raio 200: tudo que passa no 200 passa no 500.
+    tight_ids = {c.ibge_id for c in hubs_explicit_200}
+    wide_ids = {c.ibge_id for c in hubs_wide}
+    assert tight_ids <= wide_ids
+    # e a chamada explícita continua sem ser afetada pela config:
+    monkeypatch.setattr(settings.rules, "max_hub_radius_km", 500)
+    assert filter_viable_hubs_bounded(rp, curitiba, all_cities, max_radius_km=200) == hubs_explicit_200
+
+
+def test_filter_viable_hubs_default_radius_follows_config(monkeypatch):
+    """HUBS-1: o backend chama `filter_viable_hubs` SEM raio — o caminho
+    inteiro (wrapper → bounded → BBOX) deriva o valor da config; o literal
+    200 saiu do caminho de produção."""
+    import src.core.distance as distance_module
+
+    repo = CityRepository()
+    rp = repo.resolve("Ribeirão Preto")
+    curitiba = repo.resolve("Curitiba")
+    all_cities = repo.get_all_cities()
+
+    bbox_expansions: list = []
+    real_route_bbox = distance_module.route_bbox
+
+    def spy_route_bbox(origin, destination, expansion_km=None):
+        bbox_expansions.append(expansion_km)
+        return real_route_bbox(origin, destination, expansion_km)
+
+    monkeypatch.setattr(distance_module, "route_bbox", spy_route_bbox)
+    monkeypatch.setattr(settings.rules, "max_hub_radius_km", 321)
+    filter_viable_hubs(rp, curitiba, all_cities)
+    assert bbox_expansions == [321]  # BBOX e raio seguem a config, juntos
+
+
+# ---------------------------------------------------------------------------
 # P27: CityRepository com arquivo inexistente/corrompido
 # ---------------------------------------------------------------------------
 

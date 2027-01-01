@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from backend.security import SecurityMiddleware
+from backend.security import CORS_ALLOWED_ORIGINS, SecurityMiddleware
 import src.cache.sqlite_cache as cache_module
 from src.config import settings
 from src.core.distance import CityRepository, filter_viable_hubs
@@ -48,14 +48,12 @@ _BROWSER_SEMAPHORE = asyncio.Semaphore(2)  # Max 2 concurrent browser operations
 # CORS: apenas as origens locais (front em dev roda em :3000; API em :8000).
 # allow_credentials=True é inválido por spec em combinação com "*", por isso a
 # lista é explícita e restrita; methods/headers limitados ao que o front usa.
+# As origens vêm do backend/security.py (CORS_ALLOWED_ORIGINS — fonte única):
+# o SecurityMiddleware (mais externo) ecoa a MESMA lista nos rejeitos 401/429
+# (SEC-1), que pulam este CORSMiddleware interno.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:8000",
-        "http://127.0.0.1:8000",
-    ],
+    allow_origins=sorted(CORS_ALLOWED_ORIGINS),
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["content-type", "authorization", "x-api-key"],
@@ -1181,37 +1179,40 @@ def _last_success_per_source() -> dict[str, str]:
 
 def _success_rate_per_source() -> dict[str, float]:
     """ST-3: taxa de sucesso RECENTE por fonte, do audit JSONL do stealth
-    (rotation_events.jsonl): últimos _AUDIT_RATE_WINDOW eventos
+    (rotation_events.jsonl): os ÚLTIMOS _AUDIT_RATE_WINDOW eventos
     'success'/'failure' de cada fonte → success / total, arredondado a 3
-    casas. Sem arquivo ou sem eventos → {} (o endpoint devolve ``null``
-    honesto, sem inventar métrica)."""
+    casas. O arquivo é append-only (a última linha é o evento mais novo) —
+    a janela desliza na CAUDA: o processamento anda do fim para o começo e
+    trava em 20 eventos relevantes por fonte (o teto de 5000 linhas do
+    auditor limita o custo da leitura). Sem arquivo ou sem eventos → {}
+    (o endpoint devolve ``null`` honesto, sem inventar métrica)."""
     if not _AUDIT_EVENTS_PATH.exists():
         return {}
     counts: dict[str, dict[str, int]] = {}
     try:
         with open(_AUDIT_EVENTS_PATH, encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    event = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                kind = event.get("event")
-                if kind not in ("success", "failure"):
-                    continue
-                source = event.get("source")
-                if not isinstance(source, str):
-                    continue
-                slot = counts.setdefault(source, {"success": 0, "failure": 0, "seen": 0})
-                slot["seen"] += 1
-                if slot["seen"] > _AUDIT_RATE_WINDOW:
-                    continue  # fora da janela 'recente'
-                slot[kind] += 1
+            lines = [ln.strip() for ln in fh]
     except OSError as exc:
         logger.warning("sources: auditoria ilegível em %s (%s); success_rate indisponível", _AUDIT_EVENTS_PATH, exc)
         return {}
+    for line in reversed(lines):
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind = event.get("event")
+        if kind not in ("success", "failure"):
+            continue
+        source = event.get("source")
+        if not isinstance(source, str):
+            continue
+        slot = counts.setdefault(source, {"success": 0, "failure": 0, "seen": 0})
+        if slot["seen"] >= _AUDIT_RATE_WINDOW:
+            continue  # 20 mais novos por fonte já contados (janela 'recente')
+        slot["seen"] += 1
+        slot[kind] += 1
     rates: dict[str, float] = {}
     for source, slot in counts.items():
         relevant = slot["success"] + slot["failure"]
@@ -1255,11 +1256,6 @@ def health() -> dict[str, str]:
     MINIMAL de propósito (decisão P1/P4): a sonda do webapp assera exatamente
     esse shape. O resumo das fontes ficou em GET /api/sources."""
     return {"status": "ok"}
-
-
-@app.get("/api/cities")
-def get_cities():
-    return [{"name": c.name, "state": c.state, "lat": c.lat, "lon": c.lon} for c in city_repo.get_all_cities()]
 
 
 @app.get("/api/cities/search")

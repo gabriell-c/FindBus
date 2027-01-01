@@ -1,6 +1,8 @@
 from datetime import datetime, date
 from pydantic import BaseModel, Field, computed_field, ConfigDict
 
+from src.utc import agora_utc, utc_from_ts
+
 
 class City(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
@@ -95,4 +97,6 @@ class SearchResult(BaseModel):
     travel_date: date
     direct_routes: list[RouteOption] = Field(default_factory=list)
     combined_routes: list[RouteOption] = Field(default_factory=list)
-    searched_at: datetime = Field(default_factory=datetime.now)
+    # MODEL-1: selo AWARE UTC do relógio central (src/utc), nunca local/naive
+    # (campo informativo — a data de viagem segue sendo DATA local via utc).
+    searched_at: datetime = Field(default_factory=lambda: utc_from_ts(agora_utc()))

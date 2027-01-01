@@ -127,10 +127,14 @@ def test_prime_no_trips_counts_as_missing(prime_env, monkeypatch):
 # ---------------------------------------------------------------- CLI
 
 
-def test_prime_default_date_is_tomorrow(prime_env):
+def test_prime_default_date_is_tomorrow(prime_env, monkeypatch):
     cache, calls, _ = prime_env
+    # UTC-1: "amanhã" sai do relógio central (src.utc.data_hoje_brt, injetada
+    # em src.main) — data fixa p/ o teste ser determinístico em qualquer dia.
+    fixed = date(2027, 5, 4)
+    monkeypatch.setattr(cli, "data_hoje_brt", lambda: fixed)
     assert cli._run_prime(["--routes", f"{ORIGIN} -> {DESTINATION}"]) == 0
-    assert {c["date"] for c in calls} == {date.today() + timedelta(days=1)}
+    assert {c["date"] for c in calls} == {fixed + timedelta(days=1)}
 
 
 def test_prime_routes_flag_overrides_default(prime_env):
