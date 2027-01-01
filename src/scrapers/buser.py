@@ -207,15 +207,29 @@ class BuserScraper(BaseScraper):
 
     def _raw_to_segments(self, raw_trips: list[dict], origin: City, destination: City,
                         travel_date: datetime) -> list[TripSegment]:
-        """Converte os dicts do NUXT em TripSegments."""
+        """Converte os dicts do NUXT em TripSegments.
+
+        Dedupe por (empresa, saída, chegada, preço) — mesmo padrão das demais
+        fontes: os grupos de extração podem expor o mesmo trecho mais de uma
+        vez (gruposTrechoPesquisado/gruposFiltrados sobrepostos).
+        """
+        from src.utils.booking_urls import build_buser_url
+
         trips: list[TripSegment] = []
+        seen: set[tuple] = set()
         for item in raw_trips:
             dep_dt = self._parse_datetime(item.get("departure"))
             arr_dt = self._parse_datetime(item.get("arrival"))
             if not dep_dt or not arr_dt:
                 continue
 
-            from src.utils.booking_urls import build_buser_url
+            company = item.get("company") or "Buser"
+            price = round(item["price"], 2)
+            key = (company, dep_dt.strftime("%H:%M"), arr_dt.strftime("%H:%M"), price)
+            if key in seen:
+                continue
+            seen.add(key)
+
             booking_url = build_buser_url(origin, destination, travel_date)
 
             trips.append(TripSegment(
@@ -223,8 +237,8 @@ class BuserScraper(BaseScraper):
                 destination_city=destination,
                 departure=dep_dt,
                 arrival=arr_dt,
-                price_brl=round(item["price"], 2),
-                bus_company=item.get("company") or "Buser",
+                price_brl=price,
+                bus_company=company,
                 source=self.source_name,
                 booking_url=booking_url,
             ))

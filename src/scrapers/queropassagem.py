@@ -109,12 +109,6 @@ class QueroPassagemScraper(BaseScraper):
             signals["challenge"] = True
         return content
 
-    def _format_city_name(self, city_name: str) -> str:
-        """Format city name to URL-friendly format."""
-        import unicodedata
-        normalized = unicodedata.normalize('NFKD', city_name).encode('ASCII', 'ignore').decode('ASCII')
-        return normalized.lower().replace(' ', '-')
-
     def _parse_results(self, html: str, origin: City, destination: City, travel_date) -> list[TripSegment]:
         """Parse do HTML de resultados do QueroPassagem.
 

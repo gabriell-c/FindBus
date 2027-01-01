@@ -61,12 +61,6 @@ class TestQueroPassagemScraper(unittest.TestCase):
         self.destination = make_city("Rio de Janeiro", "RJ")
         self.travel_date = date.today()
 
-    def test_format_city_name(self):
-        """Test city name formatting."""
-        result = self.scraper._format_city_name("São Paulo")
-        self.assertIsInstance(result, str)
-        self.assertTrue(len(result) > 0)
-
     @patch('urllib.request.urlopen')
     def test_http_error_returns_empty(self, mock_urlopen):
         """Test that HTTP errors return empty trips."""

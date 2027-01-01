@@ -277,6 +277,13 @@ class SearchPacer:
     def wait_for_slot(self, source: str) -> None:
         """Registra a busca e solta o slot.
 
+        Efeito limitado (SCR-P4): a espera NÃO é cancelável em thread — quem
+        chama (``_search_sync`` via ThreadPool) não pode interrompê-la: o
+        teto/hora pode somar até ~3600s em blocos de 120s, passando do
+        wait_for(45s) do ``safe_search`` e restando uma thread órfã segura
+        por 1 dos 4 workers do pool, limitada a 1 worker por pool por
+        período de teto (trade-off anti-timeout deliberado).
+
         Nas horas mudas não bloqueia até a janela abrir (o cache SQLite
         ainda serve a rota; dormir até ~5h zerava o resultado dentro do
         timeout da fonte) — mas as proteções de ritmo continuam valendo

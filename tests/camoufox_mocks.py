@@ -9,10 +9,13 @@ as chamadas de contexto (SCR-P3/P4).
 
 ``make_identity`` gera uma identidade fixa (determinística, sem gravar nada em
 data/stealth_state) e ``FakeSession`` é um SearchSession de papel: sai de
-proxy, reporta numa lista.
+proxy, reporta numa lista. Com ``page`` (``mock_stealth_page``) ela também
+expõe ``browser()`` — mesmo contrato do ``SearchSession.browser()`` — pra
+exercer os caminhos patchright (ClickBus/Buser, SCR-P1) sem browser real.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from unittest.mock import MagicMock
 
 from src.scrapers.stealth.identity import IdentityBundle
@@ -39,14 +42,22 @@ def make_identity(seed: int = 4242) -> IdentityBundle:
 
 
 class FakeSession:
-    """Sessão falsa no formato do SearchSession (subset que os scrapers usam)."""
+    """Sessão falsa no formato do SearchSession (subset que os scrapers usam).
+
+    Sem ``page`` (padrão): só o caminho Camoufox. Com ``page``
+    (``mock_stealth_page``): expõe ``browser()`` — mesmo contrato do
+    ``SearchSession.browser()`` — p/ os caminhos patchright (SCR-P1).
+    """
 
     def __init__(self, identity: IdentityBundle | None = None,
-                 exit_key: str = "1.2.3.4:8080", proxy_url: str | None = "http://1.2.3.4:8080"):
+                 exit_key: str = "1.2.3.4:8080", proxy_url: str | None = "http://1.2.3.4:8080",
+                 page: MagicMock | None = None):
         self.exit_key = exit_key
         self.identity = identity
         self.proxy_url = proxy_url
+        self.page = page
         self.reports: list[dict] = []
+        self.browser_calls = 0
 
     @property
     def proxies(self) -> dict | None:
@@ -56,6 +67,41 @@ class FakeSession:
 
     def report(self, **kwargs) -> None:
         self.reports.append(kwargs)
+
+    @contextmanager
+    def browser(self):
+        """Versão de papel do ``SearchSession.browser()``: contexto com ``new_page()``."""
+        self.browser_calls += 1
+        context = MagicMock()
+        context.new_page.return_value = self.page
+        yield context
+
+
+def mock_stealth_page(html: str = "<html></html>",
+                      raw_trips: list[dict] | None = None,
+                      goto_status: int = 200,
+                      page_url: str = "https://example.invalid/") -> MagicMock:
+    """Page mockada estilo patchright p/ a passagem ``session.browser()``
+    (caminho ClickBus/Buser), sem browser real nem rede.
+
+    - ``page_url`` controla se o formulário "chegou a resultados" no
+      ``_try_form_search`` (URL com ``/onibus/`` + ``departureDate``/``data=``);
+    - ``page.evaluate`` devolve ``raw_trips`` (script de extração do Buser);
+    - ``page.content`` devolve ``html`` (parser HTML/challenge do ClickBus) —
+      p/ o fluxo de challenge, troque por ``MagicMock(side_effect=[...])``;
+    - o caller pode fazer ``page.click`` lançar exceção p/ forçar o caminho
+      "formulário falhou → deep-link".
+    """
+    page = MagicMock()
+    page.url = page_url
+    page.content = MagicMock(return_value=html)
+    page.goto = MagicMock(return_value=MagicMock(status=goto_status))
+    page.wait_for_timeout = MagicMock()
+    page.evaluate = MagicMock(return_value=raw_trips)
+    page.on = MagicMock()
+    page.keyboard = MagicMock()
+    page.mouse = MagicMock()
+    return page
 
 
 def mock_camoufox(page_html: str = "<html><body>ok</body></html>",

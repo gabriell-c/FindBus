@@ -1,14 +1,20 @@
 """
 Tests for BuserScraper using Playwright (browser automation).
 Uses sync API (run_in_executor) to avoid Windows asyncio subprocess issues.
+
+SCR-P1: orquestração form→deep-link→challenge + retry direto via
+TestBuserOrchestration — hermetic (zero rede/browser real), mesma disciplina
+dos testes Camoufox (mocks em tests/camoufox_mocks.py).
 """
 import asyncio
+from contextlib import ExitStack
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from datetime import date, datetime
 from src.core.models import City
 from src.scrapers.buser import BuserScraper
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
+from tests.camoufox_mocks import FakeSession, mock_stealth_page
 
 
 class _FakeSession:
@@ -201,6 +207,20 @@ class TestBuserScraper(unittest.TestCase):
         self.assertEqual(len(trips), 1)
         self.assertEqual(trips[0].bus_company, "Buser")
 
+    def test_raw_to_segments_deduplicates_repeated_trips(self):
+        """Trecho repetido no extrato entra 1× (dedupe por empresa/saída/
+        chegada/preço — mesmo padrão das demais fontes)."""
+        dup = {
+            "departure": "2026-09-25T08:00:00-03:00",
+            "arrival": "2026-09-25T13:30:00-03:00",
+            "price": 150.5,
+            "company": "Gontijo",
+        }
+        raw = [dict(dup), dict(dup), {**dup, "price": 180.0}]
+        trips = self.scraper._raw_to_segments(raw, self.origin, self.destination, self.travel_date)
+        self.assertEqual(len(trips), 2)
+        self.assertEqual({t.price_brl for t in trips}, {150.5, 180.0})
+
 
 class TestBuserParseDatetime(unittest.TestCase):
     """BUG-4: valores com sufixo 'Z' (UTC) deviam ser convertidos pra hora
@@ -234,6 +254,132 @@ class TestBuserParseDatetime(unittest.TestCase):
         self.assertIsNone(self.scraper._parse_datetime(None))
         self.assertIsNone(self.scraper._parse_datetime(""))
         self.assertIsNone(self.scraper._parse_datetime("nao-e-data"))
+
+
+_BUSER_CHALLENGE_HTML = """<html><body>challenge</body></html>"""
+
+
+def _repeat_last(values: list):
+    """side_effect por chamada: consome a sequência e repete o último valor
+    (detect_challenge/try_solve podem ser chamados mais que o previsto)."""
+    state = {"i": 0}
+
+    def _call(*_args, **_kwargs):
+        value = values[state["i"]]
+        state["i"] = min(state["i"] + 1, len(values) - 1)
+        return value
+
+    return _call
+
+
+def _buser_stealth_patches(session, retry_session=None,
+                           challenge_calls=(False,), solve_calls=(False,)):
+    """Patches do caminho patchright sem browser real (SCR-P1).
+
+    Devolve (stack, mocks) — entrar com ``with stack:``; ``mocks`` expõe
+    ``retry_direct``/``detect``/``solve`` p/ asserções.
+    """
+    stack = ExitStack()
+    stack.enter_context(patch.object(_stealth_orch, "begin_search", return_value=session))
+    mocks = {"retry_direct": stack.enter_context(
+        patch.object(_stealth_orch, "retry_direct", return_value=retry_session))}
+    for name in ("warm_up_home", "type_like_human", "click_like_human",
+                 "pick_autocomplete_option", "simulate_human_activity"):
+        stack.enter_context(patch(f"src.scrapers.buser.{name}"))
+    stack.enter_context(patch("src.scrapers.buser.human_delay_ms", return_value=0))
+    mocks["detect"] = stack.enter_context(
+        patch("src.scrapers.buser.detect_challenge", side_effect=_repeat_last(list(challenge_calls))))
+    mocks["solve"] = stack.enter_context(
+        patch("src.scrapers.buser.try_solve_challenge", side_effect=_repeat_last(list(solve_calls))))
+    return stack, mocks
+
+
+class TestBuserOrchestration(unittest.TestCase):
+    """SCR-P1: orquestração form→deep-link→challenge + retry direto do Buser,
+    hermetic (zero rede/browser real) — mesma disciplina dos testes Camoufox."""
+
+    def setUp(self):
+        self.scraper = BuserScraper()
+        self.origin = make_city("São Paulo", "SP", "sao-paulo-sp")
+        self.destination = make_city("Rio de Janeiro", "RJ", "rio-de-janeiro-rj")
+        self.travel_date = date(2026, 9, 25)
+        self.results_url = "https://www.buser.com.br/onibus/sao-paulo-sp/rio-de-janeiro-rj?data=2026-09-25"
+        self.raw_trips = [
+            {
+                "departure": "2026-09-25T08:00:00-03:00",
+                "arrival": "2026-09-25T13:30:00-03:00",
+                "price": 150.5,
+                "company": "Gontijo",
+                "orig_slug": "sao-paulo-sp",
+                "dest_slug": "rio-de-janeiro-rj",
+            },
+            {
+                "departure": "2026-09-25T10:00:00-03:00",
+                "arrival": "2026-09-25T16:00:00-03:00",
+                "price": 180.0,
+                "company": "Expresso Brasileiro",
+                "orig_slug": "sao-paulo-sp",
+                "dest_slug": "rio-de-janeiro-rj",
+            },
+        ]
+
+    def _search_sync(self, stack: ExitStack) -> list:
+        with stack:
+            return self.scraper._search_sync(self.origin, self.destination, self.travel_date)
+
+    def test_form_ok_segments(self):
+        """(b) formulário chega a resultados → trechos via evaluate (NUXT);
+        sem deep-link de fallback."""
+        page = mock_stealth_page(raw_trips=self.raw_trips, page_url=self.results_url)
+        session = FakeSession(page=page)
+        stack, _mocks = _buser_stealth_patches(session)
+        trips = self._search_sync(stack)
+        self.assertEqual(len(trips), 2)
+        self.assertEqual({t.bus_company for t in trips}, {"Gontijo", "Expresso Brasileiro"})
+        self.assertEqual(session.browser_calls, 1)
+        page.goto.assert_not_called()
+        self.assertFalse(session.reports[-1]["zero_results"])
+
+    def test_form_failed_falls_back_to_deeplink(self):
+        """(c) formulário falhou → deep-link (URL de busca ?data=) → extração."""
+        page = mock_stealth_page(raw_trips=self.raw_trips, page_url="https://www.buser.com.br")
+        page.click = MagicMock(side_effect=TimeoutError("click timeout"))
+        session = FakeSession(page=page)
+        stack, _mocks = _buser_stealth_patches(session)
+        trips = self._search_sync(stack)
+        self.assertEqual(len(trips), 2)
+        self.assertEqual(session.browser_calls, 1)
+        goto_url = page.goto.call_args.args[0]
+        self.assertIn("/onibus/sao-paulo-sp/rio-de-janeiro-rj", goto_url)
+        self.assertIn("data=2026-09-25", goto_url)
+
+    def test_challenge_solved_then_reread(self):
+        """(d) challenge detectado → try_solve_challenge → re-read + extração."""
+        page = mock_stealth_page(raw_trips=self.raw_trips, page_url=self.results_url)
+        page.content = MagicMock(side_effect=[_BUSER_CHALLENGE_HTML, "<html><body>resultados</body></html>"])
+        session = FakeSession(page=page)
+        stack, mocks = _buser_stealth_patches(
+            session,
+            challenge_calls=(True, False), solve_calls=(True,))
+        trips = self._search_sync(stack)
+        self.assertEqual(len(trips), 2)
+        mocks["solve"].assert_called_once()
+        self.assertFalse(session.reports[-1]["challenge"])
+        self.assertFalse(session.reports[-1]["zero_results"])
+
+    def test_direct_retry_when_pair_output_empty(self):
+        """(e) saída do par vazia → retry por IP direto entrega os trechos."""
+        fail_page = mock_stealth_page(page_url=self.results_url)  # evaluate → None → []
+        main = FakeSession(page=fail_page)
+        ok_page = mock_stealth_page(raw_trips=self.raw_trips, page_url=self.results_url)
+        retry = FakeSession(exit_key="direct", proxy_url=None, page=ok_page)
+        stack, mocks = _buser_stealth_patches(main, retry_session=retry)
+        trips = self._search_sync(stack)
+        self.assertEqual(len(trips), 2)
+        mocks["retry_direct"].assert_called_once_with("buser")
+        self.assertEqual(main.browser_calls, 1)
+        self.assertEqual(retry.browser_calls, 1)
+        self.assertFalse(retry.reports[-1]["zero_results"])
 
 
 if __name__ == "__main__":

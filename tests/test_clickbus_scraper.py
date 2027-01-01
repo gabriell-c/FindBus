@@ -4,9 +4,15 @@ Cobre dois caminhos:
 - parse_clickbus_html() (caminho primário)
 - parse_clickbus_api() (fallback)
 Fetch real via Playwright sync em thread com _fetch_html e _fetch_api_data mockados.
+
+SCR-P1: orquestração BFF→form→deep-link→challenge + retry direto via
+TestClickBusOrchestration — hermetic (zero rede/browser), mesma disciplina
+dos testes Camoufox (mocks em tests/camoufox_mocks.py).
 """
+from contextlib import ExitStack
 import unittest
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from unittest.mock import MagicMock, patch
 
 from src.core.models import City
 from src.scrapers.clickbus import (
@@ -15,6 +21,8 @@ from src.scrapers.clickbus import (
     parse_clickbus_api,
     parse_clickbus_html,
 )
+from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
+from tests.camoufox_mocks import FakeSession, mock_stealth_page
 
 
 def make_city(name: str, state: str, slug: str = None) -> City:
@@ -370,6 +378,128 @@ class TestClickBusScraper(unittest.TestCase):
         self.assertEqual(len(nocturno), 1)
         self.assertEqual(nocturno[0].arrival.day, self.travel_date.day + 1)
         self.assertEqual(nocturno[0].arrival.hour, 6)
+
+
+_CLICKBUS_CHALLENGE_HTML = """<html><body>challenge</body></html>"""
+
+
+def _repeat_last(values: list):
+    """side_effect por chamada: consome a sequência e repete o último valor
+    (detect_challenge/try_solve podem ser chamados mais que o previsto)."""
+    state = {"i": 0}
+
+    def _call(*_args, **_kwargs):
+        value = values[state["i"]]
+        state["i"] = min(state["i"] + 1, len(values) - 1)
+        return value
+
+    return _call
+
+
+def _clickbus_stealth_patches(bff, session, retry_session=None,
+                              challenge_calls=(False,), solve_calls=(False,)):
+    """Patches do caminho patchright/BFF sem browser real (SCR-P1).
+
+    Devolve (stack, mocks) — entrar com ``with stack:``; ``mocks`` expõe
+    ``retry_direct``/``detect``/``solve``/``bff`` p/ asserções.
+    """
+    stack = ExitStack()
+    stack.enter_context(patch.object(_stealth_orch, "begin_search", return_value=session))
+    mocks = {"retry_direct": stack.enter_context(
+        patch.object(_stealth_orch, "retry_direct", return_value=retry_session))}
+    mocks["bff"] = stack.enter_context(
+        patch("src.scrapers.clickbus.fetch_clickbus_bff", return_value=bff))
+    for name in ("warm_up_home", "type_like_human", "click_like_human",
+                 "pick_autocomplete_option", "simulate_human_activity"):
+        stack.enter_context(patch(f"src.scrapers.clickbus.{name}"))
+    stack.enter_context(patch("src.scrapers.clickbus.human_delay_ms", return_value=0))
+    mocks["detect"] = stack.enter_context(
+        patch("src.scrapers.clickbus.detect_challenge", side_effect=_repeat_last(list(challenge_calls))))
+    mocks["solve"] = stack.enter_context(
+        patch("src.scrapers.clickbus.try_solve_challenge", side_effect=_repeat_last(list(solve_calls))))
+    return stack, mocks
+
+
+class TestClickBusOrchestration(unittest.TestCase):
+    """SCR-P1: orquestração BFF→form→deep-link→challenge + retry direto,
+    hermetic (zero rede/browser real) — mesma disciplina dos testes Camoufox."""
+
+    def setUp(self):
+        self.scraper = ClickBusScraper()
+        self.origin = make_city("Ribeirão Preto", "SP", "ribeirao-preto-sp")
+        self.destination = make_city("Dourados", "MS", "dourados-ms")
+        self.travel_date = date(2026, 10, 5)
+        self.results_url = (
+            "https://www.clickbus.com.br/onibus/ribeirao-preto-sp/dourados-ms"
+            "?departureDate=2026-10-05"
+        )
+
+    def _search_sync(self, stack: ExitStack) -> list:
+        with stack:
+            return self.scraper._search_sync(self.origin, self.destination, self.travel_date)
+
+    def test_bff_ok_returns_without_browser(self):
+        """(a) BFF direta ok → trechos SEM abrir browser; sessão reportada."""
+        session = FakeSession()
+        stack, _mocks = _clickbus_stealth_patches(SAMPLE_API_RESPONSE, session)
+        trips = self._search_sync(stack)
+        self.assertEqual(len(trips), 3)
+        self.assertEqual(session.browser_calls, 0)
+        self.assertEqual(len(session.reports), 1)
+
+    def test_bff_empty_form_ok_segments(self):
+        """(b) BFF vazia → browser: formulário chega a resultados → trechos
+        do HTML; sem deep-link de fallback."""
+        page = mock_stealth_page(html=SAMPLE_HTML, page_url=self.results_url)
+        session = FakeSession(page=page)
+        stack, _mocks = _clickbus_stealth_patches(None, session)
+        trips = self._search_sync(stack)
+        self.assertEqual(len(trips), 2)
+        self.assertEqual({t.bus_company for t in trips}, {"Total", "Cometa"})
+        self.assertEqual(session.browser_calls, 1)
+        page.goto.assert_not_called()
+        self.assertFalse(session.reports[-1]["zero_results"])
+
+    def test_form_failed_falls_back_to_deeplink(self):
+        """(c) formulário falhou → deep-link (URL de booking) → parse do HTML."""
+        page = mock_stealth_page(html=SAMPLE_HTML, page_url="https://www.clickbus.com.br/onibus")
+        page.click = MagicMock(side_effect=TimeoutError("click timeout"))
+        session = FakeSession(page=page)
+        stack, _mocks = _clickbus_stealth_patches(None, session)
+        trips = self._search_sync(stack)
+        self.assertEqual(len(trips), 2)
+        self.assertEqual(session.browser_calls, 1)
+        goto_url = page.goto.call_args.args[0]
+        self.assertIn("departureDate=2026-10-05", goto_url)
+        self.assertIn("subset=null", goto_url)
+
+    def test_challenge_solved_then_reread(self):
+        """(d) challenge detectado → try_solve_challenge → re-read do HTML."""
+        page = mock_stealth_page(page_url=self.results_url)
+        page.content = MagicMock(side_effect=[_CLICKBUS_CHALLENGE_HTML, SAMPLE_HTML])
+        session = FakeSession(page=page)
+        stack, mocks = _clickbus_stealth_patches(
+            None, session,
+            challenge_calls=(True, False), solve_calls=(True,))
+        trips = self._search_sync(stack)
+        self.assertEqual(len(trips), 2)
+        mocks["solve"].assert_called_once()
+        self.assertFalse(session.reports[-1]["challenge"])
+        self.assertFalse(session.reports[-1]["zero_results"])
+
+    def test_direct_retry_when_pair_output_empty(self):
+        """(e) saída do par vazia → retry por IP direto entrega os trechos."""
+        fail_page = mock_stealth_page(page_url=self.results_url)  # html padrão: sem cards
+        main = FakeSession(page=fail_page)
+        ok_page = mock_stealth_page(html=SAMPLE_HTML, page_url=self.results_url)
+        retry = FakeSession(exit_key="direct", proxy_url=None, page=ok_page)
+        stack, mocks = _clickbus_stealth_patches(None, main, retry_session=retry)
+        trips = self._search_sync(stack)
+        self.assertEqual(len(trips), 2)
+        mocks["retry_direct"].assert_called_once_with("clickbus")
+        self.assertEqual(main.browser_calls, 1)
+        self.assertEqual(retry.browser_calls, 1)
+        self.assertFalse(retry.reports[-1]["zero_results"])
 
 
 if __name__ == "__main__":
