@@ -304,6 +304,17 @@ export default function Home() {
     }
   }, []);
 
+  /* WEB-F2 — unmount: fecha stream em voo, aborta o POST pendente e
+     limpa o timer de 5 min (evita callbacks num componente desmontado). */
+  useEffect(
+    () => () => {
+      streamRef.current?.close();
+      abortRef.current?.abort();
+      if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+    },
+    []
+  );
+
   /* theme: aplica o atributo em <html> sempre que o tema muda. O estado já
      vem do readInitialTheme (initialization no render), então o effect só
      sincroniza o DOM — sem setState em cascata. */
@@ -364,13 +375,20 @@ export default function Home() {
     streamRef.current = null;
     const controller = new AbortController();
     abortRef.current = controller;
+    /* WEB-F1 — captura local do stream DESTA busca: o timer de 5 min
+       fecha apenas o stream a que pertence e nunca o `streamRef.current`
+       (que pode já ser o stream da busca nova). */
+    let ownStream: EventSource | null = null;
     let timedOut = false;
+    /* WEB-F1 — limpa o timer da busca preempida antes de sobrescrever a
+       referência: ele nunca pode matar o stream da busca nova. */
+    if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
     const timeoutId = window.setTimeout(() => {
       timedOut = true;
       controller.abort();
-      /* SSE não tem abort: corta o stream aqui também. */
-      streamRef.current?.close();
-      streamRef.current = null;
+      /* SSE não tem abort: corta o stream DESTA busca (referência local). */
+      ownStream?.close();
+      if (streamRef.current === ownStream) streamRef.current = null;
       /* Teto de 5 min: finaliza como o timeout de sempre (mensagem
          honesta em pt-BR, estados zerados). */
       if (abortRef.current === controller) {
@@ -498,6 +516,7 @@ export default function Home() {
       if (tc) params.set('filterCompany', tc);
       const es = new EventSource(`/api/search/stream?${params.toString()}`);
       streamRef.current = es;
+      ownStream = es;
       let settled = false;
       const settle = (fn: () => void) => {
         if (settled) return;

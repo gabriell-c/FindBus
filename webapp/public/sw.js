@@ -5,6 +5,12 @@
  *     CACHE-FIRST: cacheia no caminho de rede e serve do cache depois;
  *   * /api/* — NETWORK-FIRST com fallback de cache e, offline, resposta
  *     de erro JSON honesto (o front trata como estado de erro normal);
+ *     exceto o stream SSE `/api/search/stream` (SW-SSE), que segue
+ *     network-first mas NUNCA é cacheado — um replay offline exibiria um
+ *     stream velho;
+ *   * teto por cache (SW-4): máx 50 entradas em API_CACHE / 200 em
+ *     STATIC_CACHE; excedendo, evicta as mais antigas (a cada put e no
+ *     activate);
  *   * navegação de página offline — página "você está offline" em pt-BR.
  *
  * Registro: apenas em produção (lib/pwa.ts + _document). Em dev não ativa.
@@ -14,6 +20,26 @@
 const STATIC_CACHE = 'findbus-static-v1';
 const API_CACHE = 'findbus-api-v1';
 const CACHE_NAMES = [STATIC_CACHE, API_CACHE];
+
+/* Teto por cache (SW-4): ao exceder, evicta as entradas mais antigas
+   (Cache.keys() devolve em ordem de inserção). Executado no fetch
+   (a cada put) e no activate (limpeza de uma vez); o install não
+   cacheia nada (precache desligado — cache on-the-fly). */
+const API_CACHE_MAX = 50;
+const STATIC_CACHE_MAX = 200;
+
+/* SW-SSE: o stream SSE da busca NUNCA é cacheado — um replay offline
+   exibiria um stream de 5 minutos atrás. O caminho segue network-first
+   (offline ⇒ cache miss ⇒ JSON de erro honesto, como a API em geral). */
+const SSE_STREAM_PATH = '/api/search/stream';
+
+async function trimCache(cacheName, maxEntries) {
+  const cache = await caches.open(cacheName);
+  const keys = await cache.keys();
+  if (keys.length <= maxEntries) return;
+  const oldestFirst = keys.slice(0, keys.length - maxEntries);
+  await Promise.all(oldestFirst.map((k) => cache.delete(k)));
+}
 
 const OFFLINE_HTML = `<!doctype html>
 <html lang="pt-BR">
@@ -60,6 +86,9 @@ self.addEventListener('activate', (event) => {
       await Promise.all(
         keys.filter((k) => !CACHE_NAMES.includes(k)).map((k) => caches.delete(k))
       );
+      /* SW-4: aplica o teto aos caches sobreviventes (evicta as mais antigas). */
+      await trimCache(API_CACHE, API_CACHE_MAX);
+      await trimCache(STATIC_CACHE, STATIC_CACHE_MAX);
       await self.clients.claim();
     })()
   );
@@ -79,7 +108,12 @@ self.addEventListener('fetch', (event) => {
         const cache = await caches.open(API_CACHE);
         try {
           const net = await fetch(req);
-          if (net.ok) cache.put(req, net.clone());
+          /* SW-SSE: o stream SSE segue network-first, mas NUNCA entra no
+             cache (um replay offline mostraria um stream velho). */
+          if (net.ok && url.pathname !== SSE_STREAM_PATH) {
+            await cache.put(req, net.clone());
+            await trimCache(API_CACHE, API_CACHE_MAX);
+          }
           return net;
         } catch (err) {
           const hit = await cache.match(req);
@@ -102,7 +136,8 @@ self.addEventListener('fetch', (event) => {
         const cache = await caches.open(STATIC_CACHE);
         try {
           const net = await fetch(req);
-          cache.put(req, net.clone());
+          await cache.put(req, net.clone());
+          await trimCache(STATIC_CACHE, STATIC_CACHE_MAX);
           return net;
         } catch (err) {
           const hit = await cache.match(req);
@@ -125,7 +160,8 @@ self.addEventListener('fetch', (event) => {
       if (hit) return hit;
       const net = await fetch(req);
       if (net.ok && url.origin === self.location.origin) {
-        cache.put(req, net.clone());
+        await cache.put(req, net.clone());
+        await trimCache(STATIC_CACHE, STATIC_CACHE_MAX);
       }
       return net;
     })()

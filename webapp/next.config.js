@@ -56,10 +56,6 @@ const nextConfig = {
         destination: `${apiBase}/api/cities/search`,
       },
       {
-        source: '/api/cities',
-        destination: `${apiBase}/api/cities`,
-      },
-      {
         source: '/api/search',
         destination: `${apiBase}/api/search`,
       },
