@@ -181,11 +181,12 @@ def daily_capacity(pool_report: dict, n_enabled_sources: int, *,
       3-8s; pausa = média dos limites do café);
     - ``pacer_day``: ``rate_per_hour_eff`` × horas ativas (24 − janela muda);
     - ``rotation_day`` (GLOBAL, compartilhado por todas as fontes):
-      ``pool_total × pair_max_uses`` — usos de pares até queimar o pool
-      inteiro (cada par (saída, identidade) rende pair_max_uses buscas; o
-      orquestrador gera nova identidade, então o fator limitador é o
-      pool — ``findbus prewarm`` o renova); a fatia por fonte é a divisão
-      uniforme entre as fontes habilitadas;
+      ``pool_total × pair_max_uses`` (pool_total = saídas VIVAS do doctor,
+      C2 — blacklisted/expiradas não rendem busca) — usos de pares até
+      queimar o pool inteiro (cada par (saída, identidade) rende
+      pair_max_uses buscas; o orquestrador gera nova identidade, então o
+      fator limitador é o pool VIVO — ``findbus prewarm`` o renova); a
+      fatia por fonte é a divisão uniforme entre as fontes habilitadas;
     - ``capacity_day`` por fonte = ``min(pacer_day, fatia da rotação)``.
     """
     if scraping is None:
@@ -202,7 +203,10 @@ def daily_capacity(pool_report: dict, n_enabled_sources: int, *,
     rate_per_hour = min(float(scraping.max_searches_per_hour), rate_no_cap)
     pacer_day = rate_per_hour * active_hours
 
-    pool_total = int(pool_report.get("pool", {}).get("total_registered") or 0)
+    # C2: capacidade de rotação só vale p/ saídas VIVAS — total_registered
+    # contava também as blacklisted/expiradas (com 4/7 fora, a estimativa
+    # saía ~3.5x inflada). O doctor devolve os dois campos.
+    pool_total = int(pool_report.get("pool", {}).get("available_healthy") or 0)
     rotation_day = pool_total * int(stealth_cfg.pair_max_uses)
     share = rotation_day // n_enabled_sources if n_enabled_sources else rotation_day
 

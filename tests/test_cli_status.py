@@ -135,7 +135,9 @@ def test_daily_capacity_math_follows_config(tmp_path):
     expected_rate = min(s.max_searches_per_hour, burst * 3600.0 / cycle)
     assert out["inputs"]["rate_per_hour_eff"] == pytest.approx(expected_rate, rel=1e-9)
     expected_pacer_day = expected_rate * active_hours
-    rotation_day = doctor["pool"]["total_registered"] * st.pair_max_uses
+    # C2: a rotação só conta saídas VIVAS (available_healthy) — as
+    # blacklisted/expiradas (total_registered − healthy) não rendem busca.
+    rotation_day = doctor["pool"]["available_healthy"] * st.pair_max_uses
     assert out["rotation_capacity_day"] == rotation_day
     share = rotation_day // 8
     for name, row in out["sources"].items():
@@ -173,7 +175,9 @@ def test_collect_status_nada_novo(tmp_path, monkeypatch):
     )
     assert out["summary"] == "nada novo"
     assert out["findings"] == []
-    assert out["capacity_day"]["inputs"]["pool_total"] == 10
+    # C2: pool_total = saídas VIVAS (available_healthy=8 no _doctor), não o
+    # total_registered (=10, inclui blacklisted/expiradas).
+    assert out["capacity_day"]["inputs"]["pool_total"] == 8
     cache.close()
 
 
