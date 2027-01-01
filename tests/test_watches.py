@@ -293,3 +293,87 @@ def test_post_moving_watch_to_foreign_triple_409s(client, cache):
     assert str(wid_b) in resp.json()["detail"] or "vigiado" in resp.json()["detail"]
     # o watch B segue intacto:
     assert cache.list_watches()[wid_b - 1]["below_brl"] == 90.0
+
+
+# ======================================================================
+# QA N3 — teto de 10 atômico (check-then-insert concorrente)
+# ======================================================================
+
+
+def test_upsert_watch_cap_is_atomic_under_max(cache):
+    """N3: a garantia do teto vive NO MESMO lock do upsert (não no
+    check-then-insert separado do endpoint): com 9 vigias, o 10º triplo
+    novo entra; o 11º estoura WatchCapExceeded — mesmo que o pre-check
+    (watch_exists/count_watches) tenha 'passado' antes."""
+    from src.cache.sqlite_cache import WatchCapExceeded
+    o, d, ts = _cache_keys()
+    for i in range(9):
+        cache.upsert_watch(origin=o, destination=f"d{i}", travel_date=ts,
+                           below_brl=100.0, created_at=1.0)
+    # 10º triplo novo: cabe
+    cache.upsert_watch(origin=o, destination="d9", travel_date=ts,
+                       below_brl=100.0, created_at=1.0, max_watches=10)
+    assert cache.count_watches() == 10
+    # 11º: estoura, atômico
+    with pytest.raises(WatchCapExceeded) as excinfo:
+        cache.upsert_watch(origin=o, destination="outra", travel_date=ts,
+                           below_brl=100.0, created_at=1.0, max_watches=10)
+    assert excinfo.value.max_watches == 10
+    assert cache.count_watches() == 10  # nada foi estourado
+    # UPDATE de triplo JÁ vigiado no teto segue permitido (não estoura):
+    cache.upsert_watch(origin=o, destination="outra2", travel_date=ts,
+                       below_brl=50.0, created_at=1.0,
+                       watch_id=cache.list_watches()[0]["id"])
+
+
+def test_concurrent_same_triple_upsert_no_integrity_error(cache):
+    """N3 (raça no mesmo triplo): 2 threads upsertando o MESMO triplo novo
+    sem id — antes dava sqlite3.IntegrityError (500 no endpoint); agora o
+    ON CONFLICT resolve: 1 linha, sem exceção, os dois retornam (insert +
+    update do limiar)."""
+    import threading
+
+    o, d, ts = _cache_keys()
+    results: list[dict] = []
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(2)
+
+    def worker(below: float, trip: str):
+        try:
+            barrier.wait()
+            out = cache.upsert_watch(origin=o, destination=trip, travel_date=ts,
+                                     below_brl=below, created_at=1.0)
+            results.append(out)
+        except BaseException as e:  # noqa: B036 — registrar p/ asserir
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker, args=(100.0, d)),
+               threading.Thread(target=worker, args=(120.0, d))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, f"IntegrityError esperado resolvido no ON CONFLICT: {errors}"
+    rows = [r for r in cache.list_watches() if r["destination"] == d]
+    assert len(rows) == 1, "um triplo = 1 linha (a raça resolveu no upsert)"
+
+
+def test_post_cap_race_resolves_to_409_not_500(client, cache, monkeypatch):
+    """N3 (endpoint): pre-check amigável 'passou' (monkeypatchado) mas o
+    estouro acontece na hora do upsert — 409 claro do teto, não 500, e o
+    teto continua íntegro."""
+    import src.cache.sqlite_cache as cache_module
+    o, d, ts = _cache_keys()
+    for i in range(10):  # teto já atingido
+        cache.upsert_watch(origin=o, destination=f"pre{i}", travel_date=ts,
+                           below_brl=100.0, created_at=1.0)
+    # fast-path do endpoint 'vê' teto livre (cruzamento da corrida):
+    monkeypatch.setattr(cache_module.cache, "watch_exists", lambda *a, **k: False)
+    monkeypatch.setattr(cache_module.cache, "count_watches", lambda: 0)
+    resp = client.post("/api/watches", json={
+        "origin": ORIGIN, "destination": DESTINATION,
+        "travel_date": "2031-09-09", "below_brl": 100.0,
+    })
+    assert resp.status_code == 409
+    assert "Teto de 10" in resp.json()["detail"]
+    assert len(cache.list_watches()) == 10  # o teto não foi estourado

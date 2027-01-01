@@ -34,6 +34,7 @@ import json
 import sys
 from datetime import date, datetime, UTC
 
+from src.cache.sqlite_cache import WatchCapExceeded
 from src.utc import agora_utc
 
 #: Teto de vigias (MESMO teto do endpoint /api/watches — política única).
@@ -104,15 +105,18 @@ def _cmd_add(args: argparse.Namespace) -> int:
     origin_key = _city_key(origin, args.origin)
     dest_key = _city_key(destination, args.destination)
     date_str = travel_date.isoformat()
-    if not cache.watch_exists(origin_key, dest_key, date_str) and cache.count_watches() >= WATCHES_MAX:
+    try:
+        watch_id, was_insert = cache.upsert_watch(
+            origin=origin_key, destination=dest_key, travel_date=date_str,
+            below_brl=float(args.below), created_at=agora_utc(),
+            max_watches=WATCHES_MAX,
+        )
+    except WatchCapExceeded:
+        # N3: o teto é garantido ATOMICAMENTE no upsert (o pre-check acima é
+        # só fast-path — dois `add` concorrentes não estouram o teto).
         print(f"watch add: teto de {WATCHES_MAX} vigias atingido — remova um antes "
-              f"(findbus watch remove <id> ou DELETE /api/watches/<id>).")
+              f"(findbus watch remove <id>).")
         return EXIT_USAGE
-
-    watch_id, was_insert = cache.upsert_watch(
-        origin=origin_key, destination=dest_key, travel_date=date_str,
-        below_brl=float(args.below), created_at=agora_utc(),
-    )
     verb = "criado" if was_insert else "atualizado"
     print(f"Watch {verb} (id {watch_id}): {origin.name} -> {destination.name} em "
           f"{date_str} abaixo de R$ {args.below:.2f}")

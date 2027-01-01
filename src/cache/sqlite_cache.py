@@ -26,6 +26,17 @@ class WatchConflict(RuntimeError):
         self.other_watch_id = other_watch_id
 
 
+class WatchCapExceeded(RuntimeError):
+    """T11 (QA N3): INSERT de triplo NOVO com o teto global atingido — a
+    verificação atômica (mesmo lock/transaction do upsert) garante que duas
+    chamadas concorrentes não passem ambas no check-then-insert. ``max`` é
+    o teto em vigor no momento do estouro."""
+
+    def __init__(self, max_watches: int) -> None:
+        super().__init__(f"teto de {max_watches} watches atingido")
+        self.max_watches = max_watches
+
+
 class ScraperCache:
     """Simple SQLite cache for scraper results with TTL.
 
@@ -384,6 +395,7 @@ class ScraperCache:
         below_brl: float,
         created_at: float,
         watch_id: int | None = None,
+        max_watches: int | None = None,
     ) -> tuple[int, bool] | None:
         """T11: cria ou atualiza um watch.
 
@@ -392,8 +404,13 @@ class ScraperCache:
         - UPDATE que levaria o triplo p/ um já vigiado por OUTRO watch →
           ``WatchConflict`` com o id do dono (o endpoint vira 409 — QA C1:
           antes era sqlite3.IntegrityError não-tratada → 500);
-        - sem id → INSERT; triplo (origem, destino, data) já existente →
-          UPDATE do ``below_brl`` (1 alerta por rota+data, documentado).
+        - sem id → upsert ATÔMICO no triplo (QA N3): INSERT novo OU UPDATE
+          do ``below_brl`` em UMA instrução SQLite (``ON CONFLICT``) — duas
+          chamadas concorrentes no mesmo triplo resolvem sem IntegrityError;
+        - ``max_watches`` (N3): teto GLOBAL verificado NO MESMO lock/
+          transaction do INSERT (não em check-then-insert separado): triplo
+          NOVO com o teto atingido → ``WatchCapExceeded``; UPDATE de triplo
+          já vigiado NUNCA estoura o teto.
 
         Devolve ``(watch_id, was_insert)``. ``created_at`` (UTC-epoch) só é
         usado no INSERT de verdade.
@@ -422,26 +439,31 @@ class ScraperCache:
                 if cur.rowcount == 0:
                     return None
                 return watch_id, False
-            existing = self.conn.execute(
-                "SELECT id FROM watches WHERE origin = ? AND destination = ? AND travel_date = ?",
+            is_new = self.conn.execute(
+                "SELECT 1 FROM watches WHERE origin = ? AND destination = ? AND travel_date = ? LIMIT 1",
                 (origin, destination, travel_date),
-            ).fetchone()
-            if existing:
-                self.conn.execute(
-                    "UPDATE watches SET below_brl = ? WHERE id = ?",
-                    (below_brl, existing[0]),
-                )
-                self.conn.commit()
-                return existing[0], False
+            ).fetchone() is None
+            if is_new and max_watches is not None:
+                count = self.conn.execute("SELECT COUNT(*) FROM watches").fetchone()[0]
+                if count >= max_watches:
+                    raise WatchCapExceeded(max_watches)
             cur = self.conn.execute(
                 """
                 INSERT INTO watches (origin, destination, travel_date, below_brl, created_at)
                 VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(origin, destination, travel_date) DO UPDATE
+                    SET below_brl = excluded.below_brl
                 """,
                 (origin, destination, travel_date, below_brl, created_at),
             )
             self.conn.commit()
-            return int(cur.lastrowid), True
+            if is_new:
+                return int(cur.lastrowid), True
+            row = self.conn.execute(
+                "SELECT id FROM watches WHERE origin = ? AND destination = ? AND travel_date = ?",
+                (origin, destination, travel_date),
+            ).fetchone()
+            return int(row[0]), False
 
     def delete_watch(self, watch_id: int) -> bool:
         """T11: remove o watch por id. Devolve True quando a linha existia."""
