@@ -6,6 +6,7 @@ from src.scrapers.queropassagem import QueroPassagemScraper
 from src.scrapers.deonibus import DeOnibusScraper
 from src.scrapers.buson import BusonScraper
 from src.scrapers.blablacar import BlaBlaCarScraper
+from src.scrapers.busbud import BusBudScraper
 
 __all__ = [
     "ClickBusScraper",
@@ -15,4 +16,5 @@ __all__ = [
     "DeOnibusScraper",
     "BusonScraper",
     "BlaBlaCarScraper",
+    "BusBudScraper",
 ]

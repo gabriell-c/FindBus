@@ -1,8 +1,10 @@
 """
 Tests for QueroPassagemScraper.
-QueroPassagem uses simple HTTP POST (no browser automation). A chamada
-bloqueante roda em thread pool e o pacing vem do orquestrador — nos testes,
-o orquestrador real (rede/pacing) é desativado.
+QueroPassagem usa BFF direta 1ª + POST HTML legado de fallback (T15). Nestes
+testes o caminho legado é exercitado: a chamada bloqueante roda em thread
+pool e o pacing vem do orquestrador — nos testes, o orquestrador real
+(rede/pacing) e a BFF (GET /search/<JWT>, ver test_queropassagem_bff.py)
+são desativados.
 """
 import asyncio
 import unittest
@@ -42,10 +44,12 @@ class _FakeSession:
 
 
 def _patch_orchestrator():
-    """Desativa o orquestrador real (rede/pacing) nos testes."""
+    """Desativa o orquestrador real (rede/pacing) e a BFF (T15: o caminho
+    legado é o que estes testes exercitam — BFF None força o POST HTML)."""
     return [
         patch.object(_stealth_orch, "begin_search", return_value=_FakeSession()),
         patch.object(_stealth_orch, "retry_direct", return_value=None),
+        patch("src.scrapers.queropassagem.fetch_qpx_bff", return_value=None),
     ]
 
 

@@ -2,7 +2,13 @@ import logging
 from datetime import datetime
 
 from src.core.models import City
-from src.utils.booking_urls import build_buser_url, build_clickbus_url, build_deonibus_url, get_booking_url
+from src.utils.booking_urls import (
+    build_buser_url,
+    build_clickbus_url,
+    build_deonibus_url,
+    build_queropassagem_url,
+    get_booking_url,
+)
 
 
 def _city(name: str, state: str, slug_buser: str | None = None, slug_deonibus: str | None = None) -> City:
@@ -40,6 +46,14 @@ def test_deonibus_url_uses_deonibus_deep_link():
     assert url == "https://deonibus.com/passagens-de-onibus/ribeirao-preto-sp-todos-para-sao-paulo-sp-todos"
 
 
+def test_queropassagem_url_uses_route_deep_link():
+    """T15: a página de rota emite o JWT da BFF — o deep-link GET real."""
+    origin = _city("São Paulo", "SP")
+    dest = _city("Rio de Janeiro", "RJ")
+    url = build_queropassagem_url(origin, dest, "02/01/2027")
+    assert url == "https://www.queropassagem.com.br/onibus/sao-paulo-sp-para-rio-de-janeiro-rj?ida=02-01-2027"
+
+
 def test_get_booking_url_deonibus_returns_deonibus_url():
     origin = _city("Ribeirão Preto", "SP")
     dest = _city("São Paulo", "SP")
@@ -62,21 +76,30 @@ def test_get_booking_url_unknown_source_returns_none():
     assert get_booking_url(None, origin, dest, datetime(2026, 10, 2)) is None
 
 
+def test_get_booking_url_queropassagem_returns_route_deep_link():
+    """T15: qpx ganhou deep-link real (página de rota) — sai do 'sem URL'."""
+    origin = _city("São Paulo", "SP")
+    dest = _city("Rio de Janeiro", "RJ")
+    url = get_booking_url("queropassagem", origin, dest, "02/01/2027")
+    assert url == build_queropassagem_url(origin, dest, "02/01/2027")
+    assert url.startswith("https://www.queropassagem.com.br/onibus/")
+
+
 def test_get_booking_url_known_source_without_deeplink_returns_none(caplog):
-    """P6: queropassagem/buson/blablacar não têm deep-link GET — caem em None
-    com o warning 'não tem URL de booking (fallback p/ home)', NÃO a mensagem
-    enganosa de 'Fonte desconhecida' (são fontes conhecidas; o webapp faz
-    fallback para a home da operadora)."""
+    """P6 (ajustado p/ T15): buson/blablacar não têm deep-link GET — caem em
+    None com o warning 'não tem URL de booking (fallback p/ home)', NÃO a
+    mensagem enganosa de 'Fonte desconhecida'. queropassagem saiu do conjunto
+    em T15 (agora tem deep-link real, ver teste acima)."""
     origin = _city("Ribeirão Preto", "SP")
     dest = _city("São Paulo", "SP")
     with caplog.at_level(logging.WARNING, logger="src.utils.booking_urls"):
-        for src in ("queropassagem", "buson", "blablacar"):
+        for src in ("buson", "blablacar"):
             assert get_booking_url(src, origin, dest, datetime(2026, 10, 2)) is None
-        # todas as 3 fontes conhecidas sem deep-link caíram no caminho certo:
+        # as 2 fontes conhecidas sem deep-link caíram no caminho certo:
         assert sum(
             "não tem URL de booking" in r.getMessage()
             for r in caplog.records if r.name == "src.utils.booking_urls"
-        ) == 3
+        ) == 2
         # e NENHUMA foi tratada como 'desconhecida':
         assert not any(
             "Fonte desconhecida" in r.getMessage()

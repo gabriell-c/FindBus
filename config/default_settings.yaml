@@ -59,6 +59,22 @@ stealth:
   captcha_api_key_env: "CAPTCHA_API_KEY"
   validator_url: "https://www.clickbus.com.br/onibus"
   validator_timeout_s: 8.0
+  # T13 (validação multi-alvo): 1 alvo por família BFF — a saída só pontua
+  # passando em N+ alvos (validator_min_passes). Famílias cobertas:
+  #  1. clickbus web (alvo legado, checa fingerprint TLS da família ClickBus)
+  #  2. API pública do FlixBus (autocomplete global.api.flixbus.com — o
+  #     endpoint que a BFF flixbus consome; GET 200 esperado)
+  #  3. BFF API da plataforma10 (stops do DeOnibus — o endpoint que a
+  #     BFF deonibus consome; GET 200 esperado)
+  # Lista vazia -> volta ao alvo único legado (validator_url acima).
+  validator_urls:
+    - "https://www.clickbus.com.br/onibus"
+    - "https://global.api.flixbus.com/search/autocomplete/cities?q=sao-paulo"
+    - "https://p10-stops-api-net.prd.plataforma10.com/stops/stops/search?term=sao-paulo&idCountry=4"
+  # mínimo de alvos que a saída precisa passar p/ pontuar (clamp na lista;
+  # default 2 de 3 = saída que só alcança 1 família é meia-confiança 0.67,
+  # não entra como 1.0)
+  validator_min_passes: 2
   # Fontes de proxies grátis (texto puro ou JSON; scheme vira a URL da saída)
   harvester_sources:
     - url: "https://api.proxyscrape.com/v3/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=4&limit=300"
@@ -95,13 +111,12 @@ sources:
     enabled: true
     priority: 3
   queropassagem:
-    # CR-1/Q4: desativada — o parser desta fonte SEMPRE retorna [] (a fonte
-    # não expõe horários raspáveis no fluxo atual). Habilitada, cada
-    # /api/search gastava slot de pacer + par do orquestrador + POST por uma
-    # fonte que não produz rota nenhuma. Reativar quando a fonte expor
-    # horários e o parser for implementado (o esqueleto já está coberto por
-    # tests/test_queropassagem_scraper.py).
-    enabled: false
+    # T15 (2027-01): reativada com BFF direta — a página de rota SSR emite
+    # JWTs assinados (data-original-searches) e GET /search/<jwt> devolve
+    # horários de saída/chegada + preço + empresa (o que o HTML legado
+    # nunca expôs; o CR-1 de "parser sempre vazio" só vale p/ aquele
+    # caminho, que segue de fallback). Evidência: docs/recon_queropassagem.md.
+    enabled: true
     priority: 4
   deonibus:
     enabled: true
@@ -112,3 +127,8 @@ sources:
   blablacar:
     enabled: true
     priority: 7
+  busbud:
+    # T14: domínio-mae da plataforma do Buson (white-label). BFF validada
+    # offline + probes 2027-01 (search 201 + poll 200 com 284 trechos).
+    enabled: true
+    priority: 8

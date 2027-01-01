@@ -1,8 +1,14 @@
-"""QueroPassagem scraper - server-rendered POST form.
+"""QueroPassagem scraper — BFF direta (GET /search/<JWT>) 1ª + POST HTML legado.
 
-A chamada HTTP bloqueante roda em thread pool global (mesmo padrão dos
-demais scrapers) e o pacing vem do orquestrador: par (saída, identidade) +
-pacer de ritmo humano.
+T15 (2027-01): descoberta da BFF do site (docs/recon_queropassagem.md): a
+página de rota SSR emite JWTs assinados (data-original-searches) e
+``GET /search/<jwt>`` devolve itens com HORÁRIOS de saída/chegada, preço,
+empresa e classe — o que a fonte HTML de sempre nunca expôs. A chamada BFF
+roda em thread pool global (mesmo padrão dos demais scrapers) e o pacing
+vem do orquestrador: par (saída, identidade) + pacer de ritmo humano.
+O POST HTML legado (``_scrape_once``) segue como fallback: hoje devolve []
+de propósito (sem horários no HTML server-rendered), mas mantém a fonte
+viva se a BFF sumir.
 """
 import logging
 import re
@@ -13,8 +19,15 @@ from datetime import datetime
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
+from src.scrapers.queropassagem_bff import (
+    bff_missing_keys,
+    fetch_qpx_bff,
+    parse_qpx_bff,
+    shape_fingerprint,
+)
 from src.scrapers.stealth.block_detector import detect_challenge
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
+from src.scrapers.stealth.audit import record_bff_drift
 from src.config import settings
 
 log = logging.getLogger(__name__)
@@ -36,12 +49,33 @@ class QueroPassagemScraper(BaseScraper):
         return await loop.run_in_executor(_executor, self._search_sync, origin, destination, travel_date)
 
     def _search_sync(self, origin: City, destination: City, travel_date: datetime) -> list[TripSegment]:
-        """Executado em thread separada — par (saída, identidade) via orquestrador."""
+        """Executado em thread separada — BFF direta 1ª, POST HTML legado de fallback."""
         log.info(f"QueroPassagem: buscando {origin.name} -> {destination.name} em {travel_date}")
 
         session = orchestrator.begin_search(self.source_name)
         try:
-            # Passada principal + retry por IP direto (fluxo centralizado)
+            # 1) Tentativa barata: BFF direta (GET /search/<JWT> — tem horários)
+            bff_data = fetch_qpx_bff(origin, destination, travel_date,
+                                     proxies=session.proxies)
+            if bff_data:
+                bff_trips = parse_qpx_bff(bff_data, origin, destination, travel_date)
+                if bff_trips:
+                    log.info(f"QueroPassagem: {len(bff_trips)} trechos via BFF direta (sem browser)")
+                    session.report(path="bff")
+                    return bff_trips
+                # T1 (sentinela de drift): a BFF respondeu mas o parser zerou —
+                # grava o shape antes do fallback legado.
+                log.warning("QueroPassagem: BFF trouxe dados mas nenhum trecho válido — bff_drift (T1), usando POST legado")
+                record_bff_drift(
+                    source=self.source_name,
+                    exit_key=session.exit_key,
+                    shape_hash=shape_fingerprint(bff_data),
+                    missing_keys=bff_missing_keys(bff_data),
+                )
+            else:
+                log.info("QueroPassagem: BFF indisponível — usando POST HTML legado")
+
+            # 2) POST HTML legado (hoje devolve [] — só data+preço, sem horários)
             return self._scrape_with_direct_retry(
                 session, self._scrape_once, origin, destination, travel_date
             )
