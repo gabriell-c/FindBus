@@ -105,13 +105,21 @@ jobs:
 
   e2e:
     name: e2e (diário, offline/determinístico)
-    runs-on: ubuntu-latest
+    # Pinned to ubuntu-24.04 (mesmo pin do job integration):
+    # `playwright install-deps chromium` resolve `libasound2` (plain name),
+    # que não existe mais no ubuntu-latest (Ubuntu 26.04, provido por
+    # `libasound2t64`); Noble ainda tem o nome simples.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     # Mesma flag do job integration: o fluxo webapp -> API pode acionar o
     # SearchPacer; não deve bloquear se o run cair na janela de horas mudas.
+    # FINDBUS_RATE_LIMIT: o backend tem rate-limit de 120 req/min/IP (default
+    # por processo); o e2e offline não deve estourar — 100000 efetivamente
+    # desliga o teto para o job.
     env:
       FINDBUS_PACING_DISABLED: "1"
+      FINDBUS_RATE_LIMIT: "100000"
 
     # Deterministic OFFLINE e2e: the browser flow is REAL (webapp + API +
     # Chromium) but the search results come from a seeded scraper cache

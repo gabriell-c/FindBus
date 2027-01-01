@@ -234,6 +234,10 @@ Thumbs.db:encryption
 .codex/
 # Lock de agendamentos locais do Claude Code
 .claude/scheduled_tasks.lock
+# Scratch/skills locais do Claude Code (pastas vazias sujam git clean;
+# .claude/CLAUDE.md, .claude/hooks/ e .claude/settings.json seguem versionados)
+.claude/scratch/
+.claude/skills/
 
 # Artefatos de debug do browser (MCP)
 .playwright-mcp/

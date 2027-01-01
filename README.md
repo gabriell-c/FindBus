@@ -86,7 +86,7 @@ Usuário digita: Ribeirão Preto → Curitiba, 25/12/2026
 ```
 findbus/
 ├── backend/                  # API FastAPI (rotas da API)
-│   ├── main.py               # Endpoints /api/search, /api/search/stream (SSE), /api/sources, /api/cities, /api/cities/search, /api/health (roda em 127.0.0.1:8000)
+│   ├── main.py               # Endpoints /api/search, /api/search/stream (SSE), /api/sources, /api/cities/search, /api/health (roda em 127.0.0.1:8000)
 │   ├── security.py           # DE-2: middleware opcional 100% stdlib (rate-limit em memória por IP, auth X-API-Key, security headers)
 │   ├── run_server.bat        # atalho Windows (PYTHONPATH + python backend/main.py)
 │   ├── run_server.sh         # atalho Linux/Mac
@@ -137,7 +137,7 @@ findbus/
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
 ├── scripts/                  # one-shots versionados (dedup_cities.py, probes _probe_*.py, qa_manual_simulation.py, run_browser_test.py)
-└── tests/                    # suíte rápida (302, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 56 testes próprios em 9 arquivos em `webapp/test/` (Vitest)
+└── tests/                    # suíte rápida (302, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 65 testes próprios em 11 arquivos em `webapp/test/` (Vitest)
 ```
 
 **Relógio e fusos (UT-1/UT-2, `src/utc.py`):** as expirações de cache,
@@ -223,7 +223,6 @@ Rodar `findbus prewarm` antes deixa o pool quente e a busca sai rápida.
 
 | Chave | Padrão | Efeito |
 |---|---|---|
-| `pool_size` | 40 | alvo de saídas válidas no pool |
 | `min_valid_pool` | 4 | mínimo antes de colhar de novo |
 | `pair_max_uses` | 5 | centro do teto aleatório (3–7) por par |
 | `cooldown_minutes` | 10 | punição da 1ª falha de uma saída |
@@ -316,6 +315,9 @@ cd FindBus
 ### 2. Ambiente Python
 
 ```bash
+# pré-requisito: instalar o uv (uma vez)
+winget install astral-sh.uv    # Windows — ou: pip install uv (qualquer OS)
+
 python -m venv .venv
 # Windows:
 .venv\Scripts\activate
@@ -334,9 +336,9 @@ pip install -e ".[dev,backend]"
 ### 3. Browsers
 
 ```bash
-playwright install chromium
-python -m patchright install chromium   # build patcheado (inde detectável)
-python -m camoufox fetch               # Firefox stealth
+uv run playwright install chromium
+uv run python -m patchright install chromium   # build patcheado (inde detectável)
+uv run python -m camoufox fetch                # Firefox stealth
 ```
 
 ### 4. Frontend (opcional)
@@ -360,7 +362,7 @@ export CAPTCHA_API_KEY="sua-chave"
 
 # Segurança da API (opcional; ver .env.example e backend/security.py):
 #   FINDBUS_RATE_LIMIT    # req/min por IP (default 120) — estouro devolve 429
-#   FINDBUS_API_KEY       # ao definir, exige o header X-API-Key (saem abertos /api/health e /api/cities*)
+#   FINDBUS_API_KEY       # ao definir, exige o header X-API-Key (saem abertos /api/health e /api/cities/search)
 ```
 
 ---
@@ -410,9 +412,8 @@ curl -X POST http://127.0.0.1:8000/api/search \
   -d '{"origin": "São Paulo", "destination": "Curitiba", "date": "2026-12-25"}'
 ```
 
-Outros endpoints: `GET /api/cities` (todas as cidades),
-`GET /api/cities/search?q=...` (busca por nome — usado pelo autocomplete do
-front), `GET /api/health` (sonda de liveness: sempre 200 +
+Outros endpoints: `GET /api/cities/search?q=...` (busca por nome — usado
+pelo autocomplete do front), `GET /api/health` (sonda de liveness: sempre 200 +
 `{"status": "ok"}` — minimal de propósito; o resumo das fontes ficou no
 `/api/sources` abaixo) e `GET /api/sources`.
 
@@ -448,7 +449,7 @@ via env (exemplo em `.env.example` — ajustar não exige restart do servidor):
   Estouro → 429 + `Retry-After`.
 - **Auth opcional:** com `FINDBUS_API_KEY` definida, o header `X-API-Key`
   passa a ser obrigatório em todos os endpoints, **exceto** os abertos
-  (`/api/health`, `/api/cities`, `/api/cities/search` — sonda e referência de
+  (`/api/health` e `/api/cities/search` — sonda e referência de
   cidades, sem dado sensível). Sem a env, nada muda em relação ao
   comportamento antigo.
 - **Security headers** em toda resposta (inclusive o streaming SSE):
@@ -494,7 +495,11 @@ servidor do Next faz o proxy para o backend — sem CORS e sem variável
 - **PWA offline** — `public/manifest.webmanifest` + service worker
   (`public/sw.js`): estáticos do build em **cache-first**, `/api/*` em
   **network-first** com fallback de cache (offline ⇒ JSON de erro honesto) e
-  página "você está offline" em pt-BR. O **registro só acontece em
+  página "você está offline" em pt-BR. Caches com **teto por nome**
+  (50 entradas em `API_CACHE` / 200 em `STATIC_CACHE`; excedendo, evicta
+  as mais antigas) e o stream SSE `GET /api/search/stream` **nunca é
+  cacheado** (replay offline exibiria um stream velho — SW-SSE). O
+  **registro só acontece em
   produção** (`webapp/lib/pwa.ts` + `_document.tsx` omitem a tag em dev).
 - **i18n pt/en sem dependência nova** (`webapp/i18n/` + seletor de idioma):
   SSR e 1ª hidratação sempre em pt (default); o idioma salvo em
@@ -511,7 +516,7 @@ Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pag
 
 ## Testes
 
-O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **56 testes de componente da webapp (Vitest, em 9 arquivos)**. A suíte rápida cresce com o repositório (302 testes em 31/12/2026); as contagens exatas ficam no CI/`docs/ci.md`.
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **65 testes de componente da webapp (Vitest, em 11 arquivos)**. A suíte rápida cresce com o repositório (302 testes em 31/12/2026); as contagens exatas ficam no CI/`docs/ci.md`.
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 

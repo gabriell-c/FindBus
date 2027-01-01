@@ -71,7 +71,7 @@
         "hooks": [
           {
             "type": "prompt",
-            "prompt": "Verifique se o pedido do usuário foi 100% concluído. Se sim, responda 'APROVADO'. Se faltar algo, responda 'BLOQUEADO: [razão]' - exceto se depender de decisão humana ou houver bloqueio real."
+            "prompt": "Verifique se o pedido do usuário foi 100% concluído. Se sim, responda 'APROVADO'. Se faltar algo que dependa de ação NO MESMO TURNO do assistente, responda 'BLOQUEADO: [razão]' - exceto se depender de decisão humana ou houver bloqueio real. EXCEÇÃO: se o que falta é APENAS trabalho já disparado em background (subagentes ou comandos em background) que reativará automaticamente a continuação via notificação, responda 'APROVADO' — NÃO bloqueie: o re-despertar é automático e bloquear só gera spam de mensagens 'hook blocked the turn'."
           }
         ]
       }

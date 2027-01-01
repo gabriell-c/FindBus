@@ -32,7 +32,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - **Relógio/fusos (UT-1/UT-2)**: `src/utc.py` — relógio central: expirações de cache/config/seed em **UTC-epoch** (`time.time()`, reprodutível entre fusos/máquinas — é assim que o seed do e2e CI roda em qualquer runner); datas de usuário continuam **DATA de calendário local** (o "hoje" do viajante, BRT); a janela de horas mudas do pacer **segue BRT** (regra de negócio, não expiração — documentada, não migrada)
 - **Segurança da API (DE-2)**: `backend/security.py` — middleware 100% stdlib (zero dependência nova), 100% opcional/leve por padrão, lido POR PEDIDO (ajustar env não exige restart):
   - **rate-limit em memória** por IP (token bucket): env `FINDBUS_RATE_LIMIT` (req/min; default 120, generoso p/ dev; valor inválido/<1 cai no default) — estouro → 429 + `Retry-After`;
-  - **auth opcional**: env `FINDBUS_API_KEY` → header `X-API-Key` obrigatório em todo endpoint, **exceto** os abertos (`/api/health`, `/api/cities`, `/api/cities/search`); sem a env, nada muda;
+  - **auth opcional**: env `FINDBUS_API_KEY` → header `X-API-Key` obrigatório em todo endpoint, **exceto** os abertos (`/api/health`, `/api/cities/search`); sem a env, nada muda;
   - **security headers** em toda resposta (incl. o streaming SSE): `nosniff` / `X-Frame-Options: DENY` / `Referrer-Policy: strict-origin-when-cross-origin` / `Cache-Control: no-store`.
   - Env de exemplo em `.env.example` (seção DE-2).
 - **Config**: `config/default_settings.yaml` (seções `stealth:` e `scraping:` de ritmo), `config/hubs_coordenadas.json`
@@ -68,12 +68,12 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   config + `last_success` do cache SQLite + `success_rate` da auditoria do
   stealth — `null` honesta quando o estado não existe; + `summary`),
   `GET /api/health` (sonda de liveness: 200 + `{"status": "ok"}` — minimal,
-  usada pela badge do webapp e pelo CI), `GET /api/cities`
-  e `GET /api/cities/search`.
+  usada pela badge do webapp e pelo CI) e `GET /api/cities/search`
+  (busca por nome — usado pelo autocomplete do front).
 - Segurança opcional (DE-2, `backend/security.py`, 100% stdlib — ver item
   "Segurança da API" em Arquitetura Atual): `FINDBUS_RATE_LIMIT`
   (default 120 req/min/IP), `FINDBUS_API_KEY` (auth via `X-API-Key`;
-  `/api/health` + `/api/cities*` abertos), security headers em toda resposta.
+  `/api/health` + `/api/cities/search` abertos), security headers em toda resposta.
 - Webapp: `cd webapp && npm ci && npm run dev` (ou `npm run build && npm start`).
   Env var (exemplo em `webapp/.env.example`): `API_BASE_INTERNAL` (rewrites do
   `next.config.js`) — default `http://127.0.0.1:8000`. O fetch do browser é
@@ -87,7 +87,9 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   decisão documentada em `webapp/next.config.js`); (3) PWA: `manifest.webmanifest`
   + service worker `webapp/public/sw.js` (estáticos **cache-first**, `/api/*`
   **network-first** com fallback de cache e erro JSON honesto offline, página
-  offline em pt-BR) — registro **só em produção** (`webapp/lib/pwa.ts` +
+  offline em pt-BR; caches com **teto por nome** — 50 em API_CACHE / 200 em
+  STATIC_CACHE, excedendo evicta as mais antigas — e o stream SSE
+  `/api/search/stream` **nunca é cacheado**) — registro **só em produção** (`webapp/lib/pwa.ts` +
   `_document.tsx`); (4) i18n pt/en **sem dependência nova** (`webapp/i18n/`;
   SSR/hidratação sempre em pt, idioma do `localStorage` aplica pós-mount;
   **dados** BRL não são traduzidos — só as frases da UI); (5) `SourcesPanel`
@@ -113,7 +115,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - Webapp (P5): render progressivo (`EventSource` + fallback POST), CSP em produção (build forçado p/ webpack), PWA offline (SW cache-first estáticos / network-first `/api/*`; registro só em produção), i18n pt/en sem dep nova (dados BRL não traduzidos), `SourcesPanel` (GET /api/sources; se oculta se ausente)
 - UTC (UT-1/UT-2): estocagem de expiração (cache/config/seed) em UTC-epoch via `src/utc.py` — reprodutível entre fusos/máquinas; datas de usuário continuam DATA de calendário local; horas mudas do pacer seguem BRT (regra de negócio)
 - CI (a3408fa/CV-1): actions bumpadas p/ Node 24 (`actions/checkout@v7`, `actions/setup-node@v7`, `astral-sh/setup-uv@v10.4.2`, `actions/upload-artifact@v7`) + passo de cobertura pytest-cov (2º passe `--cov=src`, observada e **não** gate) que sobe o artifact `coverage-report` (referência TOTAL 76% em 31/12/2026)
-- Contagens atuais: suíte rápida **302** testes (inclui os 14 do hermético `test_e2e.py`) + 4 `integration` + 5 e2e manuais; webapp **56** testes Vitest em 9 arquivos (`webapp/test/`)
+- Contagens atuais: suíte rápida **302** testes (inclui os 14 do hermético `test_e2e.py`) + 4 `integration` + 5 e2e manuais; webapp **65** testes Vitest em 11 arquivos (`webapp/test/`)
 
 ## Hooks Configurados
 - **SessionEnd**: Roda testes core ao final de cada sessão
@@ -130,7 +132,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   `test_e2e_browser.py` (fluxo completo no browser, manual por padrão); o CI diário roda o
   fluxo offline com cache semeada (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
   + a checagem de fluxo do Next 16 (`tests/e2e_next16_flow_check.py`)
-- **Total: suíte rápida (302 testes, inclui os 14 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 5 testes no e2e de browser manual + 56 de componente da webapp (Vitest, 9 arquivos em `webapp/test/`)**
+- **Total: suíte rápida (302 testes, inclui os 14 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 5 testes no e2e de browser manual + 65 de componente da webapp (Vitest, 11 arquivos em `webapp/test/`)**
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`; `test_e2e.py` é hermético e **entra** no gate)
   - Componentes (webapp): `cd webapp && npm run test` (Vitest)
@@ -142,7 +144,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 ## CI
 - `.github/workflows/ci.yml` — jobs `fast` (ubuntu; suíte rápida + ruff + passo de
   cobertura CV-1 com artifact `coverage-report`), `fast-windows` (windows) e `webapp`
-  (npm ci + next build + eslint + **Vitest** `npm run test` — 56 testes em 9 arquivos),
+  (npm ci + next build + eslint + **Vitest** `npm run test` — 65 testes em 11 arquivos),
   a cada push/PR em `main`
 - `.github/workflows/integration-daily.yml` — jobs `integration` (suíte de rede real) e
   `e2e` (offline/determinístico, cache semeada, PIDs registrados em `.e2e_backend.pid`/

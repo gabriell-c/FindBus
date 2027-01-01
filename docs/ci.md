@@ -34,7 +34,11 @@ same ref are cancelled by newer pushes).
 
 ### `fast` (ubuntu-latest) / `fast-windows` (windows-latest)
 
-1. `astral-sh/setup-uv@v10.4.2` (uv `0.12.x`, Python `3.13`, `cache: true` keyed
+Passos 1–3 valem para os dois jobs; **o passo 4 (cobertura) existe só no
+job `fast`** — o `fast-windows` só roda lint + suíte rápida (paridade de
+plataforma, sem o overhead do 2º passe instrumentado).
+
+1. `astral-sh/setup-uv@v10.4.2` (uv `0.12.x`, Python `3.13`, `enable-cache: true` keyed
    on `uv.lock`), then `uv sync --locked --extra dev --extra backend` —
    locked env + dev extras
    (pytest, ruff, black) + backend extra (fastapi & friends). Needed even at
@@ -88,7 +92,7 @@ Next.js `engines` floor: `>=20.9.0`):
    script (`tsc --noEmit`) also exists but is not part of the CI gate.
 4. `npm run test` — component tests (Vitest + @testing-library/react +
    jsdom, configured in `webapp/vitest.config.mts`; tests live in
-   `webapp/test/` — 56 testes em 9 arquivos em 31/12/2026). No JS test
+   `webapp/test/` — 65 testes em 11 arquivos em 31/12/2026). No JS test
    runner existed before the FE-1 QA wave — the webapp gate was build +
    lint only. The `test` script is `vitest run` (single pass, CI-friendly).
 
