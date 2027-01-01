@@ -39,8 +39,11 @@ _INFRA_CACHE_MARK = re.compile(
     r'window\["__INFRASTRUCTURE__cache"\]\s*=\s*', re.S
 )
 
-# Preço tokenizado: tokens CURRENCY ("R$ ") + INTEGER ("179") + FRACTION (",91")
-_PRICE_NORM = re.compile(r"R\$\s*([0-9]{1,4}),([0-9]{2})")
+# Preço tokenizado: tokens CURRENCY ("R$ ") + INTEGER ("179" ou "1.234") + FRACTION (",91")
+# — o INTEGER pode trazer separador de milhar BRL (ex.: "R$ 1.234,56").
+_PRICE_NORM = re.compile(
+    r"R\$\s*([0-9]{1,3}(?:\.[0-9]{3})*|[0-9]{1,4}),([0-9]{2})"
+)
 
 _HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -157,7 +160,11 @@ def _day_delta(itinerary: dict, departure: datetime, arrival: datetime) -> int:
 
 
 def _parse_tokenized_price(price: dict | None) -> float | None:
-    """``[CURRENCY, INTEGER, FRACTION]`` → ``179.91`` (None se incompleto)."""
+    """``[CURRENCY, INTEGER, FRACTION]`` → ``179.91`` (None se incompleto).
+
+    O INTEGER pode ter separador de milhar BRL ("1.234"); o ponto é
+    descartado antes de montar o float.
+    """
     if not price:
         return None
     tokens = "".join(
@@ -166,7 +173,8 @@ def _parse_tokenized_price(price: dict | None) -> float | None:
     m = _PRICE_NORM.search(tokens)
     if not m:
         return None
-    return float(f"{m.group(1)}.{m.group(2)}")
+    integer_part = m.group(1).replace(".", "")
+    return float(f"{integer_part}.{m.group(2)}")
 
 
 def _resolve_company(trip: dict) -> str:

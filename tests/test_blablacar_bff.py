@@ -24,6 +24,7 @@ from src.scrapers.blablacar_bff import (
     fetch_blablacar_bff,
     parse_blablacar_bff,
     _extract_blablacar_bff,
+    _parse_tokenized_price,
 )
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
 from tests.camoufox_mocks import FakeSession, mock_camoufox
@@ -130,6 +131,35 @@ class TestParseBlablacarBff(unittest.TestCase):
         trips = parse_blablacar_bff(_FIXTURE, self.origin, self.destination, self.travel_date)
         self.assertIn(179.91, [t.price_brl for t in trips])
         self.assertIn(399.99, [t.price_brl for t in trips])
+
+    def test_tokenized_price_thousands_separator(self):
+        """Preço BRL >= R$ 1.000 traz separador de milhar no token INTEGER."""
+        self.assertEqual(
+            _parse_tokenized_price(
+                {"tokenizedPrice": [{"value": "R$ "}, {"value": "1.234"}, {"value": ",56"}]}
+            ),
+            1234.56,
+        )
+        self.assertEqual(
+            _parse_tokenized_price(
+                {"tokenizedPrice": [{"value": "R$ "}, {"value": "12.345"}, {"value": ",67"}]}
+            ),
+            12345.67,
+        )
+        # Sem separador (preço < R$ 1.000): comportamento anterior
+        self.assertEqual(
+            _parse_tokenized_price(
+                {"tokenizedPrice": [{"value": "R$ "}, {"value": "179"}, {"value": ",91"}]}
+            ),
+            179.91,
+        )
+        # Sem separador, 4 dígitos inteiros (outros formatos de token)
+        self.assertEqual(
+            _parse_tokenized_price(
+                {"tokenizedPrice": [{"value": "R$ "}, {"value": "1234"}, {"value": ",56"}]}
+            ),
+            1234.56,
+        )
 
     def test_company_and_type(self):
         trips = parse_blablacar_bff(_FIXTURE, self.origin, self.destination, self.travel_date)
