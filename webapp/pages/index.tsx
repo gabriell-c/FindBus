@@ -1182,21 +1182,22 @@ export default function Home() {
               <ElapsedClock />
               <span style={{ color: 'var(--muted)' }}>· {t('loading.mayTake')}</span>
             </p>
+            {/* T21/P4 — a REGIÃO live existe desde o início do loading (e não
+               só após o 1º lote): leitores de tela só anunciam mudanças em
+               regiões que já estavam montadas — senão a 1ª chegada fica muda. */}
+            <p className="text-[16px] flex items-center gap-2 mb-5" style={{ color: 'var(--ink-3)' }} aria-live="polite">
+              <Sparkles s={14} /> {streamResults.length > 0
+                ? t('loading.progress', { n: streamResults.length })
+                : t('loading.awaiting')}
+            </p>
             {streamResults.length > 0 ? (
-              <>
-                {/* T21 — aria-live="polite" anuncia o progresso ao leitor de
-                   tela a cada lote sem interromper (polite, não assertive). */}
-                <p className="text-[16px] flex items-center gap-2 mb-5" style={{ color: 'var(--ink-3)' }} aria-live="polite">
-                  <Sparkles s={14} /> {t('loading.progress', { n: streamResults.length })}
-                </p>
-                <div className="space-y-3">
-                  {streamResults.map((route, idx) => (
-                    <Spotlight key={routeKey(route)} delay={Math.min(idx * 55, 380)}>
-                      <ResultCard trip={route} />
-                    </Spotlight>
-                  ))}
-                </div>
-              </>
+              <div className="space-y-3">
+                {streamResults.map((route, idx) => (
+                  <Spotlight key={routeKey(route)} delay={Math.min(idx * 55, 380)}>
+                    <ResultCard trip={route} />
+                  </Spotlight>
+                ))}
+              </div>
             ) : (
               <div className="space-y-3">
                 {[0, 1, 2].map((i) => (

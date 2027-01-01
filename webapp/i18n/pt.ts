@@ -92,6 +92,7 @@ export const pt = {
   'loading.elapsed': 'decorridos',
   'loading.mayTake': 'pode levar até 5 min (buscando nas operadoras)',
   'loading.progress': '{n} resultados encontrados até agora',
+  'loading.awaiting': 'aguardando os primeiros resultados…',
 
   /* ── seção volta ── */
   'return.title': 'Volta',

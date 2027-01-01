@@ -156,4 +156,31 @@ describe('contador progressivo do SSE — aria-live="polite" (T21)', () => {
     // O contador segue visível durante a busca (antes do `done`).
     expect(screen.getByText('Buscando em tempo real')).toBeInTheDocument();
   });
+
+  it('P4: a região live existe DESDE o início do loading (antes do 1º lote)', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/health')) return Promise.resolve(jsonResponse({ status: 'ok' }));
+        if (url.includes('/api/sources')) return Promise.resolve(jsonResponse({ summary: {}, sources: [] }));
+        if (url.includes('/api/cities')) return Promise.resolve(jsonResponse([]));
+        return Promise.resolve(
+          jsonResponse({ routes: [], total: 0, return_routes: [], return_total: 0 } as SearchResponse),
+        );
+      }),
+    );
+
+    render(<Home />);
+    fireEvent.change(screen.getByLabelText('Origem'), { target: { value: 'São Paulo' } });
+    fireEvent.change(screen.getByLabelText('Destino'), { target: { value: 'Curitiba' } });
+    fireEvent.click(screen.getByRole('button', { name: /Buscar passagens/ }));
+
+    // Nenhum evento `partial` ainda: a região live já está montada com o
+    // estado "aguardando" — é ela quem anunciará a 1ª chegada (leitor de
+    // tela só anuncia mudanças em regiões já existentes no DOM).
+    const awaiting = screen.getByText('aguardando os primeiros resultados…');
+    expect(awaiting).toHaveAttribute('aria-live', 'polite');
+  });
 });

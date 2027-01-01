@@ -92,6 +92,7 @@ export const en: Messages = {
   'loading.elapsed': 'elapsed',
   'loading.mayTake': 'can take up to 5 min (searching operators)',
   'loading.progress': '{n} results found so far',
+  'loading.awaiting': 'waiting for the first results…',
 
   /* ── return section ── */
   'return.title': 'Return',
