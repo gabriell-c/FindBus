@@ -1,4 +1,5 @@
-"""DeOnibus scraper - Camoufox sync no DOM real."""
+"""DeOnibus scraper - BFF direta 1ª (deonibus_bff) + Camoufox sync no DOM real
+como fallback."""
 from __future__ import annotations
 
 import logging
@@ -10,6 +11,7 @@ from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
+from src.scrapers.deonibus_bff import fetch_deonibus_bff, parse_deonibus_bff
 from src.scrapers.utils.slugify import slugify_city
 from src.scrapers.utils.stealth import human_delay_ms
 from src.scrapers.stealth.block_detector import detect_challenge
@@ -207,7 +209,23 @@ class DeOnibusScraper(BaseScraper):
 
         session = orchestrator.begin_search(self.source_name)
         try:
-            # Passada principal + retry por IP direto (fluxo centralizado)
+            # 1) Tentativa barata: BFF direta (curl_cffi, mesma saída do par)
+            bff_data = fetch_deonibus_bff(
+                origin, destination, travel_date, proxies=session.proxies
+            )
+            if bff_data:
+                bff_trips = parse_deonibus_bff(
+                    bff_data, origin, destination, travel_date, booking_url=url
+                )
+                if bff_trips:
+                    log.info(f"DeOnibus: {len(bff_trips)} trechos via BFF direta")
+                    session.report()
+                    return bff_trips
+                log.warning("DeOnibus: BFF trouxe dados mas nenhum segmento válido")
+            else:
+                log.info("DeOnibus: BFF indisponível, usando browser")
+
+            # 2) Passada principal + retry por IP direto (fluxo centralizado)
             return self._scrape_with_direct_retry(
                 session, self._scrape_camoufox, origin, destination, travel_date, url
             )
