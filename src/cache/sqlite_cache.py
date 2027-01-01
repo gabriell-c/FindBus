@@ -3,6 +3,7 @@ import logging
 import sqlite3
 import threading
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -25,6 +26,15 @@ class ScraperCache:
     (``get``/``set``/``has_fresh_entries``/``purge_expired``) is serialized by
     a ``threading.Lock``. Sem sem lock, o SQLite levanta ``InterfaceError``
     em corrida inter-thread (reproduzível com ``ThreadPoolExecutor``).
+
+    T7: o MESMO arquivo guarda a tabela append-only ``price_history``
+    (1 linha por scrape bem-sucedido — ``record_price_history``/
+    ``price_history_since``), coberta pelo canal de eliminação do wipe.
+
+    T11: e a tabela ``watches`` (alertas de preço — CRUD em
+    ``list_watches``/``upsert_watch``/``delete_watch`` + leitura do último
+    preço em ``last_price_for``), no MESMO arquivo por decisão: o canal de
+    eliminação do wipe (``data/*.db``) cobre os três sem banco novo.
 
     Expiracy (UT-2): a coluna ``timestamp`` armazena **UTC-epoch em segundos
     (float unix)** — nunca datetime naive local. É independente do fuso da
@@ -63,6 +73,51 @@ class ScraperCache:
                 data TEXT NOT NULL,
                 timestamp REAL NOT NULL,
                 PRIMARY KEY (source, origin, destination, travel_date)
+            )
+            """
+        )
+        # T7: histórico de preço local (append-only, 1 linha por scrape
+        # bem-sucedido — ver record_price_history). VIVE neste mesmo
+        # arquivo por decisão: o canal de eliminação do wipe (data/*.db)
+        # já cobre os dois; sem segundo banco para manter.
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS price_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL,
+                origin TEXT NOT NULL,
+                destination TEXT NOT NULL,
+                travel_date TEXT NOT NULL,
+                ts REAL NOT NULL,
+                min_price_brl REAL,
+                avg_price_brl REAL,
+                n_segments INTEGER NOT NULL
+            )
+            """
+        )
+        # Leitura do endpoint GET /api/prices/history (origin+destino+janela):
+        # índice no mesmo eixo da WHERE.
+        self.conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_price_history_lookup
+            ON price_history (origin, destination, ts)
+            """
+        )
+        # T11: watches de preço (alertas locais). 1 linha por
+        # (origem, destino, data) — a UNIQUE garante o teto lógico de
+        # "1 alerta por rota+data" (o teto GLOBAL de 10 vive no endpoint,
+        # que conta com count_watches). Chaves = MESMAS do cache/price_history
+        # (slugs canônicos do BaseScraper._cache_key).
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS watches (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                origin TEXT NOT NULL,
+                destination TEXT NOT NULL,
+                travel_date TEXT NOT NULL,
+                below_brl REAL NOT NULL,
+                created_at REAL NOT NULL,
+                UNIQUE (origin, destination, travel_date)
             )
             """
         )
@@ -196,6 +251,197 @@ class ScraperCache:
                 (source, origin, destination, travel_date, data_json, ts),
             )
             self.conn.commit()
+
+    def record_price_history(self, source: str, origin: str, destination: str,
+                            travel_date: str, trips: list[TripSegment]) -> None:
+        """T7: apende 1 linha ao histórico de preço local, após scrape bem-sucedido.
+
+        A linha agrega a coleta (``min_price_brl``/``avg_price_brl`` do lote e
+        ``n_segments``) — não guarda trechos individuais. ``ts`` é UTC-epoch
+        (relógio central, UT-2). As chaves são as MESMAS da ``set`` (slugs
+        canônicos de ``BaseScraper._cache_key``).
+
+        Postura documentada (o endpoint GET /api/prices/history repete):
+        local (sem serviço externo), append-only, apagável via ``findbus wipe``
+        (o wipe cobre ``data/*.db`` — este arquivo).
+
+        NUNCA quebra a busca: falha de disco/DB degrada para warning (mesma
+        filosofia da auditoria do stealth).
+        """
+        if not trips:
+            return
+        prices = [t.price_brl for t in trips]
+        try:
+            with self._lock:
+                self.conn.execute(
+                    """
+                    INSERT INTO price_history
+                        (source, origin, destination, travel_date, ts,
+                         min_price_brl, avg_price_brl, n_segments)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        source, origin, destination, travel_date, utc.agora_utc(),
+                        min(prices), round(sum(prices) / len(prices), 2), len(prices),
+                    ),
+                )
+                self.conn.commit()
+        except sqlite3.Error as exc:
+            log.warning(
+                "price_history: falha ao registrar %s/%s/%s/%s (%s) — busca segue normalmente",
+                source, origin, destination, travel_date, exc,
+            )
+
+    def price_history_since(self, origin: str, destination: str, since_ts: float) -> list[dict[str, Any]]:
+        """T7: linhas do histórico de preço de uma perna, ``ts >= since_ts``
+        (mais antigo → mais novo). Mesmas chaves de ``record_price_history``."""
+        with self._lock:
+            cur = self.conn.execute(
+                """
+                SELECT source, origin, destination, travel_date, ts,
+                       min_price_brl, avg_price_brl, n_segments
+                FROM price_history
+                WHERE origin = ? AND destination = ? AND ts >= ?
+                ORDER BY ts, id
+                """,
+                (origin, destination, since_ts),
+            )
+            return [
+                {
+                    "source": row[0],
+                    "origin": row[1],
+                    "destination": row[2],
+                    "travel_date": row[3],
+                    "ts": row[4],
+                    "min_price_brl": row[5],
+                    "avg_price_brl": row[6],
+                    "n_segments": row[7],
+                }
+                for row in cur.fetchall()
+            ]
+
+    # T11 -----------------------------------------------------------------
+    # CRUD de watches de preço (tabela `watches` do MESMO arquivo — ver
+    # _ensure_table). O endpoint GET/POST/DELETE /api/watches consome tudo
+    # aqui; a política (teto de 10, upsert por triplo, 409/404) vive no
+    # backend, não no cache.
+
+    def list_watches(self) -> list[dict[str, Any]]:
+        """T11: todos os watches (id, origens canônicas, data, limiar, criado_em)."""
+        with self._lock:
+            cur = self.conn.execute(
+                """
+                SELECT id, origin, destination, travel_date, below_brl, created_at
+                FROM watches ORDER BY id
+                """
+            )
+            return [
+                {
+                    "id": row[0],
+                    "origin": row[1],
+                    "destination": row[2],
+                    "travel_date": row[3],
+                    "below_brl": row[4],
+                    "created_at": row[5],
+                }
+                for row in cur.fetchall()
+            ]
+
+    def count_watches(self) -> int:
+        """T11: total de watches vigiados (o endpoint aplica o teto de 10)."""
+        with self._lock:
+            row = self.conn.execute("SELECT COUNT(*) FROM watches").fetchone()
+            return int(row[0]) if row else 0
+
+    def watch_exists(self, origin: str, destination: str, travel_date: str) -> bool:
+        """T11: o triplo (origem, destino, data) já é vigiado? (upsert sem
+        estourar o teto global)."""
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT 1 FROM watches WHERE origin = ? AND destination = ? AND travel_date = ? LIMIT 1",
+                (origin, destination, travel_date),
+            ).fetchone()
+            return row is not None
+
+    def upsert_watch(
+        self,
+        *,
+        origin: str,
+        destination: str,
+        travel_date: str,
+        below_brl: float,
+        created_at: float,
+        watch_id: int | None = None,
+    ) -> tuple[int, bool] | None:
+        """T11: cria ou atualiza um watch.
+
+        - ``watch_id`` presente → UPDATE dessa linha; id inexistente →
+          ``None`` (o endpoint vira 404);
+        - sem id → INSERT; triplo (origem, destino, data) já existente →
+          UPDATE do ``below_brl`` (1 alerta por rota+data, documentado).
+
+        Devolve ``(watch_id, was_insert)``. ``created_at`` (UTC-epoch) só é
+        usado no INSERT de verdade.
+        """
+        with self._lock:
+            if watch_id is not None:
+                cur = self.conn.execute(
+                    """
+                    UPDATE watches
+                    SET origin = ?, destination = ?, travel_date = ?, below_brl = ?
+                    WHERE id = ?
+                    """,
+                    (origin, destination, travel_date, below_brl, watch_id),
+                )
+                self.conn.commit()
+                if cur.rowcount == 0:
+                    return None
+                return watch_id, False
+            existing = self.conn.execute(
+                "SELECT id FROM watches WHERE origin = ? AND destination = ? AND travel_date = ?",
+                (origin, destination, travel_date),
+            ).fetchone()
+            if existing:
+                self.conn.execute(
+                    "UPDATE watches SET below_brl = ? WHERE id = ?",
+                    (below_brl, existing[0]),
+                )
+                self.conn.commit()
+                return existing[0], False
+            cur = self.conn.execute(
+                """
+                INSERT INTO watches (origin, destination, travel_date, below_brl, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (origin, destination, travel_date, below_brl, created_at),
+            )
+            self.conn.commit()
+            return int(cur.lastrowid), True
+
+    def delete_watch(self, watch_id: int) -> bool:
+        """T11: remove o watch por id. Devolve True quando a linha existia."""
+        with self._lock:
+            cur = self.conn.execute("DELETE FROM watches WHERE id = ?", (watch_id,))
+            self.conn.commit()
+            return cur.rowcount > 0
+
+    def last_price_for(self, origin: str, destination: str, travel_date: str) -> float | None:
+        """T11: último preço conhecido da perna+data = ``min_price_brl`` da
+        linha MAIS RECENTE de ``price_history`` (qualquer fonte; desempate por
+        ``id`` quando dois ts empatam). Sem linhas → ``None`` (honesto: a
+        coleta local ainda não viu essa perna/data)."""
+        with self._lock:
+            row = self.conn.execute(
+                """
+                SELECT min_price_brl FROM price_history
+                WHERE origin = ? AND destination = ? AND travel_date = ?
+                ORDER BY ts DESC, id DESC LIMIT 1
+                """,
+                (origin, destination, travel_date),
+            ).fetchone()
+            if row is None or row[0] is None:
+                return None
+            return float(row[0])
 
     def purge_expired(self):
         """Remove all entries whose TTL has passed (chamada opcional — o

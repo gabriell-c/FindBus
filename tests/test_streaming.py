@@ -253,8 +253,9 @@ def test_stream_with_return_leg_matches_post(client, mocked_search, monkeypatch)
 
     async def fake_with_return(scraper, origin_city, dest_city, travel_date, timeout=45.0, retries=2):
         if origin_city.name == DESTINATION and dest_city.name == ORIGIN:
-            # preços DIFERENTES por fonte: sem isso o dedupe P35 funde as 2
-            # voltas num único item e o total esperado muda.
+            # T12: MESMA (empresa, partida, chegada) com preços DIVERGENTES
+            # (130 vs 110 — 18% > threshold de 5%): o dedupe funde em 1 rota
+            # (a mais barata) marcando o bloco aditivo price_conflict.
             price = 130.0 if scraper.source_name == "clickbus" else 110.0
             return [_make_trip(city_repo.resolve(DESTINATION), city_repo.resolve(ORIGIN),
                                7, 0, price, scraper.source_name, "Guaíra")]
@@ -264,8 +265,20 @@ def test_stream_with_return_leg_matches_post(client, mocked_search, monkeypatch)
     params = {**STREAM_PARAMS, "return_date": "2026-09-27"}
     events = parse_sse(client.get("/api/search/stream", params=params).text)
     done = next(d for n, d in events if n == "done")
-    assert done["return_total"] == 2
+    assert done["return_total"] == 1  # T12: o grupo divergente vira 1 rota marcada
     assert done["return_routes"], "perna de volta deve estar no payload final"
+    volta = done["return_routes"][0]
+    assert volta["price_brl"] == 110.0  # vencedora = a mais barata do grupo
+    # T12: por_fornecedor cobre TODAS as fontes habilitadas (a perna de volta
+    # roda sem filtro de providers): clickbus 130, as demais 110.
+    enabled = [n for n, _ in main.get_enabled_scrapers()]
+    expected_by_provider = {s: (130.0 if s == "clickbus" else 110.0) for s in enabled}
+    assert volta["price_conflict"] == {
+        "price_conflict": True,
+        "preco_min": 110.0,
+        "preco_max": 130.0,
+        "por_fornecedor": expected_by_provider,
+    }
     # POST recebe return_date no CORPO (SearchRequest) — query param não vale:
     post = client.post("/api/search",
                        json={"origin": ORIGIN, "destination": DESTINATION, "date": DATE,

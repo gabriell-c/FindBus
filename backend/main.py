@@ -13,23 +13,26 @@ import asyncio
 import contextlib
 import json
 import sqlite3
-from datetime import date, datetime, UTC
+import statistics
+from datetime import date, datetime, timedelta, UTC
 from time import time as _time
 from typing import Any, Awaitable, Callable
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.security import CORS_ALLOWED_ORIGINS, SecurityMiddleware
 import src.cache.sqlite_cache as cache_module
+from src import utc
 from src.config import settings
 from src.core.distance import CityRepository, filter_viable_hubs
 from src.core.graph import build_combined_routes
 from src.core.models import City, RouteOption, TripSegment
 from src.scrapers import (
     BlaBlaCarScraper,
+    BusBudScraper,
     BuserScraper,
     BusonScraper,
     ClickBusScraper,
@@ -45,12 +48,13 @@ app = FastAPI(title="FindBus API - Enhanced")
 # Semaphore to limit concurrent browser instances (critical on Windows with multiple Playwright/Camoufox)
 _BROWSER_SEMAPHORE = asyncio.Semaphore(2)  # Max 2 concurrent browser operations
 
-# CORS: apenas as origens locais (front em dev roda em :3000; API em :8000).
+# CORS: default = origens locais (front em dev roda em :3000; API em :8000).
 # allow_credentials=True é inválido por spec em combinação com "*", por isso a
 # lista é explícita e restrita; methods/headers limitados ao que o front usa.
-# As origens vêm do backend/security.py (CORS_ALLOWED_ORIGINS — fonte única):
-# o SecurityMiddleware (mais externo) ecoa a MESMA lista nos rejeitos 401/429
-# (SEC-1), que pulam este CORSMiddleware interno.
+# As origens vêm do backend/security.py (CORS_ALLOWED_ORIGINS — fonte única;
+# T30: resolvida da env FINDBUS_CORS_ORIGINS quando setada, senão default
+# local): o SecurityMiddleware (mais externo) ecoa a MESMA lista nos rejeitos
+# 401/429 (SEC-1), que pulam este CORSMiddleware interno.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted(CORS_ALLOWED_ORIGINS),
@@ -79,10 +83,11 @@ PROVIDER_CLASSES: dict[str, type] = {
     "clickbus": ClickBusScraper,
     "buser": BuserScraper,
     "flixbus": FlixBusScraper,
-    "queropassagem": QueroPassagemScraper,  # desativada no yaml (CR-1: parser sempre vazio)
+    "queropassagem": QueroPassagemScraper,  # BFF ativa (T15): reativada no yaml — GET /search/<JWT>
     "deonibus": DeOnibusScraper,
     "buson": BusonScraper,
     "blablacar": BlaBlaCarScraper,
+    "busbud": BusBudScraper,
 }
 PROVIDER_NAMES: tuple[str, ...] = tuple(PROVIDER_CLASSES)
 
@@ -90,16 +95,24 @@ PROVIDER_NAMES: tuple[str, ...] = tuple(PROVIDER_CLASSES)
 # pelo _BROWSER_SEMAPHORE. As fontes puras BFF/HTTP (ex.: queropassagem) ganham
 # paralelismo total no cache-miss e não empilham na fila dos browsers.
 BROWSER_SOURCES: frozenset[str] = frozenset(
-    {"clickbus", "buser", "flixbus", "deonibus", "buson", "blablacar"}
+    {"clickbus", "buser", "flixbus", "deonibus", "buson", "blablacar", "busbud"}
 )
 
 
-def _cache_key(origin_name: str, dest_name: str, travel_date: str, providers_filter=None) -> str:
-    """Gera chave canônica para cache, incluindo filtro de providers."""
+def _cache_key(origin_name: str, dest_name: str, travel_date: str, providers_filter=None,
+                passengers: int = 1) -> str:
+    """Gera chave canônica para cache, incluindo filtro de providers.
+
+    T10 (aditivo): com ``passengers > 1`` entra o sufixo ``_p{N}`` logo após a
+    data — a chave default (1 passageiro) continua byte-idêntica à antiga,
+    então linhas/entradas antigas do cache seguem válidas e buscas de 1 pax
+    continuam acertando o que já estava em cache.
+    """
     def slugify(name: str) -> str:
         return name.lower().strip().replace(" ", "-")
     providers_str = "|".join(sorted(providers_filter)) if providers_filter else "all"
-    return f"{slugify(origin_name)}|{slugify(dest_name)}|{travel_date}|{providers_str}"
+    pax_str = f"_p{passengers}" if passengers > 1 else ""
+    return f"{slugify(origin_name)}|{slugify(dest_name)}|{travel_date}{pax_str}|{providers_str}"
 
 
 def _get_cached(key: str) -> dict[str, Any] | None:
@@ -133,6 +146,11 @@ class SearchRequest(BaseModel):
     date: str
     return_date: str | None = None
     providers: list[str] | None = None  # Filtro opcional de provedores
+    # T10: passageiros da busca (1..9; default 1 = comportamento antigo
+    # exato — a chave de cache só muda, aditivamente, com >1). Repassado
+    # às BFFs que aceitam o parâmetro (buson/busbud/deonibus/flixbus);
+    # as demais fontes seguem buscando para 1 passageiro.
+    passengers: int = Field(1, ge=1, le=9)
 
 
 async def safe_search(scraper, origin_city, dest_city, travel_date,
@@ -265,11 +283,21 @@ def build_real_booking_url(origin: City, destination: City, date_str: str, sourc
                 f"&search_origin=BUS_HOME&transport_type=BUS")
 
     if "queropassagem" in src:
-        # sem deep-link GET estável — leva à busca do site
-        return "https://www.queropassagem.com.br/onibus"
+        # T15: deep-link GET real da página de rota (?ida=DD-MM-YYYY) — é dali
+        # que o BFF lê o JWT assinado (docs/recon_queropassagem.md)
+        o = origin.slug_queropassagem or _slug_with_state(origin)
+        d = destination.slug_queropassagem or _slug_with_state(destination)
+        try:
+            ida = date.fromisoformat(date_str).strftime("%d-%m-%Y")
+        except (ValueError, TypeError):
+            ida = date_str
+        return f"https://www.queropassagem.com.br/onibus/{o}-para-{d}?ida={ida}"
 
     if "buson" in src:
         return "https://www.buson.com.br/"
+
+    if "busbud" in src:
+        return "https://www.busbud.com/pt/"
 
     # ClickBus (default): slugs com UF + ?departureDate (é o que o scraper valida)
     o = origin.slug_clickbus or _slug_with_state(origin)
@@ -323,17 +351,27 @@ def _route_providers(route: dict[str, Any]) -> list[str]:
     return [p for p in (part.strip() for part in source.split("/")) if p]
 
 
+# T12: divergência de preço entre fornecedores da MESMA (empresa, partida,
+# chegada) acima de 5% do menor preço deixa a fusão de deixar de ser
+# silenciosa: a rota vencedora carrega o bloco aditivo ``price_conflict``.
+PRICE_CONFLICT_THRESHOLD = 0.05
+
 # BE-4: chaves contratuais de uma rota na resposta de /api/search (shape
 # idêntica nos caminhos HIT e MISS). O raw do cache carrega extras internos
-# (origin_city/destination_city/bus_type); no HIT eles são projetados para FORA
+# (origin_city/destination_city); no HIT eles são projetados para FORA
 # (e a rota é copiada, pois _dedupe/_mark_best_price mutam in place —
 # poluir o 'raw' do cache é o que se evita).
+# T3/contrato (aditivo): campos do trecho que o modelo TripSegment carrega
+# com default (bus_type/stops/amenities/terminal/original_price_brl) agora
+# SAEM na rota — onde a fonte não tem o dado, None/[] (nunca chave ausente).
 _ROUTE_CONTRACT_KEYS: frozenset[str] = frozenset({
     "type", "is_direct", "is_hub", "origin", "destination",
     "departure", "arrival", "duration_minutes", "price_brl",
     "bus_company", "source", "booking_url",
     "legs", "connection", "savings_brl", "savings_pct",
     "direct_reference_price",
+    "bus_type", "stops", "amenities", "terminal", "original_price_brl",
+    "price_conflict",
 })
 
 
@@ -344,11 +382,17 @@ def _route_contract_shape(route: dict[str, Any]) -> dict[str, Any]:
 
 
 def _dedupe_routes(routes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Funde rotas com a mesma (empresa+partida+chegada+preço) de providers diferentes — P35.
+    """Funde rotas com a mesma (empresa+partida+chegada) de providers diferentes — P35 + T12.
 
     Mantém a mais barata por chave (preço igual → a primeira) e adiciona
     ``also_providers``: lista dos providers que ofereceram a rota no grupo
     (lista vazia quando a rota é única).
+
+    T12: a chave NÃO carrega mais o preço — (empresa, partida, chegada) com
+    preços DIVERGENTES acima de PRICE_CONFLICT_THRESHOLD (5% do menor) já
+    não funde em silêncio: a vencedora ganha o bloco aditivo
+    ``price_conflict`` (ver _mark_price_conflict). Divergência dentro do
+    threshold continua com a fusão simples de sempre.
     """
     winners: dict[tuple, dict[str, Any]] = {}
     groups: dict[tuple, list[dict[str, Any]]] = {}
@@ -357,7 +401,6 @@ def _dedupe_routes(routes: list[dict[str, Any]]) -> list[dict[str, Any]]:
             (route.get("bus_company") or "").lower(),
             route["departure"],
             route["arrival"],
-            route["price_brl"],
         )
         existing = winners.get(key)
         if existing is None:
@@ -370,16 +413,55 @@ def _dedupe_routes(routes: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     deduped: list[dict[str, Any]] = []
     for key, winner in winners.items():
+        group = groups[key]
         providers: list[str] = []
         seen: set[str] = set()
-        for route in groups[key]:
+        for route in group:
             for provider in _route_providers(route):
                 if provider not in seen:
                     seen.add(provider)
                     providers.append(provider)
         winner["also_providers"] = providers if len(providers) > 1 else []
+        _mark_price_conflict(winner, group)
         deduped.append(winner)
     return deduped
+
+
+def _mark_price_conflict(winner: dict[str, Any], group: list[dict[str, Any]]) -> None:
+    """T12: marca o bloco aditivo ``price_conflict`` quando os fornecedores
+    divergem ACIMA do threshold — a fusão P35 deixa de ser silenciosa.
+
+    Grupo com 1 rota ou preços dentro de PRICE_CONFLICT_THRESHOLD: nada é
+    marcado (contrato antigo intacto). Com divergência:
+
+    ``winner["price_conflict"] = {
+        "price_conflict": True,
+        "preco_min": menor preço do grupo,
+        "preco_max": maior preço do grupo,
+        "por_fornecedor": {fornecedor: menor preço dele no grupo},
+    }``
+
+    O bloco é puramente aditivo — quem ignora a chave vê a rota antiga
+    (vencedora = a mais barata, como no P35).
+    """
+    if len(group) < 2:
+        return
+    min_price = min(r["price_brl"] for r in group)
+    max_price = max(r["price_brl"] for r in group)
+    if min_price > 0 and (max_price - min_price) / min_price <= PRICE_CONFLICT_THRESHOLD:
+        return
+    per_provider: dict[str, float] = {}
+    for route in group:
+        name = (route.get("source") or "").strip() or "desconhecida"
+        price = float(route["price_brl"])
+        if name not in per_provider or price < per_provider[name]:
+            per_provider[name] = price
+    winner["price_conflict"] = {
+        "price_conflict": True,
+        "preco_min": min_price,
+        "preco_max": max_price,
+        "por_fornecedor": per_provider,
+    }
 
 
 def _mark_best_price(routes: list[dict[str, Any]]) -> None:
@@ -492,6 +574,13 @@ def _format_direct_trips(trips: list[TripSegment], date_str: str) -> list[dict[s
             "bus_company": trip.bus_company,
             "source": trip.source,
             "booking_url": _direct_booking_url(trip, date_str),
+            # T3/contrato: dados do trecho já pagos pelas BFFs (aditivo —
+            # defaults vazios/None quando a fonte não traz o dado):
+            "bus_type": trip.bus_type,
+            "stops": trip.stops,
+            "amenities": trip.amenities,
+            "terminal": trip.terminal,
+            "original_price_brl": trip.original_price_brl,
         })
     return formatted
 
@@ -505,6 +594,7 @@ async def _execute_search(
     providers_filter: list[str] | None,
     filter_company: str | None,
     on_direct_source_done: Callable[[str, list[dict[str, Any]]], Awaitable[None]] | None = None,
+    passengers: int = 1,
 ) -> list[dict[str, Any]]:
     """Busca de UMA perna (ida ou volta): cache válido ou scrape + formatação.
 
@@ -515,8 +605,12 @@ async def _execute_search(
     fonte da fase de diretas completa, com (nome, rotas diretas formatadas
     daquela fonte) — o streaming /api/search/stream usa isso para os eventos
     ``partial``. Com None (POST /api/search) o comportamento é inalterado.
+
+    T10: ``passengers`` (>1) separa a chave de cache (sufixo aditivo _p{N})
+    e define ``scraper.passengers`` nas instâncias — as BFFs que aceitam o
+    parâmetro (buson/busbud/deonibus/flixbus) buscam para esse total.
     """
-    cache_key = _cache_key(origin_city.name, dest_city.name, date_str, providers_filter)
+    cache_key = _cache_key(origin_city.name, dest_city.name, date_str, providers_filter, passengers)
     cached = _get_cached(cache_key)
     if cached and (cached.get("raw_routes") or cached.get("combined_routes_raw")):
         # BE-4: CÓPIA projetada no shape contratual — o raw carrega chaves
@@ -546,6 +640,12 @@ async def _execute_search(
 
     enabled_scrapers = get_enabled_scrapers(providers_filter)
     logger.info("[Search] Using %d enabled scrapers (providers: %s)", len(enabled_scrapers), providers_filter or "all")
+    # T10: passageiros por request — definido na INSTÂNCIA (nova por chamada
+    # de get_enabled_scrapers, sem estado global). As BFFs que aceitam o
+    # parâmetro repassam no fetch; a chave de cache SQLite já o separa
+    # (BaseScraper._cache_key, sufixo _p{N} só com >1).
+    for _name, scraper in enabled_scrapers:
+        scraper.passengers = passengers
 
     # 1. Search direct routes
     all_direct_trips: list[TripSegment] = []
@@ -758,6 +858,12 @@ async def _execute_search(
                 "bus_company": leg.bus_company,
                 "source": leg.source,
                 "booking_url": leg_url,
+                # T3/contrato: dados do trecho nas pernas da escala (aditivo)
+                "bus_type": leg.bus_type,
+                "stops": leg.stops,
+                "amenities": leg.amenities,
+                "terminal": leg.terminal,
+                "original_price_brl": leg.original_price_brl,
             })
 
         # Fix: Build a direct booking URL from full Origin -> Destination for the main route
@@ -830,6 +936,12 @@ async def _execute_search(
             "source": trip.source,
             "booking_url": b_url,
             "bus_type": getattr(trip, "bus_type", None),
+            # T3/contrato: mesmos campos que a resposta — o HIT projeta o raw
+            # para o shape contratual; sem espelhar aqui, HIT e MISS divergiam.
+            "stops": getattr(trip, "stops", []),
+            "amenities": getattr(trip, "amenities", []),
+            "terminal": getattr(trip, "terminal", None),
+            "original_price_brl": getattr(trip, "original_price_brl", None),
         })
 
     for route in all_combined_routes:
@@ -857,6 +969,12 @@ async def _execute_search(
                 "bus_company": leg.bus_company,
                 "source": leg.source,
                 "booking_url": leg_url,
+                # T3/contrato: dados do trecho nas pernas da escala (aditivo)
+                "bus_type": leg.bus_type,
+                "stops": leg.stops,
+                "amenities": leg.amenities,
+                "terminal": leg.terminal,
+                "original_price_brl": leg.original_price_brl,
             })
 
         main_url = build_real_booking_url(
@@ -909,6 +1027,7 @@ async def _search_return_leg(
     sort: str,
     providers_filter: list[str] | None,
     filter_company: str | None,
+    passengers: int = 1,
 ) -> tuple[list[dict[str, Any]], int]:
     """Perna de VOLTA (origem/destino invertidos, data=return_date) — P06.
 
@@ -916,6 +1035,8 @@ async def _search_return_leg(
     busca principal. Qualquer falha — data inválida, scrapers caídos, etc. —
     devolve ( [], 0 ) em vez de propagar erro: o contrato não aceita 500 na
     perna de volta.
+
+    T10: ``passengers`` segue igual à perna da ida (mesmo total na viagem).
     """
     if not return_date:
         return [], 0
@@ -931,6 +1052,7 @@ async def _search_return_leg(
         routes = await _execute_search(
             dest_city, origin_city, return_date_str, return_travel_date,
             sort, providers_filter, filter_company,
+            passengers=passengers,
         )
         return routes, len(routes)
     except Exception as exc:
@@ -957,6 +1079,7 @@ async def search_trips(
         return await _build_search_response(
             req.origin, req.destination, req.date, req.return_date,
             req.providers, page, pageSize, sort, filterCompany,
+            passengers=req.passengers,
         )
     except HTTPException:
         raise
@@ -982,6 +1105,7 @@ async def _build_search_response(
     sort: str,
     filter_company: str | None,
     on_direct_source_done: Callable[[str, list[dict[str, Any]]], Awaitable[None]] | None = None,
+    passengers: int = 1,
 ) -> dict[str, Any]:
     """ST-1: pipeline de busca compartilhado entre POST /api/search e o
     streaming GET /api/search/stream — validações, perna de ida, paginação,
@@ -991,6 +1115,8 @@ async def _build_search_response(
       como 200; o stream o converte no evento ``error`` — mesmas mensagens).
     - Falhas internas propagam (o POST converte para a mensagem genérica; o
       stream, para o evento ``error``).
+    - T10: ``passengers`` (default 1) separa as chaves de cache (sufixo
+      aditivo _p{N} só com >1) e é repassado às BFFs que aceitam.
     """
     origin_city = city_repo.resolve(origin_name)
     dest_city = city_repo.resolve(destination_name)
@@ -1027,6 +1153,7 @@ async def _build_search_response(
     routes = await _execute_search(
         origin_city, dest_city, date_str, travel_date, sort, providers_filter, filter_company,
         on_direct_source_done=on_direct_source_done,
+        passengers=passengers,
     )
 
     total = len(routes)
@@ -1035,7 +1162,8 @@ async def _build_search_response(
 
     # Perna de VOLTA (P06): sempre presente na resposta; falha → vazio, nunca 500
     return_routes, return_total = await _search_return_leg(
-        origin_city, dest_city, return_date, sort, providers_filter, filter_company
+        origin_city, dest_city, return_date, sort, providers_filter, filter_company,
+        passengers,
     )
 
     response: dict[str, Any] = {
@@ -1073,9 +1201,14 @@ async def search_stream(
     pageSize: int = Query(20, ge=1, le=100),
     sort: str = Query("price"),
     filterCompany: str | None = Query(None),
+    passengers: int = Query(1, ge=1, le=9),
 ):
     """ST-1: streaming SSE da busca — MESMO pipeline do POST /api/search,
     emitindo eventos à medida que as fontes completam (fase de diretas).
+
+    T10 (aditivo): ``passengers`` (1..9, default 1) segue o contrato do POST
+    (chave de cache separada com >1 + repasse às BFFs que aceitam); o shape
+    dos eventos partial/done/error é inalterado — o param ausente = 1 pax.
 
     Contrato exato para o consumidor (webapp/P5):
     - stream = sequência de quadros ``event: <tipo>\\ndata: <json>\\n\\n``
@@ -1103,6 +1236,7 @@ async def search_stream(
                     origin, destination, date, return_date, providers,
                     page, pageSize, sort, filterCompany,
                     on_direct_source_done=on_direct_source_done,
+                    passengers=passengers,
                 )
                 if "error" in result:
                     await frames.put(("error", result))
@@ -1221,6 +1355,65 @@ def _success_rate_per_source() -> dict[str, float]:
     return rates
 
 
+def _audit_metrics_per_source() -> dict[str, dict[str, float | None]]:
+    """T2: métricas por fonte da janela RECENTE da auditoria — os mesmos
+    últimos _AUDIT_RATE_WINDOW eventos success/failure por fonte que o
+    ``_success_rate_per_source`` consome (mesma cauda do JSONL, mesma
+    janela). Os campos vêm dos eventos de busca (T2 do stealth):
+
+    - ``path_bff_ratio``: fração dos eventos da janela que carregam o campo
+      ``path`` ("bff" = resolveu na BFF direta, sem browser; "browser" =
+      caminho browser) cujo path é "bff" — arredondada a 3 casas;
+    - ``p50_latency_s``: mediana dos ``duration_s`` carregados — arredondada
+      a 2 casas.
+
+    Eventos sem o campo (registros mais antigos) não entram na métrica
+    respectiva: fonte com janela sem ``path`` → ``path_bff_ratio`` null; sem
+    ``duration_s`` → ``p50_latency_s`` null (honesto, como a success_rate).
+    Sem arquivo / arquivo ilegível → {} (o endpoint devolve null).
+    """
+    if not _AUDIT_EVENTS_PATH.exists():
+        return {}
+    window: dict[str, list[dict[str, Any]]] = {}
+    try:
+        with open(_AUDIT_EVENTS_PATH, encoding="utf-8") as fh:
+            lines = [ln.strip() for ln in fh]
+    except OSError as exc:
+        logger.warning("sources: auditoria ilegível em %s (%s); métricas de path/latência indisponíveis",
+                       _AUDIT_EVENTS_PATH, exc)
+        return {}
+    for line in reversed(lines):
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("event") not in ("success", "failure"):
+            continue
+        source = event.get("source")
+        if not isinstance(source, str):
+            continue
+        slot = window.setdefault(source, [])
+        if len(slot) >= _AUDIT_RATE_WINDOW:
+            continue  # 20 mais novos por fonte já contados (mesma janela da taxa)
+        slot.append(event)
+
+    metrics: dict[str, dict[str, float | None]] = {}
+    for source, events in window.items():
+        paths = [e.get("path") for e in events if isinstance(e.get("path"), str)]
+        bff_hits = sum(1 for p in paths if p == "bff")
+        durations = [
+            float(e["duration_s"]) for e in events
+            if isinstance(e.get("duration_s"), (int, float)) and not isinstance(e.get("duration_s"), bool)
+        ]
+        metrics[source] = {
+            "path_bff_ratio": round(bff_hits / len(paths), 3) if paths else None,
+            "p50_latency_s": round(statistics.median(durations), 2) if durations else None,
+        }
+    return metrics
+
+
 @app.get("/api/sources")
 def sources() -> dict[str, Any]:
     """ST-3: status por fonte — estático (config) + métricas reais quando o
@@ -1232,22 +1425,459 @@ def sources() -> dict[str, Any]:
     - ``success_rate``: taxa recente da auditoria do stealth (null quando
       data/stealth_state/rotation_events.jsonl não existe — honesto, não
       inventado);
+    - ``path_bff_ratio``/``p50_latency_s`` (T2, aditivo): fração de
+      resoluções por BFF direta e mediana de latência da mesma janela
+      recente da auditoria (null quando a fonte tem eventos sem
+      ``path``/``duration_s`` ou sem estado);
     - ``summary``: contagem total/habilitada (o resumo que ficou FORA do
       /api/health minimal).
     """
     last_success = _last_success_per_source()
     success_rates = _success_rate_per_source()
+    audit_metrics = _audit_metrics_per_source()
     sources_out: list[dict[str, Any]] = []
     for name in PROVIDER_NAMES:
         cfg = getattr(settings.sources, name)
+        metrics = audit_metrics.get(name) or {}
         sources_out.append({
             "name": name,
             "enabled": bool(cfg.enabled),
             "priority": cfg.priority,
             "last_success": last_success.get(name),
             "success_rate": success_rates.get(name),
+            "path_bff_ratio": metrics.get("path_bff_ratio"),
+            "p50_latency_s": metrics.get("p50_latency_s"),
         })
     return {"summary": _api_sources_summary(), "sources": sources_out}
+
+
+def _price_history_city_key(city: City | None, fallback_name: str) -> str:
+    """T7: chave de cidade para a tabela price_history — a MESMA regra da
+    chave do cache SQLite (BaseScraper._cache_key): ``slug_clickbus`` da
+    cidade quando existe, senão o nome. Cidade não resolvida no catálogo →
+    o nome crú (scrapes antigos podem ter estocado por nome)."""
+    if city is not None:
+        return getattr(city, "slug_clickbus", None) or city.name
+    return fallback_name
+
+
+@app.get("/api/prices/history")
+def price_history(
+    origin: str = Query(..., min_length=1, description="Cidade de origem (mesma resolução do /api/search)"),
+    destination: str = Query(..., min_length=1, description="Cidade de destino"),
+    days: int = Query(30, ge=1, le=365, description="Janela olhando para trás (dias)"),
+) -> dict[str, Any]:
+    """T7: histórico de preço LOCAL de uma perna O->D — linhas append-only
+    da tabela ``price_history`` no MESMO db do cache
+    (``data/scraper_cache.db``; 1 linha por scrape bem-sucedido, gravada
+    pelo BaseScraper ao estocar no cache).
+
+    Postura (documentada — o front consome sabendo disso):
+    - dado LOCAL, efêmero e de observação: nenhum serviço externo;
+    - o cache de busca tem TTL de 6h (``scraping.cache_ttl_hours``) — o
+      histórico acumula um ponto por coleta nova, sem re-gravar em hit;
+    - tudo é apagável por ``findbus wipe`` (o canal LGPD cobre ``*.db``,
+      incluindo este arquivo).
+
+    Auth: mesmas regras dos demais /api — com ``FINDBUS_API_KEY`` ativa, o
+    header ``X-API-Key`` é obrigatório aqui (o caminho NÃO está em
+    OPEN_PATHS); sem a env, responde normalmente.
+
+    ``ts`` sai em ISO UTC (relógio central); sem linhas na janela →
+    ``entries: []`` honesto, não 404 (a rota pode ser inédita localmente).
+    """
+    origin_key = _price_history_city_key(city_repo.resolve(origin), origin)
+    dest_key = _price_history_city_key(city_repo.resolve(destination), destination)
+    since_ts = utc.agora_utc() - days * 86400
+    rows = cache_module.cache.price_history_since(origin_key, dest_key, since_ts)
+    entries = [
+        {
+            "source": row["source"],
+            "travel_date": row["travel_date"],
+            "ts": datetime.fromtimestamp(row["ts"], UTC).isoformat(),
+            "min_price_brl": row["min_price_brl"],
+            "avg_price_brl": row["avg_price_brl"],
+            "n_segments": row["n_segments"],
+        }
+        for row in rows
+    ]
+    return {
+        "origin": origin,
+        "destination": destination,
+        "days": days,
+        "count": len(entries),
+        "entries": entries,
+    }
+
+
+# ======================================================================
+# T8 + T9 — grade de calendário e combo ida&volta (cache-first, aditivos)
+# ======================================================================
+
+# T9: janela fixa documentada p/ o combo ida&volta: dia de ida e dia de volta
+# em ±3 dias da data de referência (o retorno é estritamente depois da ida).
+ROUND_TRIP_WINDOW_DAYS = 3
+
+# T11: teto de watches de preço ativos (1 alerta por rota+data; novo acima
+# do teto → 409 claro).
+WATCHES_MAX = 10
+
+
+def _fanout_deadline_s() -> float:
+    """T8/T9: orçamento global do fan-out de dias — o PRAZO GLOBAL EXISTENTE
+    da fase de diretas (config.scraping.search_deadline_seconds). É ele que
+    governa o conjunto de dias: dia que não terminar a tempo volta como
+    ``incomplete`` + aviso (política de estouro documentada: devolve os dias
+    prontos — que ficam em cache — e lista os que ficaram de fora)."""
+    return float(settings.scraping.search_deadline_seconds)
+
+
+async def _fanout_day_searches(
+    origin_city: City,
+    dest_city: City,
+    day_dates: list[date],
+) -> tuple[dict[str, list[dict[str, Any]]], list[str], str | None]:
+    """T8/T9: busca cache-first de cada dia em paralelo, reusando o caminho
+    existente (_execute_search — cache em memória 5min + cache SQLite por
+    fonte; dias frios passam pelo pacer e pelo deadline global como no
+    /api/search).
+
+    Devolve ``({date_str: rotas}, [dias incompletos ordenados], aviso|None)``.
+    Dia incompleto (cancelado no estouro do fan-out) vira ``[]`` de rotas —
+    o caller decide (combo ignora; grade marca ``incomplete`` + aviso).
+    """
+    tasks: dict[str, asyncio.Task] = {
+        d.isoformat(): asyncio.create_task(
+            _execute_search(origin_city, dest_city, d.isoformat(), d, "price", None, None),
+        )
+        for d in day_dates
+    }
+    if not tasks:
+        return {}, [], None
+    completed, pending = await asyncio.wait(tasks.values(), timeout=_fanout_deadline_s())
+    for t in pending:
+        t.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+    routes_by_day: dict[str, list[dict[str, Any]]] = {}
+    incomplete: list[str] = []
+    for date_str, task in tasks.items():
+        if task in completed:
+            try:
+                routes_by_day[date_str] = task.result()
+            except Exception:
+                logger.exception("[calendar] busca do dia %s falhou; usando vazio", date_str)
+                routes_by_day[date_str] = []
+        else:
+            routes_by_day[date_str] = []
+            incomplete.append(date_str)
+
+    warning: str | None = None
+    if incomplete:
+        warning = (
+            f"{len(incomplete)} dia(s) não terminaram no orçamento global de "
+            f"{int(_fanout_deadline_s())}s: {', '.join(incomplete)} — "
+            "os dias prontos já estão em cache; rode de novo p/ completar."
+        )
+    return routes_by_day, incomplete, warning
+
+
+def _min_route_price(routes: list[dict[str, Any]]) -> float | None:
+    """Preço mínimo do dia (diretas + escalas, pós-dedupe) — None se vazio."""
+    if not routes:
+        return None
+    return min(float(r["price_brl"]) for r in routes)
+
+
+def _resolve_cities_or_404(origin: str, destination: str) -> tuple[City, City]:
+    """T8/T9: resolução comum dos nomes (catálogo local) — cidade fora do
+    catálogo é 404 (a busca por dia precisa das cidades reais, diferente da
+    postura 'entries vazios' do /api/prices/history)."""
+    origin_city = city_repo.resolve(origin)
+    if origin_city is None:
+        raise HTTPException(status_code=404, detail=f"Cidade de origem não encontrada: {origin}")
+    dest_city = city_repo.resolve(destination)
+    if dest_city is None:
+        raise HTTPException(status_code=404, detail=f"Cidade de destino não encontrada: {destination}")
+    return origin_city, dest_city
+
+
+@app.get("/api/prices/calendar")
+async def prices_calendar(
+    origin: str = Query(..., min_length=1, description="Cidade de origem (mesma resolução do /api/search)"),
+    destination: str = Query(..., min_length=1, description="Cidade de destino"),
+    days: int = Query(7, ge=1, le=14, description="Quantos dias a partir de hoje (teto 14)"),
+) -> dict[str, Any]:
+    """T8: min-preço por dia da perna O->D para os próximos ``days`` dias
+    (teto 14) — fan-out cache-first reutilizando o caminho existente de
+    busca (_execute_search, o MESMO do /api/search: cache em memória + cache
+    SQLite por fonte; dias frios passam pelo pacer e pelo deadline global).
+
+    Política de estouro (documentada): se algum dia não terminar dentro do
+    orçamento global do fan-out (config.scraping.search_deadline_seconds), a
+    resposta devolve os dias prontos e lista os pendentes em ``incomplete``
+    + ``warning`` — sem erro 5xx (o cache dos dias prontos segue valendo).
+
+    Resposta (o array pedido vive em ``calendar``):
+
+    - ``calendar``: ``[{date, min_price_brl, n_routes, from_cache}, ...]`` —
+      ``min_price_brl`` = menor preço (diretas + escalas, pós-dedupe) do dia,
+      ``null`` quando o dia ficou sem rotas válidas; ``from_cache`` = true
+      quando HÁ linha válida no cache SQLite (TTL) de pelo menos uma fonte
+      habilitada p/ a perna/data (indicador de cache-first — dia frio vai
+      coletar, ainda que parcialmente, mesmo com a flag);
+    - ``incomplete``/``warning``: dias que estouraram o fan-out (``[]``/null
+      quando tudo completou);
+    - ``today`` = DATA de calendário local do viajante (BRT), não o relógio
+      UTC central (regra do projeto p/ datas de usuário).
+
+    Auth: mesmas regras dos demais /api (FINDBUS_API_KEY → X-API-Key; o
+    caminho NÃO está em OPEN_PATHS).
+    """
+    origin_city, dest_city = _resolve_cities_or_404(origin, destination)
+    today = date.today()
+    day_dates = [today + timedelta(days=i) for i in range(days)]
+
+    origin_key = _price_history_city_key(origin_city, origin)
+    dest_key = _price_history_city_key(dest_city, destination)
+    enabled_sources = [n for n, _ in get_enabled_scrapers(None)]
+    warm: dict[str, bool] = {
+        d.isoformat(): cache_module.cache.has_fresh_entries(
+            origin_key, dest_key, d.isoformat(), sources=enabled_sources or None,
+        )
+        for d in day_dates
+    }
+
+    routes_by_day, incomplete, warning = await _fanout_day_searches(origin_city, dest_city, day_dates)
+
+    calendar: list[dict[str, Any]] = []
+    for d in day_dates:
+        routes = routes_by_day.get(d.isoformat(), [])
+        min_price = _min_route_price(routes)
+        calendar.append({
+            "date": d.isoformat(),
+            "min_price_brl": round(min_price, 2) if min_price is not None else None,
+            "n_routes": len(routes),
+            "from_cache": warm.get(d.isoformat(), False),
+        })
+
+    return {
+        "origin": origin,
+        "destination": destination,
+        "days": days,
+        "calendar": calendar,
+        "incomplete": incomplete,
+        "warning": warning,
+    }
+
+
+@app.get("/api/prices/round-trip")
+async def prices_round_trip(
+    origin: str = Query(..., min_length=1, description="Cidade de origem (ida)"),
+    destination: str = Query(..., min_length=1, description="Cidade de destino (ida)"),
+    date: str = Query(..., description="Data de referência YYYY-MM-DD (janela ±3 dias)"),
+) -> dict[str, Any]:
+    """T9: combo ida&volta mais barato em ±3 dias da data de referência —
+    cache-first (zero rede quando as pernas estão quentes no cache).
+
+    Escolha documentada (o mapa da onda permitia bloco na busca ou endpoint):
+    o combo exige até 14 buscas por dia (7 de ida O->D + 7 de volta D->O);
+    embutir isso em POST /api/search triplicaria a latência do fluxo central
+    (P06/P32/SSE teriam que esperar) — o endpoint dedicado preserva o
+    contrato do search (regra f) e o webapp chama /api/prices/round-trip só
+    quando o usuário pede ida&volta.
+
+    Regras:
+    - dia de IDA: referência ±3 dias, sem dia no passado (< hoje sai);
+    - dia de VOLTA: mesma janela ±3 dias, estritamente DEPOIS da ida
+      (estadia mínima de 1 dia, máxima de 3);
+    - cada perna usa a rota MAIS BARATA do dia (diretas + escalas,
+      pós-dedupe — MESMO shape contratual das rotas do /api/search);
+    - dias incompletos seguem a política do fan-out (devolve prontos +
+      aviso); ``combo`` = null quando nenhum par válido com rotas existe
+      (dias vazios ou estourados).
+
+    Resposta:
+
+    - ``combo``: ``{"out_date", "back_date", "total_brl", "legs"}`` com
+      ``legs`` = [rota da ida, rota da volta] (a rota de volta já tem
+      origem/destino invertidos — D->O) | ``null``;
+    - ``incomplete``/``warning``: dias que estouraram o fan-out.
+
+    Auth: mesmas regras dos demais /api.
+    """
+    origin_city, dest_city = _resolve_cities_or_404(origin, destination)
+    try:
+        reference = datetime.strptime(date, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"Formato de data inválido. Use YYYY-MM-DD: {date}")
+
+    # o param `date` (query) sombreia a classe; "hoje" vem do datetime (regra
+    # do projeto: DATA de calendário local do viajante, não o relógio UTC)
+    today = datetime.today().date()
+    window = [reference + timedelta(days=delta) for delta in range(-ROUND_TRIP_WINDOW_DAYS, ROUND_TRIP_WINDOW_DAYS + 1)]
+    out_days = [d for d in window if d >= today]  # ida: nada no passado
+    back_days = [d for d in window if d >= today]  # volta: também nada no passado
+
+    # Fan-out das duas direções em paralelo (o de volta inverte a perna).
+    (out_routes, out_incomplete, out_warning), (back_routes, back_incomplete, back_warning) = \
+        await asyncio.gather(
+            _fanout_day_searches(origin_city, dest_city, out_days),
+            _fanout_day_searches(dest_city, origin_city, back_days),
+        )
+
+    out_mins = {ds: _min_route_price(rs) for ds, rs in out_routes.items()}
+    back_mins = {ds: _min_route_price(rs) for ds, rs in back_routes.items()}
+
+    best: tuple[float, date, date] | None = None
+    for out_date in out_days:
+        out_price = out_mins.get(out_date.isoformat())
+        if out_price is None:
+            continue
+        for back_date in back_days:
+            if back_date <= out_date:
+                continue
+            back_price = back_mins.get(back_date.isoformat())
+            if back_price is None:
+                continue
+            total = out_price + back_price
+            if best is None or total < best[0]:
+                best = (total, out_date, back_date)
+
+    combo: dict[str, Any] | None = None
+    if best is not None:
+        total_brl, out_date, back_date = best
+        out_routes_day = out_routes[out_date.isoformat()]
+        back_routes_day = back_routes[back_date.isoformat()]
+        combo = {
+            "out_date": out_date.isoformat(),
+            "back_date": back_date.isoformat(),
+            "total_brl": round(total_brl, 2),
+            "legs": [
+                min(out_routes_day, key=lambda r: float(r["price_brl"])),
+                min(back_routes_day, key=lambda r: float(r["price_brl"])),
+            ],
+        }
+
+    incomplete = sorted(set(out_incomplete) | set(back_incomplete))
+    warning = " ".join(w for w in (out_warning, back_warning) if w) or None
+    return {
+        "origin": origin,
+        "destination": destination,
+        "date": reference.isoformat(),
+        "window_days": ROUND_TRIP_WINDOW_DAYS,
+        "combo": combo,
+        "incomplete": incomplete,
+        "warning": warning,
+    }
+
+
+# ======================================================================
+# T11 — watches de preço (CRUD em SQLite, mesmo db do cache)
+# ======================================================================
+
+
+class WatchRequest(BaseModel):
+    """T11: criação/atualização de um watch de preço.
+
+    ``id`` ausente → INSERT (ou UPDATE quando a mesma rota+data já é
+    vigiada — 1 alerta por (origem, destino, data)); ``id`` presente →
+    UPDATE desse watch (404 se não existir). ``below_brl`` é o gatilho:
+    preço conhecido menor que ele dispara o alerta."""
+    id: int | None = None
+    origin: str
+    destination: str
+    travel_date: str
+    below_brl: float = Field(..., gt=0)
+
+
+@app.get("/api/watches")
+def list_watches_endpoint() -> dict[str, Any]:
+    """T11: lista os watches de preço (SQLite — MESMO arquivo do cache,
+    coberto pelo ``findbus wipe``).
+
+    Cada watch traz o ÚLTIMO PREÇO CONHECIDO da rota+data (a linha mais
+    recente de ``price_history``, qualquer fonte) e ``triggered``
+    (preço < below_brl; ``null`` quando ainda não há preço conhecido).
+    O "check" ativo (rodar a busca e comparar) fica na CLI
+    (``findbus watch``, reusando o pipeline do prime) — PENDÊNCIA da onda
+    T11: só a metade API/SQLite foi implementada; até o comando existir,
+    o check passa por este endpoint (last_known_price_brl + triggered).
+
+    ``origin``/``destination`` saem como as chaves canônicas do cache
+    (``slug_clickbus`` ou nome — MESMA regra de price_history); a CLI/
+    front podem reverter o nome via /api/cities/search.
+
+    Auth: mesmas regras dos demais /api (o caminho NÃO está em OPEN_PATHS).
+    """
+    rows = cache_module.cache.list_watches()
+    watches_out: list[dict[str, Any]] = []
+    for row in rows:
+        last = cache_module.cache.last_price_for(row["origin"], row["destination"], row["travel_date"])
+        watches_out.append({
+            **row,
+            "created_at": datetime.fromtimestamp(row["created_at"], UTC).isoformat(),
+            "last_known_price_brl": last,
+            "triggered": (last < row["below_brl"]) if last is not None else None,
+        })
+    return {"watches": watches_out, "count": len(watches_out), "max": WATCHES_MAX}
+
+
+@app.post("/api/watches")
+def upsert_watch_endpoint(body: WatchRequest) -> dict[str, Any]:
+    """T11: insere/atualiza um watch de preço.
+
+    - sem ``id``: INSERT; mesma (origem, destino, data) já vigiada →
+      atualiza o ``below_brl`` (não estoura o teto);
+    - com ``id``: UPDATE do watch (404 quando a id não existe);
+    - TETO de ``WATCHES_MAX`` (10) vigias: INSERT novo acima do teto →
+      409 com mensagem clara;
+    - cidade fora do catálogo → 404; data fora do formato ou limiar <= 0 → 422.
+
+    Resposta: ``{"created": bool, "watch": {...}}`` (200 em ambos os casos;
+    ``created`` distingue insert de upsert).
+    """
+    origin_city, dest_city = _resolve_cities_or_404(body.origin, body.destination)
+    try:
+        travel_date = datetime.strptime(body.travel_date, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"Formato de data inválido. Use YYYY-MM-DD: {body.travel_date}")
+    date_str = travel_date.isoformat()
+    origin_key = _price_history_city_key(origin_city, body.origin)
+    dest_key = _price_history_city_key(dest_city, body.destination)
+
+    if body.id is None:
+        already = cache_module.cache.watch_exists(origin_key, dest_key, date_str)
+        if not already and cache_module.cache.count_watches() >= WATCHES_MAX:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Teto de {WATCHES_MAX} watches atingido — remova um antes de "
+                    f"adicionar (DELETE /api/watches/<id>)."
+                ),
+            )
+    result = cache_module.cache.upsert_watch(
+        origin=origin_key,
+        destination=dest_key,
+        travel_date=date_str,
+        below_brl=float(body.below_brl),
+        created_at=utc.agora_utc(),
+        watch_id=body.id,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Watch com id {body.id} não existe")
+    watch_id, was_insert = result
+    row = next(w for w in cache_module.cache.list_watches() if w["id"] == watch_id)
+    return {"created": was_insert, "watch": row}
+
+
+@app.delete("/api/watches/{watch_id}")
+def delete_watch_endpoint(watch_id: int) -> dict[str, Any]:
+    """T11: remove o watch por id (404 quando não existe)."""
+    if not cache_module.cache.delete_watch(watch_id):
+        raise HTTPException(status_code=404, detail=f"Watch com id {watch_id} não existe")
+    return {"deleted": watch_id}
 
 
 @app.get("/api/health")

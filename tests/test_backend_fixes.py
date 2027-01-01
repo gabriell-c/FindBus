@@ -453,8 +453,11 @@ def test_be1_deadline_cancel_propagates_no_fake_failure_log(monkeypatch, caplog)
 
 def test_be4_cache_hit_response_has_same_shape_as_miss(client, mocked_search):
     """BE-4/CR-4: o caminho HIT projeta o shape contratual (cópia sem chaves
-    extras do raw — antes origin_city/destination_city/bus_type vazavam e o
-    _finalize mutava o dict do cache in place)."""
+    extras — antes origin_city/destination_city vazavam e o _finalize mutava
+    o dict do raw in place). T3/contrato (aditivo): os campos de segmento do
+    modelo (bus_type/stops/amenities/terminal/original_price_brl) AGORA fazem
+    parte do shape contratual — saem nas respostas (None/[] quando a fonte
+    não traz o dado)."""
     payload = {"origin": ORIGIN, "destination": DESTINATION, "date": DATE,
                "providers": ["clickbus", "buser"]}
     r1 = client.post("/api/search", params={"pageSize": 100}, json=payload)
@@ -468,7 +471,17 @@ def test_be4_cache_hit_response_has_same_shape_as_miss(client, mocked_search):
     for r in routes2:
         assert "origin_city" not in r
         assert "destination_city" not in r
-        assert "bus_type" not in r
+        # contrato T3: campos do trecho presentes em TODA rota (mesmo vazios)
+        t3_keys = ("bus_type", "stops", "amenities", "terminal", "original_price_brl")
+        if r["type"] == "direct":
+            for key in t3_keys:
+                assert key in r, f"{key} deveria estar no shape contratual"
+        else:
+            # rota combinada: os dados de trecho ficam nas pernas (aditivo)
+            for leg in r["legs"]:
+                for key in t3_keys:
+                    assert key in leg, f"{key} deveria estar nas pernas combinadas"
+        assert "price_conflict" not in r  # sem divergência de preço neste fixture
     # o raw do cache segue intocado (a mutação in place não polui a fonte)
     key = main._cache_key(ORIGIN, DESTINATION, DATE, ["clickbus", "buser"])
     raw = main._get_cached(key)["raw_routes"]

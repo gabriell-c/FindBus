@@ -13,6 +13,14 @@ log = logging.getLogger(__name__)
 class BaseScraper(abc.ABC):
     """Interface abstrata para todos os scrapers de fontes de passagens."""
     source_name: str = "base"
+    # T10: número de passageiros da busca (default 1 = comportamento antigo
+    # exato, inclusive a chave de cache). O backend define por request na
+    # INSTÂNCIA (os scrapers são instanciados por chamada em
+    # get_enabled_scrapers — sem estado global). Os BFFs que aceitam o
+    # parâmetro (buson/busbud/deonibus/flixbus) repassam
+    # ``self.passengers`` no fetch; as demais fontes (BFF sem o parâmetro)
+    # seguem buscando para 1 passageiro.
+    passengers: int = 1
 
     async def search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Public method that uses cache and calls the concrete scraper implementation."""
@@ -63,6 +71,12 @@ class BaseScraper(abc.ABC):
         origin_key = getattr(origin, "slug_clickbus", None) or origin.name
         dest_key = getattr(destination, "slug_clickbus", None) or destination.name
         date_key = travel_date.isoformat()
+        # T10: separação por passageiros (ADITIVA): só com >1 o sufixo _p{N}
+        # muda a chave — a chave default (1 passageiro) fica byte-idêntica à
+        # antiga, então as linhas antigas do cache seguem válidas e o
+        # price_history (que usa as mesmas chaves) não mistura séries.
+        if self.passengers > 1:
+            date_key = f"{date_key}_p{self.passengers}"
         return (origin_key, dest_key, date_key)
 
     async def _search_with_cache(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
@@ -79,6 +93,11 @@ class BaseScraper(abc.ABC):
         # um 404/timeout envenena a busca por horas.
         if trips:
             cache_module.cache.set(self.source_name, *key, trips)
+            # T7: 1 linha append-only no histórico de preço local (mesmo DB
+            # do cache; o wipe cobre *.db). Só no scrape bem-sucedido — o
+            # cache HIT devolve dado já registrado, sem ponto novo. Falha de
+            # gravação degrada para warning lá dentro (nunca quebra a busca).
+            cache_module.cache.record_price_history(self.source_name, *key, trips)
         return trips
 
     def _scrape_with_direct_retry(
@@ -95,8 +114,14 @@ class BaseScraper(abc.ABC):
         (mesma identidade, outra rota de rede) — trechos do retry vencem;
         caso contrário reporta os sinais de cada passada e devolve a lista
         (vazia) da passada principal.
+
+        T2 (métricas por fonte): o caminho browser é marcado com
+        ``path="browser"`` nos sinais antes de cada report — o lado BFF é
+        marcado com ``path="bff"`` pelos próprios scrapers. A auditoria
+        grava o campo no evento success/failure.
         """
         trips, signals = scrape_once(session, *scrape_args)
+        signals["path"] = "browser"
         if trips:
             session.report(**signals)
             return trips
@@ -106,6 +131,7 @@ class BaseScraper(abc.ABC):
             retry = orchestrator.retry_direct(self.source_name)
             if retry is not None:
                 retry_trips, retry_signals = scrape_once(retry, *scrape_args)
+                retry_signals["path"] = "browser"
                 if retry_trips:
                     retry.report(**retry_signals)
                     return retry_trips
