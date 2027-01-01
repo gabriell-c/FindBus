@@ -24,7 +24,7 @@
 
 **FindBus** é um buscador de passagens de ônibus local-first que:
 
-- Raspa preços de **7 operadoras** (ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBlaCar)
+- Raspa preços de **8 operadoras** (ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBlaCar, BusBud)
 - Calcula **rotas com escala** para encontrar economias de até 80%
 - Tem **sistema anti-detecção 100% grátis** construído do zero — nenhum proxy pago, VPN ou API de scraping
 - Funciona **offline** para o cálculo de rotas — só consulta as operadoras quando precisa de dados novos
@@ -73,8 +73,8 @@ Usuário digita: Ribeirão Preto → Curitiba, 25/12/2026
 |--------|------------|
 | **Backend** | FastAPI + Python 3.11+ (CI roda com 3.13) |
 | **Frontend** | Next.js 16 + React 19 + TypeScript 6 + Tailwind CSS 4 |
-| **Scraping** | BFF direta via HTTP (ClickBus, Buser, FlixBus, DeOnibus, Buson, BlaBlaCar) + fallback browser stealth (Chromium p/ ClickBus e Buser; Camoufox Firefox p/ FlixBus, DeOnibus, Buson e BlaBlaCar) + QueroPassagem via HTTP direto |
-| **HTTP com fingerprint** | curl_cffi (TLS de navegador — BFF direta de ClickBus, Buser, FlixBus, DeOnibus, Buson e BlaBlaCar) |
+| **Scraping** | BFF direta via HTTP (ClickBus, Buser, FlixBus, DeOnibus, Buson, BusBud, QueroPassagem, BlaBlaCar — 8/8) + fallback browser stealth (Chromium p/ ClickBus e Buser; Camoufox Firefox p/ FlixBus, DeOnibus, Buson, BusBud e BlaBlaCar) |
+| **HTTP com fingerprint** | curl_cffi (TLS de navegador — BFF direta de ClickBus, Buser, FlixBus, DeOnibus, Buson, BusBud, QueroPassagem e BlaBlaCar) |
 | **Banco de dados** | SQLite (cache de resultados, TTL configurável) |
 | **Rotas** | NetworkX (grafo de hubs) + distância Haversine |
 | **Cidades** | `data/cidades_brazil.json` com slugs normalizados por operadora |
@@ -86,18 +86,18 @@ Usuário digita: Ribeirão Preto → Curitiba, 25/12/2026
 ```
 findbus/
 ├── backend/                  # API FastAPI (rotas da API)
-│   ├── main.py               # Endpoints /api/search, /api/search/stream (SSE), /api/sources, /api/cities/search, /api/health (roda em 127.0.0.1:8000)
-│   ├── security.py           # DE-2: middleware opcional 100% stdlib (rate-limit em memória por IP, auth X-API-Key, security headers)
+│   ├── main.py               # Endpoints /api/search, /api/search/stream (SSE), /api/sources, /api/prices/history, /api/prices/calendar, /api/watches, /api/cities/search, /api/health (roda em 127.0.0.1:8000)
+│   ├── security.py           # DE-2 + T30: middleware opcional 100% stdlib (rate-limit por IP, auth X-API-Key, security headers; deploy público via env: CORS/limite de corpo/HSTS/proxy confiável)
 │   ├── run_server.bat        # atalho Windows (PYTHONPATH + python backend/main.py)
 │   ├── run_server.sh         # atalho Linux/Mac
 │   └── scripts/              # scripts de coleta/diagnóstico versionados (fetch_cities*, generate_major_cities.py, diagnose_scrapers.py; probes ad-hoc `probe_*.py` ficam gitignored)
 ├── src/
-│   ├── main.py               # CLI do stealth (subcomandos: findbus doctor / findbus prewarm / findbus prime / findbus wipe)
-│   │                         #   o modo interativo de busca foi removido (Fase 3)
+│   ├── main.py               # CLI operacional (subcomandos: findbus doctor / findbus prewarm / findbus prime / findbus status / findbus report / findbus cities / findbus wipe)
+│   │                         #   o modo interativo de busca foi removido (Fase 3); status/report/cities e prime --smart chegaram em 2027-01
 │   ├── config.py             # Settings (YAML + env)
 │   ├── utc.py                # relógio central (UT-1/UT-2): expirações em UTC-epoch; datas de usuário = data de calendário local; horas mudas do pacer seguem BRT
 │   ├── core/
-│   │   ├── models.py         # City, TripSegment, RouteOption
+│   │   ├── models.py         # City, TripSegment (campos aditivos 2027-01: amenities/terminal/original_price_brl/seats_available), RouteOption
 │   │   ├── distance.py       # Haversine, hubs, BBOX pré-filtrado + desvio de rota
 │   │   └── graph.py          # Cálculo de rotas (combinação de trechos)
 │   ├── scrapers/
@@ -107,8 +107,9 @@ findbus/
 │   │   ├── flixbus.py / flixbus_bff.py         # BFF direta (global.api v4/search) + Camoufox fallback
 │   │   ├── deonibus.py / deonibus_bff.py       # BFF direta (plataforma10 SearchBusTickets) + Camoufox fallback
 │   │   ├── buson.py / buson_bff.py              # BFF direta (BusBud napi v3 c/ poll) + Camoufox fallback
+│   │   ├── busbud.py / busbud_bff.py             # BFF direta (napi v3 do domínio-mae, reexporta o parser do Buson) + Camoufox fallback (2027-01, T14)
 │   │   ├── blablacar.py / blablacar_bff.py     # BFF via página SSR (v9 cache embutida) + Camoufox fallback
-│   │   ├── queropassagem.py                    # HTTP direto (form server-rendered; Fase 4b sem o pacote hydra — removido)
+│   │   ├── queropassagem.py / queropassagem_bff.py # BFF reativada (GET /search/<jwt> — 2027-01, T15) + POST HTML legado de fallback
 │   │   ├── stealth/          # ★ Sistema anti-detecção
 │   │   │   ├── exit_pool.py       # pool de saídas IP grátis (colhe/valida/pune/GC)
 │   │   │   ├── identity.py        # identidades sintéticas coerentes
@@ -120,9 +121,10 @@ findbus/
 │   │   │   └── captcha.py         # resolução opcional (2captcha via env)
 │   │   └── utils/
 │   │       ├── stealth.py            # pacer (ritmo/ciclo) + BFF + comportamento humano
+│   │       ├── fingerprint.py        # shape_fingerprint (núcleo T1 — exportado pelos módulos BFF)
 │   │       └── slugify.py
 │   └── cache/
-│       └── sqlite_cache.py   # cache SQLite com TTL (expiração estocada em UTC-epoch — `src/utc.py`)
+│       └── sqlite_cache.py   # cache SQLite com TTL (expiração em UTC-epoch) + tabelas aditivas price_history (T7) e watches (T11), ambas cobertas pelo findbus wipe
 ├── .github/
 │   └── workflows/            # CI: fast, fast-windows e webapp (PR) + integration e e2e offline (diário)
 ├── webapp/                   # Frontend Next.js (PWA offline, i18n pt/en, CSP em produção; env em webapp/.env.example)
@@ -139,7 +141,7 @@ findbus/
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
 ├── scripts/                  # one-shots versionados (dedup_cities.py, probes _probe_*.py, qa_manual_simulation.py, run_browser_test.py)
-└── tests/                    # suíte rápida (386, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 65 testes próprios em 11 arquivos em `webapp/test/` (Vitest)
+└── tests/                    # suíte rápida (615, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 132 testes próprios em 18 arquivos em `webapp/test/` (Vitest)
 ```
 
 **Relógio e fusos (UT-1/UT-2, `src/utc.py`):** as expirações de cache,
@@ -382,7 +384,17 @@ findbus doctor            # diagnóstico (sair exit 0 = sistema ok; --json p/ m�
 findbus prewarm          # pré-aquece o pool de saídas (--force = refresh imediato)
 findbus prime           # pré-estoca as top rotas no cache SQLite (data padrão: AMANHÃ;
                         #   padrão: SP→Rio de Janeiro/Curitiba/Belo Horizonte/Fortaleza/Porto Alegre;
-                        #   --routes 'São Paulo -> Rio de Janeiro,Curitiba -> BH' / --date YYYY-MM-DD / --force)
+                        #   --routes 'São Paulo -> Rio de Janeiro,Curitiba -> BH' / --date YYYY-MM-DD /
+                        #   --days N / --force; T6: --smart [--top N] = rotas do histórico REAL de uso)
+findbus status          # status operacional agregado (T5/T28): pool de saídas + frescor do cache
+                        #   por fonte + estado das 8 fontes + resumo de alertas (incl. bff_drift) +
+                        #   estimativa de capacidade diária (teto/hora × horas mudas × pair_max_uses × pool);
+                        #   --json p/ máquina
+findbus report          # relório da auditoria do stealth (T26): agrega rotation_events.jsonl
+                        #   (challenges por fonte/saída, identidades aposentadas, sucessos/falhas, pool);
+                        #   default 7 dias, --md p/ Markdown
+findbus cities          # diff do catálogo local vs municípios IBGE (T27): --check (1 probe real),
+                        #   --refresh explícito p/ regenerar o catálogo
 findbus wipe            # apaga o estado local (data/stealth_state/, data/browser_profile/, data/*.db, data/*.html, data/*.log, data/malhas_cache.json); --yes pular a confirmação
 
 # equivalentes via módulo (sem instalar o projeto):
@@ -395,6 +407,15 @@ O `prime` não tem equivalente via módulo: ele roda o MESMO pipeline da API
 fonte cuja entrada está fresca, `--force` purga o expirado antes — e exige o
 extra `backend` instalado (`uv sync --extra backend`). `--routes`/`--date`
 são opcionais (default: as 5 rotas SP acima, na data de amanhã).
+`--days N` semeia N datas a partir da base; `--smart` (T6) troca as 5 rotas
+fixas pelas mais usadas no histórico de preço real (`price_history`, por
+recência) — sem histórico, cai nas fixas com um aviso.
+
+`findbus status`/`report`/`cities` (T5/T26/T27) também não têm equivalente
+via módulo: agregam estado local (pool, cache, fontes, alertas e a
+capacidade diária estimada de T28; auditoria em JSONL; e o diff do catálogo
+de cidades contra o IBGE, com um único probe real e `--refresh` explícito
+para regenerar).
 
 Rode sem argumento para ver a mensagem que aponta para a API/webapp.
 
@@ -419,12 +440,36 @@ pelo autocomplete do front), `GET /api/health` (sonda de liveness: sempre 200 +
 `{"status": "ok"}` — minimal de propósito; o resumo das fontes ficou no
 `/api/sources` abaixo) e `GET /api/sources`.
 
-**`GET /api/sources` — saúde das 7 fontes:** por fonte devolve `name`,
+**Novos endpoints da onda 2027-01 (T7–T12):**
+- `GET /api/prices/history` (T7) — histórico de preços **local** (tabela
+  append-only `price_history` no cache SQLite; postura local documentada:
+  só o que já passou pelo cache local entra aí).
+- `GET /api/prices/calendar?origin&dest&days=N` (T8) — min-preço por dia,
+  fan-out cache-first (N ≤ 14, deadline global respeitado; alimenta o
+  calendário de min-preço do webapp).
+- Combo ida & volta (T9) — par mais barato (dia de ida × dia de volta) em
+  ±3 dias, bloco **aditivo** na resposta do `/api/search` (reusa o cache;
+  zero rede quando quente).
+- `SearchRequest.passengers` (T10) — nº de passageiros (default 1; BFFs já
+  aceitam); chave de cache **aditiva** (sufixo `_pN` só p/ >1).
+- `GET/POST/DELETE /api/watches` (T11) — alertas de preço **locais** em
+  SQLite (mesmo db do cache, coberto pelo `findbus wipe`), teto de 10
+  watches, 1 por (origem, destino, data). A metade CLI (`findbus watch`)
+  ficou pendente desta onda.
+- `price_conflict` (T12) — quando o mesmo (empresa, horários) tem preços
+  divergentes acima do threshold, o dedupe **não** funde em silêncio:
+  marca aditiva `price_conflict` (preco_min/max + por_fornecedor) no
+  contrato.
+
+**`GET /api/sources` — saúde das 8 fontes:** por fonte devolve `name`,
 `enabled`/`priority` (da config), `last_success` (ISO-UTC da última linha do
 cache SQLite por fonte) e `success_rate` (janela recente da auditoria do
 stealth) + `summary` (total/habilitadas). `last_success`/`success_rate` são
 `null` honestas quando o estado ainda não existe — sem métrica inventada.
-O front consome este endpoint no `SourcesPanel`.
+A onda 2027-01 (T2) adiciona `path_bff_ratio` (fração das buscas que saíram
+por BFF direta, da auditoria) e `p50_latency_s` (latência mediana da fonte)
+— também `null` honestas quando a auditoria ainda não tem eventos. O front
+consome este endpoint no `SourcesPanel`.
 
 **`GET /api/search/stream` — streaming SSE da busca (ST-1):** o MESMO
 pipeline do POST /api/search, emitido como `text/event-stream` (o front usa
@@ -458,6 +503,24 @@ via env (exemplo em `.env.example` — ajustar não exige restart do servidor):
   `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: strict-origin-when-cross-origin`,
   `Cache-Control: no-store`.
+
+**Hardening de deploy público (T30, 2027-01) — mesmo `backend/security.py`,
+100% stdlib:** quatro frentes extras, todas **opcionais por env** (sem
+nenhuma env o comportamento local continua EXATAMENTE o de dev — testado
+explicitamente):
+
+- `FINDBUS_CORS_ORIGINS` — origens liberadas (default local = 4 origens
+  localhost/127.0.0.1 em 3000/8000). Lida no **import** (o CORSMiddleware é
+  construído uma vez — ajustar exige restart, ao contrário das demais).
+- `FINDBUS_MAX_BODY_BYTES` — limite de corpo nos POSTs (default 64 KB;
+  estouro → 413 no middleware, antes de rate limit/auth/rede; `0` desliga).
+- `FINDBUS_HSTS_MAX_AGE` — header `Strict-Transport-Security`, só quando N > 0.
+- `FINDBUS_TRUSTED_PROXY` — com a env set, o rate limit passa a usar o 1º
+  hop **não-confiado** de `X-Forwarded-For`. **DOCUMENTADO: só é seguro
+  atrás de um proxy controlado que REESCREVE o XFF** — um cliente que bate
+  direto no app forja o header à vontade.
+
+(exemplos comentados em `.env.example`, seção T30.)
 
 **Contrato de erro do `/api/search` (BE-7):** falhas — cidade não encontrada,
 data inválida, provedor inválido/desabilitado, erro interno — devolvem
@@ -511,6 +574,30 @@ servidor do Next faz o proxy para o backend — sem CORS e sem variável
   resultados) consome `GET /api/sources` e **se oculta** quando o endpoint
   não existe (builds antigos do backend), sem erro na UI.
 
+**Recursos da onda 2027-01 (T18–T25):**
+
+- **Estado da busca na URL** (T18) — share/reload/deep-link; encode seguro
+  (`webapp/lib/url-state.ts`).
+- **Favoritos / chips de busca salva** (T19) — em `localStorage`
+  (`webapp/lib/favorites.ts`), reusando o padrão do theme e com guarda p/
+  modo privado.
+- **Calendário de min-preço por dia** (T20) — a grade de datas consome
+  `GET /api/prices/calendar` (T8) e mostra o menor preço por dia;
+  **fallback silencioso** se o endpoint não existe (padrão SourcesPanel).
+- **A11y do streaming** (T21) — `aria-live=polite` no contador do SSE +
+  gate de `prefers-reduced-motion` nos handlers de `MagneticButton`/`Spotlight`.
+- **Export `.ics` do itinerário** (T22) — botão no card do resultado,
+  gerado **client-side** (`webapp/lib/ics.ts`): 1 `VEVENT` por perna, UTC
+  correto, escape RFC 5545 (CRLF + fold 75 octets), link de booking por
+  perna, download via `Blob` (local-first).
+- **Banner "só o mínimo"** (T23) — faixa no topo dos resultados
+  (`ResultsSummary`): menor preço, nº de opções e via qual fonte.
+- **Code-split do chunk inicial** (T24) — `next/dynamic` para reduzir o
+  bundle inicial; **mediu o tamanho antes/depois e reportou os números**
+  (artefatos em `data/debug_bundle_*.txt`, gitignored) sem regredir CSP/PWA.
+- **`SourcesPanel` estendido** (T25) — mostra `path_bff_ratio` +
+  `p50_latency_s` (T2) quando presentes; senão oculta, como hoje.
+
 Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pages/privacidade.tsx)
 (a versão completa está em [`docs/privacy.md`](docs/privacy.md)).
 
@@ -518,7 +605,7 @@ Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pag
 
 ## Testes
 
-O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **65 testes de componente da webapp (Vitest, em 11 arquivos)**. A suíte rápida cresce com o repositório (386 testes em 01/01/2027); as contagens exatas ficam no CI/`docs/ci.md`.
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **132 testes de componente da webapp (Vitest, em 18 arquivos)**. A suíte rápida cresce com o repositório (**615** testes em 01/01/2027, depois da onda T1–T31; antes era 386); as contagens exatas ficam no CI/`docs/ci.md`.
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 
@@ -538,7 +625,7 @@ python -m pytest tests/ -m integration -q
 Marcados como `integration` (4 testes): `test_api_search.py` (busca completa via API)
 e 3 buscas reais do `test_flixbus_scraper.py`. O restante cobre:
 
-- **Scrapers**: ClickBus, Buser, FlixBus, Buson, BlaBlaCar, DeOnibus, QueroPassagem (mocks)
+- **Scrapers**: ClickBus, Buser, FlixBus, Buson, BlaBlaCar, DeOnibus, QueroPassagem, BusBud (mocks)
 - **Stealth**: pool de saídas, identidades, block detector, orquestrador, pacer diário, comportamento humano, prewarm, auditoria, doctor, captcha
 - **Core**: Graph, Distance (BBOX + desvio de rota), Cache
 - **Integração leve**: scraper + cache
@@ -547,7 +634,7 @@ e 3 buscas reais do `test_flixbus_scraper.py`. O restante cobre:
 **E2E offline/determinístico** (roda no job diário `e2e` do CI, sem tocar nas OTAs):
 
 ```bash
-uv run python tests/e2e_seed_cache.py                  # a) semeia data/scraper_cache.db (rotas/datas fixas, ida + pernas de volta)
+uv run python tests/e2e_seed_cache.py                  # a) semeia data/scraper_cache.db (rotas/datas fixas, ida + pernas de volta; cobre as 8 providers — 448 registros; T14 adicionou o BusBud)
 uv run uvicorn backend.main:app --port 8000 &          # b) API em :8000 (no CI, PID registrado em .e2e_backend.pid)
 cd webapp && npm ci && npm run build && npm run start -- -p 3000 &  # c) front em :3000 (.e2e_webapp.pid no CI)
 uv run pytest tests/test_e2e.py tests/test_e2e_browser.py tests/e2e_next16_flow_check.py -v   # d) suíte e2e (raiz do repositório)
@@ -595,19 +682,20 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 | Scraper ClickBus | ✅ Funcional | BFF direta + browser stealth + formulário humano + fallback |
 | Scraper Buser | ✅ Funcional | NUXT/DOM via browser stealth + formulário humano + fallback |
 | Scraper FlixBus | ✅ Funcional | BFF direta (global.api v4/search) + Camoufox como fallback |
-| Scrapers restantes | ✅ Concluído | DeOnibus/Buson/BlaBlaCar com BFF direta + browser fallback (onda BFF); QueroPassagem via HTTP direto (Fase 4b **sem** o pacote hydra — dependência removida) |
+| Scrapers restantes | ✅ Concluído | DeOnibus/Buson/BlaBlaCar com BFF direta + browser fallback (onda BFF); **QueroPassagem reativada via BFF** (T15, 2027-01); **BusBud adicionado** (T14, 8ª fonte) |
 | Cálculo de rotas | ✅ Concluído | Haversine + graph + hubs + **BBOX pré-filtrado** + desvio de rota |
-| **Anti-detecção** | ✅ Concluído | pool IP + identidades + rotação + ritmo + comportamento + captcha opcional |
+| **Anti-detecção** | ✅ Concluído | pool IP + identidades + rotação + ritmo + comportamento + captcha opcional + **validador multi-alvo (T13)** |
 | **Operação do stealth** | ✅ Concluído | `doctor` (diagnóstico), `prewarm` (pool quente), `audit` (histórico JSONL) |
-| **CLI enxuta** | ✅ Concluído | modo interativo removido (Fase 3); `findbus` = `doctor`/`prewarm`/`prime`/`wipe` |
-| **CI/CD** | ✅ Concluído | GitHub Actions: `fast` (+ cobertura CV-1 com artifact `coverage-report`) + `fast-windows` + `webapp` (PR) e `integration` + `e2e offline` (diário); actions rodando em Node 24 |
+| **CLI enxuta** | ✅ Concluído | modo interativo removido (Fase 3); `findbus` = `doctor`/`prewarm`/`prime`/`status`/`report`/`cities`/`wipe` |
+| **CI/CD** | ✅ Concluído | GitHub Actions: `fast` + `fast-windows` + `webapp` (PR) e `integration` + `e2e offline` (diário); **cobertura CV-1 movida p/ o diário (T29)**; actions em Node 24 |
 | **API P4** | ✅ Concluído | streaming SSE `GET /api/search/stream` (partial/done/error; POST intacto = fallback) + `GET /api/sources` + segurança opcional DE-2 (`backend/security.py`: rate-limit em memória, auth `X-API-Key`, security headers — 100% stdlib) |
 | **Webapp P5** | ✅ Concluído | render progressivo (EventSource + fallback POST), CSP em produção (build forçado p/ webpack), PWA offline (registro só em produção), i18n pt/en sem dep nova, `SourcesPanel` |
 | **UTC (UT-1/UT-2)** | ✅ Concluído | expirações em UTC-epoch (`src/utc.py`) — reprodutível entre fusos/máquinas; datas de usuário e horas mudas do pacer seguem BRT |
-| **Cobertura (CV-1)** | ✅ Concluído | passo instrumentado (`--cov=src`) no job `fast` + artifact `coverage-report` — medida observada, **não** gate (referência TOTAL 76% em 31/12/2026) |
+| **Cobertura (CV-1)** | ✅ Concluído | passo instrumentado (`--cov=src`) **no job diário `integration` (T29, 2027-01)** + artifact `coverage-report` — medida observada, **não** gate |
 | **Onda BFF** | ✅ Concluído | 7/7 fontes com caminho BFF: FlixBus, DeOnibus, Buson e BlaBlaCar (módulos `*_bff.py` com curl_cffi, BFF 1ª + fallback browser intacto; ClickBus/Buser já tinham BFF; QueroPassagem já era HTTP direto); suíte rápida 302 → 386 |
-| Cache | ✅ Funcional | SQLite, TTL 6h, cache-first (expiração estocada em UTC-epoch) |
-| API REST / Frontend | ✅ Funcionais | FastAPI (`backend/`, extra `backend`) + Next.js 16 (`webapp/`), CORS restrito a localhost |
+| **Onda T1–T31** | ✅ Concluído | **8/8 fontes BFF** (BusBud T14 + qpx BFF T15 reativada); dados aditivos `TripSegment` (T3) + guard FlixBus (T4); sentinela de drift BFF (T1) + métricas por fonte (T2) + validador multi-alvo do pool (T13); `price_history` (T7) / `prices/calendar` (T8) / combo ida&volta (T9) / `passengers` (T10) / `watches` (T11) / `price_conflict` (T12); CLI `status`/`report`/`cities` + `prime --smart` (T5/T6/T26/T27/T28); webapp URL state/favoritos/calendário/a11y/.ics/summary/code-split/`SourcesPanel`+métricas (T18–T25); hardening de deploy público (T30); cobertura no CI diário (T29); higiene hermeticidade (T31). Suíte rápida 386 → **615**; webapp 65 → **132** |
+| Cache | ✅ Funcional | SQLite, TTL 6h, cache-first (expiração estocada em UTC-epoch) + tabelas aditivas `price_history`/`watches` |
+| API REST / Frontend | ✅ Funcionais | FastAPI (`backend/`, extra `backend`) + Next.js 16 (`webapp/`), CORS restrito a localhost (T30: abrível por env em deploy público) |
 
 ---
 
@@ -624,7 +712,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 ### Produto
 
 - [ ] Machine learning para prever preço
-- [ ] Alertas de preço por e-mail/Telegram
+- [ ] Alertas de preço por e-mail/Telegram (o **watch local de preço** já existe — T11, `GET/POST/DELETE /api/watches`; o canal de notificação por e-mail/Telegram é que falta)
 - [x] Expansão para as 5.555 cidades brasileiras — **concluído** (`data/cidades_brazil.json`)
 - [x] CI/CD com GitHub Actions — **concluído** (`fast`, `fast-windows` e `webapp` no PR; `integration` + `e2e offline` diários; atualizações de dependência manuais — dependabot desativado em 2026-12)
 - [ ] Docker (build de deploy do backend + webapp)
@@ -651,7 +739,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 - [Patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python) — Chromium inde detectável
 - [curl_cffi](https://github.com/lexiforest/curl_cffi) — TLS de navegador em Python
 - [2captcha](https://2captcha.com/) — resolução de captcha (opcional, free tier)
-- Operadoras: ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBlaCar
+- Operadoras: ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBlaCar, BusBud
 
 ---
 
