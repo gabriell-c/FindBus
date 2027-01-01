@@ -40,6 +40,7 @@ from datetime import date, datetime, timedelta
 from curl_cffi import requests
 
 from src.core.models import City, TripSegment
+from src.scrapers.utils.fingerprint import shape_fingerprint as _fp_core
 
 log = logging.getLogger(__name__)
 
@@ -297,13 +298,24 @@ def fetch_buson_bff(
     return None
 
 
-def parse_buson_trip(trip: dict, origin: City, destination: City, travel_date: date) -> TripSegment | None:
+def parse_buson_trip(
+    trip: dict,
+    origin: City,
+    destination: City,
+    travel_date: date,
+    amenities: list[str] | None = None,
+    stops: list[str] | None = None,
+) -> TripSegment | None:
     """Extrai uma viagem do shape clássico do napi (``prices[].total`` em
     centavos + ``segment_xids``).
 
     Formato do xid: ``COMPANHIA:TIPO:YYYY-MM-DDTHH:MM:SS:YYYY-MM-DDTHH:MM:SS``
     (partida/chegada). As datas do xid vêm sem dia útil pra comparação, então
     se a chegada é no dia seguinte o ajuste cai em ``travel_date + 1``.
+
+    T3 (aditivo): ``amenities``/``stops`` vêm de ``related.segments`` (ver
+    ``parse_buson_bff``) e entram no segmento quando presentes; o fluxo
+    browser legado (sem ``related``) segue com defaults vazios.
     """
     # Formato: COMPANY:TYPE:DEP:ARR
     prices = trip.get("prices", [])
@@ -352,7 +364,60 @@ def parse_buson_trip(trip: dict, origin: City, destination: City, travel_date: d
         bus_company=company,
         source="buson",
         bus_type=bus_type,
+        amenities=amenities or [],
+        stops=stops or [],
     )
+
+
+def _related_segment_index(related: dict) -> dict:
+    """``related.segments`` (dict id->segmento OU lista) -> índice ``xid -> segmento``.
+
+    O poll do napi v3 traz os segmentos em ``related`` e cada entrada de
+    ``prices[]`` referencia o seu pelo xid completo (``segment_xids[0]``).
+    """
+    segments = (related or {}).get("segments") or {}
+    if isinstance(segments, dict):
+        items = segments.values()
+    elif isinstance(segments, list):
+        items = segments
+    else:
+        items = []
+    index: dict = {}
+    for seg in items:
+        if isinstance(seg, dict) and seg.get("xid"):
+            index[seg["xid"]] = seg
+    return index
+
+
+def _stop_name(stop: object) -> str | None:
+    """Nome de uma parada intermediária (``stops[]`` do segmento) — None se vazio."""
+    if isinstance(stop, str):
+        return stop.strip() or None
+    if isinstance(stop, dict):
+        for key in ("name", "label", "city", "location"):
+            value = stop.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+            if isinstance(value, dict):
+                nested = str(value.get("name") or value.get("label") or "").strip()
+                if nested:
+                    return nested
+    return None
+
+
+def _segment_enrichment(segment: dict | None) -> tuple[list[str], list[str]]:
+    """(amenities, stops) de um segmento do ``related``.
+
+    ``vehicle.amenities`` traz CÓDIGOS da BusBud (``"ac"``, ``"wifi"``, ...)
+    — ficam como código (a tradução p/ UI é camada da renderização, não do
+    parser); ``stops`` só quando a BFF entrega (vazio na amostra real).
+    """
+    if not segment:
+        return [], []
+    vehicle = segment.get("vehicle") or {}
+    amenities = [str(a) for a in (vehicle.get("amenities") or []) if a]
+    stops = [name for name in (_stop_name(s) for s in (segment.get("stops") or [])) if name]
+    return amenities, stops
 
 
 def parse_buson_bff(
@@ -368,7 +433,12 @@ def parse_buson_bff(
     já conhece (``total`` em centavos + ``segment_xids``) — o parser reusa a
     lógica de datas/hora e a regex do xid. Dedupe por (empresa, saída,
     chegada, preço), mesmo padrão do fluxo browser.
+
+    T3 (aditivo): quando o poll traz ``related.segments``, cada entrada de
+    preço é enriquecida com ``amenities`` (``vehicle.amenities``) e
+    ``stops`` (paradas intermediárias) do segmento casado pelo xid.
     """
+    xid_index = _related_segment_index(data.get("related") or {})
     trips: list[TripSegment] = []
     seen: set[tuple] = set()
     for raw in data.get("trips") or []:
@@ -379,8 +449,13 @@ def parse_buson_bff(
                 total = price_entry.get("total")  # formato legado (v2)
             if not total:
                 continue
+            xid = (price_entry.get("segment_xids") or [None])[0]
+            amenities, stops = _segment_enrichment(xid_index.get(xid))
             flat = {"prices": [{"total": total, "segment_xids": price_entry.get("segment_xids") or []}]}
-            segment = parse_buson_trip(flat, origin, destination, travel_date)
+            segment = parse_buson_trip(
+                flat, origin, destination, travel_date,
+                amenities=amenities, stops=stops,
+            )
             if not segment:
                 continue
             key = (segment.bus_company, segment.departure.strftime("%H:%M"),
@@ -392,4 +467,36 @@ def parse_buson_bff(
     return trips
 
 
-__all__ = ["fetch_buson_bff", "parse_buson_bff", "parse_buson_trip", "resolve_buson_city_id"]
+def _first_buson_trip_sample(data: dict) -> dict | None:
+    """1 amostra de trip do shape (``trips[0]`` com as entradas de preço)."""
+    for trip in (data or {}).get("trips") or []:
+        if isinstance(trip, dict):
+            return trip
+    return None
+
+
+def shape_fingerprint(payload: dict) -> str:
+    """Hash estável do shape do poll napi (sentinela de drift T1).
+
+    Mesmo payload -> mesmo hash; chave de topo nova/ausente -> hash muda.
+    """
+    return _fp_core(payload, _first_buson_trip_sample(payload))
+
+
+# T1: chave de topo que o poll final do napi deve trazer. O BFF respondeu
+# mas o parser zerou e ela está ausente => entra em missing_keys do
+# bff_drift (o shape_hash captura a mudança interna das viagens).
+_EXPECTED_TOP_KEYS: tuple[str, ...] = ("trips",)
+
+
+def bff_missing_keys(payload: dict) -> list[str]:
+    """T1: chaves de topo esperadas ausentes no payload do napi v3."""
+    if not isinstance(payload, dict):
+        return list(_EXPECTED_TOP_KEYS)
+    return [k for k in _EXPECTED_TOP_KEYS if k not in payload]
+
+
+__all__ = [
+    "fetch_buson_bff", "parse_buson_bff", "parse_buson_trip",
+    "resolve_buson_city_id", "shape_fingerprint", "bff_missing_keys",
+]

@@ -7,6 +7,7 @@ cobrem: parser do payload amostra (dia normal, +1 dia, dedupe, inválidos),
 fetch com HTTP mockado (zero rede) e a orquestração BFF 1ª -> browser
 fallback no DeOnibusScraper (mesma disciplina de test_clickbus_scraper).
 """
+import copy
 import unittest
 from datetime import date, datetime
 from unittest.mock import MagicMock, patch
@@ -21,6 +22,7 @@ from src.scrapers.deonibus_bff import (
     fetch_deonibus_bff,
     parse_deonibus_bff,
     resolve_deonibus_stop_id,
+    shape_fingerprint,
 )
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
 from tests.camoufox_mocks import FakeSession, mock_camoufox
@@ -291,6 +293,72 @@ class TestParseDeOnibusBff(unittest.TestCase):
         self.assertTrue(all(t.booking_url == expected for t in trips))
 
 
+class TestParseDeOnibusBffAdditiveFields(unittest.TestCase):
+    """T3: campos aditivos (terminal/original_price_brl/seats_available/amenities)."""
+
+    def setUp(self):
+        self.origin = make_city("São Paulo", "SP")
+        self.destination = make_city("Rio de Janeiro", "RJ")
+        self.travel_date = date(2027, 1, 8)
+
+    def test_terminal_and_seats_from_payload(self):
+        trips = parse_deonibus_bff(SAMPLE_BFF, self.origin, self.destination, self.travel_date)
+        sul = next(t for t in trips if t.bus_company == "Expresso do Sul")
+        self.assertEqual(sul.terminal, "Rodoviaria Tiete Sao Paulo")
+        self.assertEqual(sul.seats_available, 7)
+        # 0/ausente não é desconto: None, não inventa
+        self.assertIsNone(sul.original_price_brl)
+
+    def test_amenities_from_beneficios_and_eticket(self):
+        trips = parse_deonibus_bff(SAMPLE_BFF, self.origin, self.destination, self.travel_date)
+        aguia = next(t for t in trips if t.bus_company == "Águia Branca")
+        self.assertEqual(aguia.amenities, ["E-ticket"])  # aceitaEticket=True, beneficios=[]
+        riodoce = next(t for t in trips if t.bus_company == "Riodoce")
+        self.assertEqual(riodoce.amenities, [])  # aceitaEticket=False
+
+    def test_original_price_when_previous_is_bigger(self):
+        data = copy.deepcopy(SAMPLE_BFF)
+        data["servicios"][0]["precioAnteriorMayor"] = 359.90
+        trips = parse_deonibus_bff(data, self.origin, self.destination, self.travel_date)
+        sul = next(t for t in trips if t.bus_company == "Expresso do Sul")
+        self.assertEqual(sul.original_price_brl, 359.90)
+
+    def test_original_price_none_when_previous_smaller(self):
+        data = copy.deepcopy(SAMPLE_BFF)
+        data["servicios"][0]["precioAnteriorMayor"] = 10.0  # menor que o preço atual
+        trips = parse_deonibus_bff(data, self.origin, self.destination, self.travel_date)
+        sul = next(t for t in trips if t.bus_company == "Expresso do Sul")
+        self.assertIsNone(sul.original_price_brl)
+
+
+class TestDeOnibusShapeFingerprint(unittest.TestCase):
+    """T1 (consumo): hash estável do shape da BFF p10."""
+
+    def test_same_payload_same_hash(self):
+        h1 = shape_fingerprint(SAMPLE_BFF)
+        h2 = shape_fingerprint(copy.deepcopy(SAMPLE_BFF))
+        self.assertEqual(h1, h2)
+        self.assertRegex(h1, r"^[0-9a-f]{64}$")
+
+    def test_new_top_key_changes_hash(self):
+        base = shape_fingerprint(SAMPLE_BFF)
+        mutated = copy.deepcopy(SAMPLE_BFF)
+        mutated["promoGlobal"] = True
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+    def test_missing_top_key_changes_hash(self):
+        base = shape_fingerprint(SAMPLE_BFF)
+        mutated = copy.deepcopy(SAMPLE_BFF)
+        del mutated["otrasFechasBusqueda"]
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+    def test_service_shape_change_changes_hash(self):
+        base = shape_fingerprint(SAMPLE_BFF)
+        mutated = copy.deepcopy(SAMPLE_BFF)
+        mutated["servicios"][0]["novaFeature"] = 1
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+
 class TestFetchDeOnibusBff(unittest.TestCase):
     """Fetch com HTTP mockado — zero rede, zero browser."""
 
@@ -468,6 +536,38 @@ class TestDeOnibusBffOrchestration(unittest.TestCase):
         stack.enter_context(patch("src.scrapers.deonibus.human_delay_ms", return_value=0))
         self._search_sync_with(stack)
         self.assertEqual(captured["proxies"], session.proxies)
+
+    def test_bff_drift_recorded_on_unparseable_payload(self):
+        """T1: BFF respondeu mas 0 segmentos -> evento bff_drift no audit
+        (shape_hash + missing_keys); o fallback browser segue (e reporta
+        path='browser' — T2)."""
+        import tempfile
+
+        import src.scrapers.stealth.audit as audit_mod
+        from src.scrapers.stealth.audit import RotationAudit
+
+        session = FakeSession()
+        fox, browser, context, page = mock_camoufox(page_html="<html><body>ok</body></html>")
+        drift_payload = {"foo": 1}  # sem "servicios" -> parser zera
+        from contextlib import ExitStack
+        stack = ExitStack()
+        stack.enter_context(patch.object(_stealth_orch, "begin_search", return_value=session))
+        stack.enter_context(patch.object(_stealth_orch, "retry_direct", return_value=None))
+        stack.enter_context(patch("src.scrapers.deonibus.fetch_deonibus_bff", return_value=drift_payload))
+        stack.enter_context(patch("src.scrapers.deonibus.Camoufox", return_value=fox))
+        stack.enter_context(patch("src.scrapers.deonibus.detect_challenge", return_value=False))
+        stack.enter_context(patch("src.scrapers.deonibus.human_delay_ms", return_value=0))
+        with tempfile.TemporaryDirectory() as tmp:
+            aud = RotationAudit(path=f"{tmp}/ev.jsonl")
+            stack.enter_context(patch.object(audit_mod, "audit", aud))
+            trips = self._search_sync_with(stack)
+            drift = [e for e in aud.tail(10) if e["event"] == "bff_drift"]
+        self.assertEqual(trips, [])
+        self.assertEqual(len(drift), 1)
+        self.assertEqual(drift[0]["source"], "deonibus")
+        self.assertEqual(drift[0]["missing_keys"], ["servicios"])
+        self.assertEqual(drift[0]["shape_hash"], shape_fingerprint(drift_payload))
+        self.assertEqual(session.reports[-1].get("path"), "browser")
 
 
 if __name__ == "__main__":

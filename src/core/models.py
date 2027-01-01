@@ -34,6 +34,12 @@ class TripSegment(BaseModel):
     bus_type: str | None = None
     booking_url: str | None = None
     stops: list[str] = Field(default_factory=list)
+    # T3 (aditivo — default vazio, contrato atual intacto): dados já pagos
+    # pelas BFFs que antes eram descartados. A API/webapp expõem depois.
+    amenities: list[str] = Field(default_factory=list)
+    terminal: str | None = None  # rodoviaria/terminal de partida
+    original_price_brl: float | None = None  # preço antes do desconto
+    seats_available: int | None = None  # DeOnibus: butacas (lugares livres)
 
     @computed_field
     @property

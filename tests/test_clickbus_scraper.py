@@ -10,6 +10,8 @@ TestClickBusOrchestration — hermetic (zero rede/browser), mesma disciplina
 dos testes Camoufox (mocks em tests/camoufox_mocks.py).
 """
 from contextlib import ExitStack
+import copy
+import json
 import unittest
 from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock, patch
@@ -20,6 +22,7 @@ from src.scrapers.clickbus import (
     build_clickbus_url,
     parse_clickbus_api,
     parse_clickbus_html,
+    shape_fingerprint,
 )
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
 from tests.camoufox_mocks import FakeSession, mock_stealth_page
@@ -286,6 +289,121 @@ class TestClickBusAPIParser(unittest.TestCase):
         self.assertEqual(results[0]["company"], "ClickBus")
 
 
+class TestClickBusStops(unittest.TestCase):
+    """T3: ``parts[]`` com paradas intermediárias -> ``stops``."""
+
+    def setUp(self):
+        self.origin = make_city("Ribeirão Preto", "SP", "ribeirao-preto-sp")
+        self.destination = make_city("Dourados", "MS", "dourados-ms")
+        self.travel_date = date(2026, 10, 5)
+
+    def _one_stop_payload(self) -> dict:
+        return {"trips": [{
+            "type": "one_stop",
+            "price": 320.0,
+            "parts": [
+                {
+                    "price": 160.0,
+                    "departure": {"time": "17:00:00", "date": "2026-10-05"},
+                    "arrival": {"time": "19:30:00", "date": "2026-10-05"},
+                    "destination": {"station": {"name": "Jundiaí - Rodoviária"}},
+                    "travelCompany": {"name": "Cometa"},
+                    "serviceClass": {"name": "Leito"},
+                },
+                {
+                    "price": 160.0,
+                    "departure": {"time": "20:00:00", "date": "2026-10-05"},
+                    "arrival": {"time": "23:50:00", "date": "2026-10-05"},
+                    "destination": {"station": {"name": "Dourados - Central"}},
+                    "travelCompany": {"name": "Cometa"},
+                    "serviceClass": {"name": "Leito"},
+                },
+            ],
+        }]}
+
+    def test_intermediate_part_destination_becomes_stop(self):
+        results = parse_clickbus_api(self._one_stop_payload())
+        self.assertEqual(len(results), 1)
+        # só a chegada do 1º part é parada (a do último é o destino final)
+        self.assertEqual(results[0]["stops"], ["Jundiaí - Rodoviária"])
+        self.assertEqual(results[0]["trip_type"], "one_stop")
+
+    def test_single_part_has_no_stops(self):
+        data = {
+            "trips": [{
+                "type": "direct",
+                "price": 100.0,
+                "parts": [{
+                    "price": 100.0,
+                    "departure": {"time": "08:00:00", "date": "2026-01-01"},
+                    "arrival": {"time": "12:00:00", "date": "2026-01-01"},
+                    "destination": {"station": {"name": "Dourados - Central"}},
+                }],
+            }]
+        }
+        results = parse_clickbus_api(data)
+        self.assertEqual(results[0]["stops"], [])
+
+    def test_no_location_data_no_invented_stop(self):
+        """Sem ``destination`` no part, não inventa parada — ``stops`` vazio."""
+        data = {
+            "trips": [{
+                "type": "one_stop",
+                "price": 100.0,
+                "parts": [
+                    {"price": 50.0, "departure": {"time": "08:00:00"}, "arrival": {"time": "10:00:00"}},
+                    {"price": 50.0, "departure": {"time": "10:30:00"}, "arrival": {"time": "13:00:00"}},
+                ],
+            }]
+        }
+        results = parse_clickbus_api(data)
+        self.assertEqual(results[0]["stops"], [])
+
+    def test_stops_reach_trip_segment(self):
+        raw = parse_clickbus_api(self._one_stop_payload())
+        segments = ClickBusScraper._raw_to_segments(
+            raw, self.origin, self.destination, self.travel_date, "https://x"
+        )
+        self.assertEqual(segments[0].stops, ["Jundiaí - Rodoviária"])
+
+    def test_raw_without_stops_key_defaults_empty(self):
+        """HTML (sem chave ``stops``) segue com default vazio — contrato intacto."""
+        raw = [{"departure": "18:10", "arrival": "23:45", "price": 449.48, "company": "Total"}]
+        segments = ClickBusScraper._raw_to_segments(
+            raw, self.origin, self.destination, self.travel_date, "https://x"
+        )
+        self.assertEqual(segments[0].stops, [])
+
+
+class TestClickBusShapeFingerprint(unittest.TestCase):
+    """T1 (consumo): hash estável do shape da BFF v6 (mesmo payload -> mesmo
+    hash; chave de topo nova/ausente -> muda)."""
+
+    def test_same_payload_same_hash(self):
+        h1 = shape_fingerprint(SAMPLE_API_RESPONSE)
+        h2 = shape_fingerprint(json.loads(json.dumps(SAMPLE_API_RESPONSE)))
+        self.assertEqual(h1, h2)
+        self.assertRegex(h1, r"^[0-9a-f]{64}$")
+
+    def test_new_top_key_changes_hash(self):
+        base = shape_fingerprint(SAMPLE_API_RESPONSE)
+        mutated = copy.deepcopy(SAMPLE_API_RESPONSE)
+        mutated["meta"] = {"cursor": None}
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+    def test_missing_top_key_changes_hash(self):
+        base = shape_fingerprint(SAMPLE_API_RESPONSE)
+        mutated = copy.deepcopy(SAMPLE_API_RESPONSE)
+        mutated.pop("trips")
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+    def test_parts_shape_change_changes_hash(self):
+        base = shape_fingerprint(SAMPLE_API_RESPONSE)
+        mutated = copy.deepcopy(SAMPLE_API_RESPONSE)
+        mutated["trips"][0]["parts"][0]["seatInfo"] = {"available": 42}
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+
 class TestClickBusScraper(unittest.TestCase):
     def setUp(self):
         self.scraper = ClickBusScraper()
@@ -500,6 +618,31 @@ class TestClickBusOrchestration(unittest.TestCase):
         self.assertEqual(main.browser_calls, 1)
         self.assertEqual(retry.browser_calls, 1)
         self.assertFalse(retry.reports[-1]["zero_results"])
+
+    def test_bff_drift_recorded_on_unparseable_payload(self):
+        """(f) T1: BFF respondeu mas o parser zerou -> evento bff_drift
+        (shape_hash + missing_keys) no audit, e o fallback browser segue
+        entregando trechos (T2: o report do browser carrega path='browser')."""
+        import tempfile
+
+        import src.scrapers.stealth.audit as audit_mod
+        from src.scrapers.stealth.audit import RotationAudit
+
+        page = mock_stealth_page(html=SAMPLE_HTML, page_url=self.results_url)
+        session = FakeSession(page=page)
+        drift_payload = {"foo": 1}  # sem "trips" -> parser zera
+        stack, _mocks = _clickbus_stealth_patches(drift_payload, session)
+        with tempfile.TemporaryDirectory() as tmp:
+            aud = RotationAudit(path=f"{tmp}/ev.jsonl")
+            with patch.object(audit_mod, "audit", aud):
+                trips = self._search_sync(stack)
+            drift = [e for e in aud.tail(10) if e["event"] == "bff_drift"]
+        self.assertEqual(len(trips), 2)
+        self.assertEqual(len(drift), 1)
+        self.assertEqual(drift[0]["source"], "clickbus")
+        self.assertEqual(drift[0]["missing_keys"], ["trips"])
+        self.assertEqual(drift[0]["shape_hash"], shape_fingerprint(drift_payload))
+        self.assertEqual(session.reports[-1].get("path"), "browser")
 
 
 if __name__ == "__main__":

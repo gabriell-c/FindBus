@@ -14,6 +14,7 @@ from urllib.parse import quote_plus
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
+from src.scrapers.utils.fingerprint import shape_fingerprint as _fp_core
 from src.scrapers.utils.stealth import (
     fetch_clickbus_bff,
     human_delay_ms,
@@ -26,6 +27,7 @@ from src.scrapers.utils.stealth import (
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 from src.scrapers.stealth.block_detector import detect_challenge
 from src.scrapers.stealth.captcha import try_solve_challenge
+from src.scrapers.stealth.audit import record_bff_drift
 
 log = logging.getLogger(__name__)
 
@@ -60,8 +62,31 @@ def build_clickbus_url(origin: City, destination: City, travel_date: date) -> st
 
 # ── Parser de API (fallback) ───────────────────────────────────────
 
+def _part_destination_name(part: dict) -> str | None:
+    """Nome do lugar onde o part termina (parada intermediária em one-stop).
+
+    A BFF v6 traz ``parts[].destination`` (ninho ``station``/``city`` com
+    ``name``). Sem o dado no payload, devolve None — nunca inventa.
+    """
+    destination = part.get("destination")
+    if not isinstance(destination, dict):
+        return None
+    for key in ("station", "city"):
+        node = destination.get(key)
+        if isinstance(node, dict):
+            name = str(node.get("name") or node.get("label") or "").strip()
+            if name:
+                return name
+    name = str(destination.get("name") or destination.get("label") or "").strip()
+    return name or None
+
+
 def parse_clickbus_api(data: dict) -> list[dict]:
-    """Extrai trechos da resposta da API v6 do ClickBus."""
+    """Extrai trechos da resposta da API v6 do ClickBus.
+
+    T3 (aditivo): em trip com mais de 1 part (one-stop), a chegada de cada
+    part intermediária vira ``stops`` (paradas de baldeação).
+    """
     trips_json: list[dict] = data.get("trips", [])
     results: list[dict] = []
     seen: set[tuple] = set()
@@ -87,6 +112,12 @@ def parse_clickbus_api(data: dict) -> list[dict]:
         dep_hhmm = dep_time[:5]
         arr_hhmm = arr_time[:5]
 
+        # T3: paradas intermediárias (chegada de cada part, exceto a última,
+        # que é o destino final da viagem)
+        stops = [
+            name for name in (_part_destination_name(p) for p in parts[:-1]) if name
+        ]
+
         key = (company, dep_hhmm, arr_hhmm, trip_price, bus_type, trip_type)
         if key in seen:
             continue
@@ -99,6 +130,7 @@ def parse_clickbus_api(data: dict) -> list[dict]:
             "company": company.strip() if company else "ClickBus",
             "bus_type": bus_type,
             "trip_type": trip_type,
+            "stops": stops,
         })
 
     return results
@@ -221,9 +253,18 @@ class ClickBusScraper(BaseScraper):
                     log.info(f"ClickBus: {len(raw_trips_api)} trechos via BFF direta")
                     trips_api = self._raw_to_segments(raw_trips_api, origin, destination, travel_date, url)
                     if trips_api:
-                        session.report()
+                        session.report(path="bff")
                         return trips_api
-                    log.warning("ClickBus: BFF direta trouxe dados mas nenhum segmento válido")
+                    # T1 (sentinela de drift): a BFF respondeu mas o parser
+                    # zerou — grava o shape p/ o doctor/detector (atribuição
+                    # do zero_results à fonte, não ao IP) antes do fallback.
+                    log.warning("ClickBus: BFF direta trouxe dados mas nenhum segmento válido — bff_drift (T1)")
+                    record_bff_drift(
+                        source=self.source_name,
+                        exit_key=session.exit_key,
+                        shape_hash=shape_fingerprint(api_data),
+                        missing_keys=bff_missing_keys(api_data),
+                    )
                 else:
                     log.info("ClickBus: BFF direta indisponível (204/fingerprint), usando browser")
 
@@ -397,5 +438,37 @@ class ClickBusScraper(BaseScraper):
                 bus_company=item["company"] or "ClickBus",
                 source="clickbus",
                 booking_url=booking_url,
+                stops=item.get("stops") or [],
             ))
         return trips
+
+
+# ── Sentinel de drift BFF (T1) ────────────────────────────────────────────
+
+def _first_trip_sample(data: dict) -> dict | None:
+    """1 amostra de trip da BFF v6 (``trips[0]`` com os ``parts[]``)."""
+    for trip in (data or {}).get("trips") or []:
+        if isinstance(trip, dict):
+            return trip
+    return None
+
+
+def shape_fingerprint(payload: dict) -> str:
+    """Hash estável do shape da BFF v6 do ClickBus (sentinela T1).
+
+    Mesmo payload -> mesmo hash; chave de topo nova/ausente -> hash muda.
+    """
+    return _fp_core(payload, _first_trip_sample(payload))
+
+
+# T1: chaves de topo que a BFF v6 deve trazer. A BFF respondeu mas o parser
+# zerou e alguma delas está ausente => entra em missing_keys do bff_drift
+# (o shape_hash captura a mudança interna das viagens).
+_EXPECTED_TOP_KEYS: tuple[str, ...] = ("trips",)
+
+
+def bff_missing_keys(payload: dict) -> list[str]:
+    """T1: chaves de topo esperadas ausentes no payload da BFF v6."""
+    if not isinstance(payload, dict):
+        return list(_EXPECTED_TOP_KEYS)
+    return [k for k in _EXPECTED_TOP_KEYS if k not in payload]

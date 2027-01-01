@@ -10,11 +10,17 @@ from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
-from src.scrapers.flixbus_bff import fetch_flixbus_bff, parse_flixbus_bff
+from src.scrapers.flixbus_bff import (
+    bff_missing_keys,
+    fetch_flixbus_bff,
+    parse_flixbus_bff,
+    shape_fingerprint,
+)
 from src.scrapers.utils.stealth import human_delay_ms, simulate_human_activity
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 from src.scrapers.stealth.block_detector import detect_challenge
 from src.scrapers.stealth.captcha import try_solve_challenge
+from src.scrapers.stealth.audit import record_bff_drift
 from src.scrapers.stealth.identity import stealth_init_script
 from src.config import settings
 
@@ -119,7 +125,10 @@ class FlixBusScraper(BaseScraper):
         session = orchestrator.begin_search(self.source_name)
         try:
             # 1) Tentativa barata: BFF direta (API que o front do FlixBus BR chama)
+            # T10: repasse do número de passageiros (products={"adult": N};
+            # default 1 = comportamento antigo exato).
             bff_data = fetch_flixbus_bff(origin, destination, travel_date,
+                                         passengers=self.passengers,
                                          proxies=session.proxies)
             if bff_data:
                 bff_trips = parse_flixbus_bff(bff_data, origin, destination, travel_date)
@@ -127,9 +136,17 @@ class FlixBusScraper(BaseScraper):
                     for segment in bff_trips:
                         segment.booking_url = url
                     log.info(f"FlixBus: {len(bff_trips)} trechos via BFF direta (sem browser)")
-                    session.report()
+                    session.report(path="bff")
                     return bff_trips
-                log.warning("FlixBus: BFF trouxe dados mas nenhum segmento válido — usando browser")
+                # T1 (sentinela de drift): a BFF respondeu mas o parser
+                # zerou — grava o shape antes do fallback p/ browser.
+                log.warning("FlixBus: BFF trouxe dados mas nenhum segmento válido — bff_drift (T1), usando browser")
+                record_bff_drift(
+                    source=self.source_name,
+                    exit_key=session.exit_key,
+                    shape_hash=shape_fingerprint(bff_data),
+                    missing_keys=bff_missing_keys(bff_data),
+                )
             else:
                 log.info("FlixBus: BFF indisponível — usando browser")
 

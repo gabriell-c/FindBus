@@ -12,6 +12,7 @@ DataDome) e extrai o payload. Cobre o fluxo completo com a fixture real
 - orquestração em ``BlaBlaCarScraper._search_sync``: BFF ok -> sem browser;
   BFF falhou -> Camoufox (caminho atual intacto).
 """
+import copy
 import json
 import unittest
 from datetime import date, datetime
@@ -25,6 +26,7 @@ from src.scrapers.blablacar_bff import (
     parse_blablacar_bff,
     _extract_blablacar_bff,
     _parse_tokenized_price,
+    shape_fingerprint,
 )
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
 from tests.camoufox_mocks import FakeSession, mock_camoufox
@@ -197,6 +199,76 @@ class TestParseBlablacarBff(unittest.TestCase):
         self.assertEqual(parse_blablacar_bff({}, self.origin, self.destination, self.travel_date), [])
 
 
+class TestBlablacarAdditiveFields(unittest.TestCase):
+    """T3: amenities/terminal/original_price_brl já pagos pela BFF (fixture real)."""
+
+    def setUp(self):
+        self.origin = ORIGIN
+        self.destination = DESTINATION
+        self.travel_date = TRAVEL_DATE
+
+    def test_amenities_labels_from_travel_details(self):
+        trips = parse_blablacar_bff(_FIXTURE, self.origin, self.destination, self.travel_date)
+        self.assertTrue(all("E-ticket" in t.amenities for t in trips))
+        with_usb = [t for t in trips if "Tomadas USB" in t.amenities]
+        self.assertTrue(with_usb)
+        # código SEM label não vira string vazia
+        self.assertTrue(all(a for a in trips[0].amenities))
+
+    def test_terminal_is_departure_secondary_location(self):
+        trips = parse_blablacar_bff(_FIXTURE, self.origin, self.destination, self.travel_date)
+        by_dep = {t.departure.strftime("%H:%M"): t for t in trips}
+        self.assertEqual(by_dep["21:00"].terminal, "Barra Funda")
+        self.assertEqual(by_dep["10:00"].terminal, "Rodoviária do Tietê")
+
+    def test_original_price_brl_with_discount(self):
+        trips = parse_blablacar_bff(_FIXTURE, self.origin, self.destination, self.travel_date)
+        # 00:05 tem DOIS trechos (179.91 e 199.9) — casa por preço + hora
+        seg = next(t for t in trips
+                   if t.price_brl == 179.91 and t.departure.strftime("%H:%M") == "00:05")
+        self.assertEqual(seg.original_price_brl, 283.95)  # -37% (tokenizedOriginalPrice)
+        for t in trips:
+            if t.original_price_brl is not None:
+                self.assertGreater(t.original_price_brl, t.price_brl)
+
+    def test_original_price_none_without_discount(self):
+        trips = parse_blablacar_bff(_FIXTURE, self.origin, self.destination, self.travel_date)
+        by_dep = {t.departure.strftime("%H:%M"): t for t in trips}
+        self.assertIsNone(by_dep["21:00"].original_price_brl)  # sem price.discount na fixture
+
+
+class TestBlablacarShapeFingerprint(unittest.TestCase):
+    """T1 (consumo): hash estável do shape do v9 — stable, chaves de topo
+    novas/ausentes quebram o hash."""
+
+    def test_same_payload_same_hash(self):
+        h1 = shape_fingerprint(_FIXTURE)
+        h2 = shape_fingerprint(copy.deepcopy(_FIXTURE))
+        self.assertEqual(h1, h2)
+        self.assertRegex(h1, r"^[0-9a-f]{64}$")
+
+    def test_new_top_key_changes_hash(self):
+        base = shape_fingerprint(_FIXTURE)
+        mutated = copy.deepcopy(_FIXTURE)
+        mutated["experiments"] = {}
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+    def test_missing_top_key_changes_hash(self):
+        base = shape_fingerprint(_FIXTURE)
+        mutated = copy.deepcopy(_FIXTURE)
+        del mutated["searchFlowUUID"]
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+    def test_trip_shape_change_changes_hash(self):
+        base = shape_fingerprint(_FIXTURE)
+        mutated = copy.deepcopy(_FIXTURE)
+        for item in mutated["resultsContent"]["searchItems"]:
+            if item.get("type") == "HIGHLIGHTED_TRIPS":
+                item["trips"][0]["detailedTrip"]["travelDetails"]["newField"] = 1
+                break
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+
 class TestFetchBlablacarBff(unittest.TestCase):
     """fetch_blablacar_bff: HTTP mockado (curl_cffi)."""
 
@@ -325,6 +397,38 @@ class TestBlaBlaCarBffOrchestration(unittest.TestCase):
             trips = self.scraper._search_sync(self.origin, self.destination, self.travel_date)
         self.assertEqual(len(trips), 1)
         self.assertEqual(trips[0].source, "blablacar")
+
+    def test_bff_drift_recorded_on_unparseable_payload(self):
+        """T1: BFF SSR respondeu mas o parse deu zero -> evento bff_drift no
+        audit (shape_hash + missing_keys); o browser assume e reporta
+        path='browser' (T2)."""
+        import tempfile
+
+        import src.scrapers.stealth.audit as audit_mod
+        from src.scrapers.stealth.audit import RotationAudit
+
+        session = FakeSession()
+        fox, _browser, _context, _page = mock_camoufox(page_html=self._results_html())
+        drift_payload = {"foo": 1}  # sem "resultsContent" -> parser zera
+        with tempfile.TemporaryDirectory() as tmp:
+            aud = RotationAudit(path=f"{tmp}/ev.jsonl")
+            with patch.object(_stealth_orch, "begin_search", return_value=session), \
+                 patch.object(_stealth_orch, "retry_direct", return_value=None), \
+                 patch("src.scrapers.blablacar.fetch_blablacar_bff", return_value=drift_payload), \
+                 patch("src.scrapers.blablacar.parse_blablacar_bff", return_value=[]), \
+                 patch("src.scrapers.blablacar.Camoufox", return_value=fox), \
+                 patch("src.scrapers.blablacar.detect_challenge", return_value=False), \
+                 patch("src.scrapers.blablacar.try_solve_challenge", return_value=False), \
+                 patch("src.scrapers.blablacar.human_delay_ms", return_value=0), \
+                 patch.object(audit_mod, "audit", aud):
+                trips = self.scraper._search_sync(self.origin, self.destination, self.travel_date)
+            drift = [e for e in aud.tail(10) if e["event"] == "bff_drift"]
+        self.assertEqual(len(trips), 1)
+        self.assertEqual(len(drift), 1)
+        self.assertEqual(drift[0]["source"], "blablacar")
+        self.assertEqual(drift[0]["missing_keys"], ["resultsContent"])
+        self.assertEqual(drift[0]["shape_hash"], shape_fingerprint(drift_payload))
+        self.assertEqual(session.reports[-1].get("path"), "browser")
 
 
 if __name__ == "__main__":

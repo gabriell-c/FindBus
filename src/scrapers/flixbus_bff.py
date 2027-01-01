@@ -31,6 +31,7 @@ import unicodedata
 from datetime import date, datetime, timedelta, timezone
 
 from src.core.models import City, TripSegment
+from src.scrapers.utils.fingerprint import shape_fingerprint as _fp_core
 
 log = logging.getLogger(__name__)
 
@@ -206,9 +207,22 @@ def parse_flixbus_bff(
     uid -> resultado) com ``departure``/``arrival`` ISO c/ fuso, ``price``
     (com e sem taxa da plataforma) e ``legs[]`` (operator_id -> ``operators``).
     Dedupe por (empresa, saída, chegada, preço).
+
+    T4 (guard de travel_date): a BFF já bucketiza por dia em ``trips[]``,
+    então um resultado cuja PARTIDA cai em dia diferente do ``travel_date``
+    pedido é "dia vazado" (além do range pedido) e é pulado. A exceção de
+    rota noturna NÃO abre janela de partida: ônibus noturno parte no
+    ``travel_date`` (o +1 dia se aplica só à CHEGADA), então o guard é só
+    em ``dep.date()`` — documentado pelo shape real (amostra
+    ``data/debug_flixbus_v4_sample.json``: dia único, chegadas +1 preservadas).
+
+    T3 (aditivo): ``terminal`` sai de ``stations[departure.station_id].name``;
+    ``original_price_brl`` de ``price.original`` SÓ quando ele é > do preço
+    usado (desconto real — ``original == total`` não é "preço antes").
     """
     operators: dict = data.get("operators") or {}
     brands: dict = data.get("brands") or {}
+    stations: dict = data.get("stations") or {}
     fee_in_price = bool(data.get("platform_fee_in_price_required"))
 
     trips: list[TripSegment] = []
@@ -220,6 +234,9 @@ def parse_flixbus_bff(
             dep = _parse_bff_datetime((result.get("departure") or {}).get("date"))
             arr = _parse_bff_datetime((result.get("arrival") or {}).get("date"))
             if not dep or not arr:
+                continue
+            # T4: guarda do dia pedido — saída em dia afora é vazamento
+            if dep.date() != travel_date:
                 continue
 
             price_obj = result.get("price") or {}
@@ -241,6 +258,18 @@ def parse_flixbus_bff(
                 brand = brands.get(leg.get("brand_id")) or brands.get(leg.get("sub_brand_id")) or {}
                 company = (brand.get("label") or "FlixBus").strip()
 
+            # T3: terminal de partida (station_id -> stations.name) e preço
+            # original (apenas com desconto real)
+            dep_station = (result.get("departure") or {}).get("station_id")
+            station = stations.get(dep_station) or {}
+            terminal = str(station.get("name") or "").strip() or None
+            original_raw = price_obj.get("original")
+            original_price_brl = (
+                round(float(original_raw), 2)
+                if isinstance(original_raw, (int, float)) and original_raw > float(price_brl)
+                else None
+            )
+
             key = (company, dep.strftime("%Y-%m-%d %H:%M"), arr.strftime("%Y-%m-%d %H:%M"), round(float(price_brl), 2))
             if key in seen:
                 continue
@@ -254,5 +283,38 @@ def parse_flixbus_bff(
                 price_brl=round(float(price_brl), 2),
                 bus_company=company,
                 source="flixbus",
+                terminal=terminal,
+                original_price_brl=original_price_brl,
             ))
     return trips
+
+
+def _first_result_sample(data: dict) -> dict | None:
+    """1 amostra de resultado do shape (1º dia, 1º uid de ``results``)."""
+    for day in (data or {}).get("trips") or []:
+        results = (day or {}).get("results") or {}
+        for value in results.values():
+            if isinstance(value, dict):
+                return value
+    return None
+
+
+def shape_fingerprint(payload: dict) -> str:
+    """Hash estável do shape do v4/search (sentinela de drift T1).
+
+    Mesmo payload -> mesmo hash; chave de topo nova/ausente -> hash muda.
+    """
+    return _fp_core(payload, _first_result_sample(payload))
+
+
+# T1: chaves de topo que o v4/search deve trazer. A BFF respondeu mas o
+# parser zerou e a chave está ausente => entra em missing_keys do
+# bff_drift (o shape_hash captura a mudança interna dos resultados).
+_EXPECTED_TOP_KEYS: tuple[str, ...] = ("trips",)
+
+
+def bff_missing_keys(payload: dict) -> list[str]:
+    """T1: chaves de topo esperadas ausentes no payload do v4/search."""
+    if not isinstance(payload, dict):
+        return list(_EXPECTED_TOP_KEYS)
+    return [k for k in _EXPECTED_TOP_KEYS if k not in payload]

@@ -10,8 +10,9 @@ Cobre o fluxo completo com o payload amostra capturado em descoberta
 - orquestração em ``FlixBusScraper._search_sync``: BFF ok -> sem browser;
   BFF falhou -> Camoufox (caminho atual intacto).
 """
+import copy
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
 
 from src.core.models import City
@@ -20,6 +21,7 @@ from src.scrapers.flixbus_bff import (
     fetch_flixbus_bff,
     parse_flixbus_bff,
     resolve_flixbus_city_id,
+    shape_fingerprint,
 )
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
 from tests.camoufox_mocks import FakeSession, mock_camoufox
@@ -163,6 +165,141 @@ class TestParseFlixBusBff(unittest.TestCase):
         trips = parse_flixbus_bff(sample, self.origin, self.destination, self.travel_date)
         self.assertEqual(len(trips), 2)
         self.assertEqual({t.bus_company for t in trips}, {"FlixBus"})
+
+
+class TestFlixBusTravelDateGuard(unittest.TestCase):
+    """T4: dia afora do travel_date não vaza p/ os trechos (guard hermetic).
+
+    A BFF bucketiza por dia em ``trips[]`` — a exceção de rota noturna NÃO
+    abre janela de partida (o BFF já entrega por dia): ônibus noturno parte
+    no travel_date, o +1 dia vale só p/ a CHEGADA (amostra: 19:40 08/01 ->
+    03:25 09/01, preservada).
+    """
+
+    def setUp(self):
+        self.origin = make_city("São Paulo", "SP", "sao-paulo-sp")
+        self.destination = make_city("Rio de Janeiro", "RJ", "rio-de-janeiro-rj")
+        self.travel_date = date(2027, 1, 8)
+
+    def test_extraneous_day_leak_is_skipped(self):
+        data = copy.deepcopy(FLIXBUS_BFF_SAMPLE)
+        data["trips"].append({
+            "date": "2027-01-09T00:00:00-03:00",
+            "departure_city_id": _FLIXBR_UUID,
+            "arrival_city_id": _RIO_UUID,
+            "results": {
+                "direct:r2:e1:a1": {
+                    "uid": "direct:r2:e1:a1",
+                    "status": "available",
+                    "departure": {"date": "2027-01-09T19:40:00-03:00",
+                                   "city_id": _FLIXBR_UUID, "station_id": "e1"},
+                    "arrival": {"date": "2027-01-09T22:25:00-03:00",
+                                 "city_id": _RIO_UUID, "station_id": "a1"},
+                    "price": {"total": 77.0, "original": 77.0,
+                              "total_with_platform_fee": 88.0},
+                    "legs": [{"operator_id": "flixbr", "brand_id": None,
+                              "sub_brand_id": None}],
+                },
+            },
+        })
+        trips = parse_flixbus_bff(data, self.origin, self.destination, self.travel_date)
+        self.assertEqual(len(trips), 2, "dia vazado (09/01) deve ser pulado")
+        for t in trips:
+            self.assertEqual(t.departure.date(), self.travel_date)
+
+    def test_same_payload_valid_for_its_own_day(self):
+        """O trecho do dia afora é legítimo quando ELE é o travel_date."""
+        data = copy.deepcopy(FLIXBUS_BFF_SAMPLE)
+        data["trips"].append({
+            "date": "2027-01-09T00:00:00-03:00",
+            "results": {
+                "direct:r2:e1:a1": {
+                    "uid": "direct:r2:e1:a1",
+                    "status": "available",
+                    "departure": {"date": "2027-01-09T19:40:00-03:00", "station_id": "e1"},
+                    "arrival": {"date": "2027-01-09T22:25:00-03:00", "station_id": "a1"},
+                    "price": {"total": 77.0, "total_with_platform_fee": 88.0},
+                    "legs": [{"operator_id": "flixbr"}],
+                },
+            },
+        })
+        trips = parse_flixbus_bff(data, self.origin, self.destination, date(2027, 1, 9))
+        self.assertEqual(len(trips), 1)
+        self.assertEqual(trips[0].price_brl, 88.0)
+
+    def test_overnight_arrival_next_day_kept(self):
+        """Partida no travel_date + chegada no +1 (noturno) NÃO é vazamento."""
+        trips = parse_flixbus_bff(FLIXBUS_BFF_SAMPLE, self.origin, self.destination, self.travel_date)
+        overnight = next(t for t in trips if t.price_brl == 123.98)
+        self.assertEqual(overnight.departure.date(), self.travel_date)
+        self.assertEqual(overnight.arrival.date(), self.travel_date + timedelta(days=1))
+
+
+class TestFlixBusAdditiveFields(unittest.TestCase):
+    """T3: terminal (stations) e original_price_brl (price.original c/ desconto real)."""
+
+    def setUp(self):
+        self.origin = make_city("São Paulo", "SP", "sao-paulo-sp")
+        self.destination = make_city("Rio de Janeiro", "RJ", "rio-de-janeiro-rj")
+        self.travel_date = date(2027, 1, 8)
+
+    def test_terminal_from_station_map(self):
+        data = copy.deepcopy(FLIXBUS_BFF_SAMPLE)
+        data["stations"] = {
+            "e1": {"id": "e1", "name": "Rodoviária de São Paulo - Tietê"},
+            "a1": {"id": "a1", "name": "Rio de Janeiro - Novo Rio"},
+        }
+        trips = parse_flixbus_bff(data, self.origin, self.destination, self.travel_date)
+        self.assertEqual(len(trips), 2)
+        for t in trips:
+            self.assertEqual(t.terminal, "Rodoviária de São Paulo - Tietê")
+
+    def test_terminal_none_without_stations(self):
+        """Sem o mapa ``stations`` no payload, não inventa terminal."""
+        trips = parse_flixbus_bff(FLIXBUS_BFF_SAMPLE, self.origin, self.destination, self.travel_date)
+        self.assertTrue(all(t.terminal is None for t in trips))
+
+    def test_original_price_only_with_real_discount(self):
+        data = copy.deepcopy(FLIXBUS_BFF_SAMPLE)
+        data["stations"] = {}
+        sample = data["trips"][0]["results"]
+        sample["direct:r1:e1:a2"]["price"]["original"] = 129.9  # > total c/ taxa (110.89)
+        trips = parse_flixbus_bff(data, self.origin, self.destination, self.travel_date)
+        with_disc = next(t for t in trips if t.price_brl == 110.89)
+        self.assertEqual(with_disc.original_price_brl, 129.9)
+        # original == total (sem desconto) -> None, não é "preço antes"
+        no_disc = next(t for t in trips if t.price_brl == 123.98)
+        self.assertIsNone(no_disc.original_price_brl)
+
+
+class TestFlixBusShapeFingerprint(unittest.TestCase):
+    """T1 (consumo): hash estável do shape — mesmo payload -> mesmo hash;
+    chave de topo nova/ausente ou shape de resultado novo -> hash muda."""
+
+    def test_same_payload_same_hash(self):
+        h1 = shape_fingerprint(FLIXBUS_BFF_SAMPLE)
+        h2 = shape_fingerprint(copy.deepcopy(FLIXBUS_BFF_SAMPLE))
+        self.assertEqual(h1, h2)
+        self.assertRegex(h1, r"^[0-9a-f]{64}$")
+
+    def test_new_top_key_changes_hash(self):
+        base = shape_fingerprint(FLIXBUS_BFF_SAMPLE)
+        mutated = copy.deepcopy(FLIXBUS_BFF_SAMPLE)
+        mutated["beta_flags"] = {"x": 1}
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+    def test_missing_top_key_changes_hash(self):
+        base = shape_fingerprint(FLIXBUS_BFF_SAMPLE)
+        mutated = copy.deepcopy(FLIXBUS_BFF_SAMPLE)
+        del mutated["operators"]
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+    def test_trip_shape_change_changes_hash(self):
+        base = shape_fingerprint(FLIXBUS_BFF_SAMPLE)
+        mutated = copy.deepcopy(FLIXBUS_BFF_SAMPLE)
+        first_result = next(iter(mutated["trips"][0]["results"].values()))
+        first_result["departure"]["station_label"] = "nova-chave-do-resultado"
+        self.assertNotEqual(shape_fingerprint(mutated), base)
 
 
 class TestResolveFlixBusCityId(unittest.TestCase):
@@ -311,12 +448,44 @@ class TestFlixBusBffOrchestration(unittest.TestCase):
         self.assertEqual(len(trips), 1)
         self.assertEqual(trips[0].source, "flixbus")
 
+    def test_bff_drift_recorded_on_unparseable_payload(self):
+        """T1: BFF respondeu mas o parse deu zero -> evento bff_drift
+        (shape_hash + missing_keys) no audit; o browser assume (padrão
+        ClickBus) e o report dele carrega path='browser' (T2)."""
+        import tempfile
+
+        import src.scrapers.stealth.audit as audit_mod
+        from src.scrapers.stealth.audit import RotationAudit
+
+        session = FakeSession()
+        fox, _browser, _context, _page = mock_camoufox(page_html=self._results_html())
+        drift_payload = {"foo": 1}  # sem "trips" -> parser zera
+        with tempfile.TemporaryDirectory() as tmp:
+            aud = RotationAudit(path=f"{tmp}/ev.jsonl")
+            with patch.object(_stealth_orch, "begin_search", return_value=session), \
+                 patch.object(_stealth_orch, "retry_direct", return_value=None), \
+                 patch("src.scrapers.flixbus.fetch_flixbus_bff", return_value=drift_payload), \
+                 patch("src.scrapers.flixbus.Camoufox", return_value=fox), \
+                 patch("src.scrapers.flixbus.simulate_human_activity"), \
+                 patch("src.scrapers.flixbus.human_delay_ms", return_value=0), \
+                 patch("src.scrapers.flixbus.detect_challenge", return_value=False), \
+                 patch("src.scrapers.flixbus.try_solve_challenge", return_value=False), \
+                 patch.object(audit_mod, "audit", aud):
+                trips = self.scraper._search_sync(self.origin, self.destination, self.travel_date)
+            drift = [e for e in aud.tail(10) if e["event"] == "bff_drift"]
+        self.assertEqual(len(trips), 1)
+        self.assertEqual(len(drift), 1)
+        self.assertEqual(drift[0]["source"], "flixbus")
+        self.assertEqual(drift[0]["missing_keys"], ["trips"])
+        self.assertEqual(drift[0]["shape_hash"], shape_fingerprint(drift_payload))
+        self.assertEqual(session.reports[-1].get("path"), "browser")
+
     def test_bff_gets_session_proxies(self):
         """A saída do par (proxy) é repassada à BFF — mesma coerência do ClickBus."""
         session = FakeSession()
         captured: dict = {}
 
-        def _fake_fetch(origin, destination, travel_date, proxies=None):
+        def _fake_fetch(origin, destination, travel_date, passengers=1, proxies=None):
             captured["proxies"] = proxies
             return FLIXBUS_BFF_SAMPLE
 

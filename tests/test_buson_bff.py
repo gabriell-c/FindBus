@@ -11,6 +11,7 @@ Cobre o fluxo completo com a amostra real capturada na descoberta offline
 - orquestração em ``BusonScraper._search_sync``: BFF ok -> sem browser;
   BFF falhou -> Camoufox (caminho atual intacto).
 """
+import copy
 import json
 import unittest
 from datetime import date
@@ -22,6 +23,7 @@ from src.scrapers.buson_bff import (
     fetch_buson_bff,
     parse_buson_bff,
     resolve_buson_city_id,
+    shape_fingerprint,
 )
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
 from tests.camoufox_mocks import FakeSession, mock_camoufox
@@ -97,7 +99,25 @@ BUSON_NAPI_SAMPLE = {
             ],
         },
     ],
-    "related": {"segments": {}, "operators": []},
+    "related": {
+        # segmento real (shape do poll napi v3, ver data/debug_buson_search_v3_poll.json);
+        # ``stops`` com 1 entrada p/ provar a extração (a amostra real vinha vazia)
+        "segments": {
+            "3274313": {
+                "id": "3274313",
+                "xid": "AGUIA BRANCA:SEMI-LEITO:2027-01-08T00:40:00:2027-01-08T07:45:00",
+                "ticket_types": ["eticket"],
+                "class": {"xid": "SEMI-LEITO", "name": "Semi-Leito"},
+                "vehicle": {
+                    "type": "bus",
+                    "available_seats": 20,
+                    "amenities": ["ac", "power_outlets", "toilet", "wifi"],
+                },
+                "stops": [{"name": "Sorocaba - Rodoviária"}],
+            }
+        },
+        "operators": [],
+    },
     "metadata": {"complete": True, "interval": 2000, "links": {"poll": None}},
 }
 
@@ -243,6 +263,64 @@ class TestParseBusonBff(unittest.TestCase):
             ]
         }
         self.assertEqual(parse_buson_bff(sample, self.origin, self.destination, self.travel_date), [])
+
+
+class TestBusonAdditiveFields(unittest.TestCase):
+    """T3: amenities/stops do ``related.segments`` (xid -> segmento)."""
+
+    def setUp(self):
+        self.origin = make_city("São Paulo", "SP")
+        self.destination = make_city("Rio de Janeiro", "RJ")
+        self.travel_date = date(2027, 1, 8)
+
+    def test_amenities_and_stops_from_related_segment(self):
+        trips = parse_buson_bff(BUSON_NAPI_SAMPLE, self.origin, self.destination, self.travel_date)
+        aguia = next(t for t in trips if t.bus_company == "AGUIA BRANCA")
+        # códigos da BusBud (tradução p/ UI é camada de renderização)
+        self.assertEqual(aguia.amenities, ["ac", "power_outlets", "toilet", "wifi"])
+        self.assertEqual(aguia.stops, ["Sorocaba - Rodoviária"])
+
+    def test_xid_without_related_segment_stays_empty(self):
+        """ExpressoPenha (xid sem segmento no related) não herda amenities."""
+        trips = parse_buson_bff(BUSON_NAPI_SAMPLE, self.origin, self.destination, self.travel_date)
+        penha = next(t for t in trips if t.bus_company == "ExpressoPenha")
+        self.assertEqual(penha.amenities, [])
+        self.assertEqual(penha.stops, [])
+
+    def test_legacy_v2_shape_has_defaults(self):
+        """Shape legado v2 (fluxo browser) não tem ``related`` -> defaults vazios."""
+        trips = parse_buson_bff(LEGACY_NAPI_V2, self.origin, self.destination, self.travel_date)
+        self.assertEqual(len(trips), 1)
+        self.assertEqual(trips[0].amenities, [])
+        self.assertEqual(trips[0].stops, [])
+
+
+class TestBusonShapeFingerprint(unittest.TestCase):
+    """T1 (consumo): hash estável do shape do poll napi."""
+
+    def test_same_payload_same_hash(self):
+        h1 = shape_fingerprint(BUSON_NAPI_SAMPLE)
+        h2 = shape_fingerprint(copy.deepcopy(BUSON_NAPI_SAMPLE))
+        self.assertEqual(h1, h2)
+        self.assertRegex(h1, r"^[0-9a-f]{64}$")
+
+    def test_new_top_key_changes_hash(self):
+        base = shape_fingerprint(BUSON_NAPI_SAMPLE)
+        mutated = copy.deepcopy(BUSON_NAPI_SAMPLE)
+        mutated["cursor"] = None
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+    def test_missing_top_key_changes_hash(self):
+        base = shape_fingerprint(BUSON_NAPI_SAMPLE)
+        mutated = copy.deepcopy(BUSON_NAPI_SAMPLE)
+        del mutated["id"]
+        self.assertNotEqual(shape_fingerprint(mutated), base)
+
+    def test_trip_shape_change_changes_hash(self):
+        base = shape_fingerprint(BUSON_NAPI_SAMPLE)
+        mutated = copy.deepcopy(BUSON_NAPI_SAMPLE)
+        mutated["trips"][0]["prices"][0]["new_pricing"] = {"x": 1}
+        self.assertNotEqual(shape_fingerprint(mutated), base)
 
 
 class TestResolveBusonCityId(unittest.TestCase):
@@ -451,7 +529,7 @@ class TestBusonBffOrchestration(unittest.TestCase):
         session = FakeSession()
         captured: dict = {}
 
-        def _fake_fetch(origin, destination, travel_date, proxies=None):
+        def _fake_fetch(origin, destination, travel_date, passengers=1, proxies=None):
             captured["proxies"] = proxies
             return BUSON_NAPI_SAMPLE
 
@@ -461,6 +539,38 @@ class TestBusonBffOrchestration(unittest.TestCase):
              patch("src.scrapers.buson.Camoufox"):
             self.scraper._search_sync(self.origin, self.destination, self.travel_date)
         self.assertEqual(captured["proxies"], session.proxies)
+
+    def test_bff_drift_recorded_on_unparseable_payload(self):
+        """T1: o napi respondeu mas o parse deu zero -> evento bff_drift no
+        audit (shape_hash + missing_keys); o browser assume e reporta
+        path='browser' (T2)."""
+        import tempfile
+
+        import src.scrapers.stealth.audit as audit_mod
+        from src.scrapers.stealth.audit import RotationAudit
+
+        session = FakeSession()
+        fox, browser, context, page = mock_camoufox()
+        self._trigger_napi_response(page, LEGACY_NAPI_V2)
+        drift_payload = {"foo": 1}  # sem "trips" -> parser zera
+        with tempfile.TemporaryDirectory() as tmp:
+            aud = RotationAudit(path=f"{tmp}/ev.jsonl")
+            with patch.object(_stealth_orch, "begin_search", return_value=session), \
+                 patch.object(_stealth_orch, "retry_direct", return_value=None), \
+                 patch("src.scrapers.buson.fetch_buson_bff", return_value=drift_payload), \
+                 patch("src.scrapers.buson.Camoufox", return_value=fox), \
+                 patch("src.scrapers.buson.human_delay_ms", return_value=0), \
+                 patch("src.scrapers.buson.detect_challenge", return_value=False), \
+                 patch("src.scrapers.buson.try_solve_challenge", return_value=False), \
+                 patch.object(audit_mod, "audit", aud):
+                trips = self.scraper._search_sync(self.origin, self.destination, self.travel_date)
+            drift = [e for e in aud.tail(10) if e["event"] == "bff_drift"]
+        self.assertEqual(len(trips), 1)
+        self.assertEqual(len(drift), 1)
+        self.assertEqual(drift[0]["source"], "buson")
+        self.assertEqual(drift[0]["missing_keys"], ["trips"])
+        self.assertEqual(drift[0]["shape_hash"], shape_fingerprint(drift_payload))
+        self.assertEqual(session.reports[-1].get("path"), "browser")
 
 
 if __name__ == "__main__":

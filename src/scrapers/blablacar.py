@@ -12,12 +12,18 @@ from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
-from src.scrapers.blablacar_bff import fetch_blablacar_bff, parse_blablacar_bff
+from src.scrapers.blablacar_bff import (
+    bff_missing_keys,
+    fetch_blablacar_bff,
+    parse_blablacar_bff,
+    shape_fingerprint,
+)
 from src.scrapers.utils.stealth import human_delay_ms
 from src.scrapers.stealth.block_detector import detect_challenge
 from src.scrapers.stealth.captcha import try_solve_challenge
 from src.scrapers.stealth.identity import stealth_init_script
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
+from src.scrapers.stealth.audit import record_bff_drift
 from src.config import settings
 
 log = logging.getLogger(__name__)
@@ -226,9 +232,17 @@ class BlaBlaCarScraper(BaseScraper):
                 )
                 if bff_trips:
                     log.info(f"BlaBlaCar: {len(bff_trips)} trechos via BFF direta")
-                    session.report()
+                    session.report(path="bff")
                     return bff_trips
-                log.warning("BlaBlaCar: BFF trouxe dados mas nenhum segmento válido")
+                # T1 (sentinela de drift): a BFF SSR respondeu mas o parser
+                # zerou — grava o shape antes do fallback p/ browser.
+                log.warning("BlaBlaCar: BFF trouxe dados mas nenhum segmento válido — bff_drift (T1)")
+                record_bff_drift(
+                    source=self.source_name,
+                    exit_key=session.exit_key,
+                    shape_hash=shape_fingerprint(bff_data),
+                    missing_keys=bff_missing_keys(bff_data),
+                )
             else:
                 log.info("BlaBlaCar: BFF indisponível, usando browser")
 

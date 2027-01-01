@@ -29,6 +29,7 @@ from urllib.parse import quote
 from curl_cffi import requests
 
 from src.core.models import City, TripSegment
+from src.scrapers.utils.fingerprint import shape_fingerprint as _fp_core
 
 log = logging.getLogger(__name__)
 
@@ -319,6 +320,22 @@ def parse_blablacar_bff(
         trip_booking_url = _build_booking_url(
             trip, search_uuid, search_flow_uuid, 1, booking_url
         )
+        # T3 (aditivo): dados já pagos pela BFF — amenities/terminal em
+        # travelDetails, preço original (antes do desconto) em
+        # price.discount.tokenizedOriginalPrice; ausente -> None/[] (não inventa).
+        travel_details = details.get("travelDetails", {})
+        amenities = [
+            str(a.get("label") or a.get("id"))
+            for a in (travel_details.get("amenities") or [])
+            if isinstance(a, dict) and (a.get("label") or a.get("id"))
+        ]
+        terminal = (
+            str((itinerary.get("departure") or {}).get("secondaryLocation") or "").strip()
+            or None
+        )
+        original_price = _parse_tokenized_price(
+            {"tokenizedPrice": ((trip.get("price") or {}).get("discount") or {}).get("tokenizedOriginalPrice")}
+        )
 
         key = (company, departure, arrival, round(price, 2), bus_type)
         if key in seen:
@@ -334,6 +351,9 @@ def parse_blablacar_bff(
             source="blablacar",
             bus_type=bus_type,
             booking_url=trip_booking_url,
+            amenities=amenities,
+            terminal=terminal,
+            original_price_brl=round(original_price, 2) if original_price is not None else None,
         ))
 
     for item in items:
@@ -345,3 +365,37 @@ def parse_blablacar_bff(
             _process(item)
 
     return trips
+
+
+def _first_trip_sample(payload: dict) -> dict | None:
+    """1 amostra de viagem do shape (1ª HIGHLIGHTED com trip ou 1º TRIP)."""
+    items = ((payload or {}).get("resultsContent") or {}).get("searchItems") or []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "HIGHLIGHTED_TRIPS" and (item.get("trips") or []):
+            return item["trips"][0]
+        if item.get("type") == "TRIP":
+            return item
+    return None
+
+
+def shape_fingerprint(payload: dict) -> str:
+    """Hash estável do shape do payload /trip/search/v9 (sentinela de drift T1).
+
+    Mesmo payload -> mesmo hash; chave de topo nova/ausente -> hash muda.
+    """
+    return _fp_core(payload, _first_trip_sample(payload))
+
+
+# T1: chave de topo que o payload /trip/search/v9 deve trazer. A BFF
+# respondeu mas o parser zerou e ela está ausente => entra em missing_keys
+# do bff_drift (o shape_hash captura a mudança interna dos items).
+_EXPECTED_TOP_KEYS: tuple[str, ...] = ("resultsContent",)
+
+
+def bff_missing_keys(payload: dict) -> list[str]:
+    """T1: chaves de topo esperadas ausentes no payload do /trip/search/v9."""
+    if not isinstance(payload, dict):
+        return list(_EXPECTED_TOP_KEYS)
+    return [k for k in _EXPECTED_TOP_KEYS if k not in payload]

@@ -25,6 +25,7 @@ from urllib.parse import quote_plus
 from curl_cffi import requests
 
 from src.core.models import City, TripSegment
+from src.scrapers.utils.fingerprint import shape_fingerprint as _fp_core
 
 log = logging.getLogger(__name__)
 
@@ -182,6 +183,15 @@ def parse_deonibus_bff(
     ``*SegunCultura`` é display-only e varia por cultura — nunca usado).
     Duplicatas saem por (empresa, saída, chegada, preço, qualidade) —
     mesmo padrão das demais fontes.
+
+    T3 (aditivo): dados já pagos pela BFF que antes eram descartados:
+
+    - ``terminal`` <- ``padOrigen`` (rodoviaria/terminal de partida);
+    - ``original_price_brl`` <- ``precioAnteriorMayor`` SÓ quando > 0
+      (desconto real; 0/ausente -> None, não inventa);
+    - ``seats_available`` <- ``butacas`` (lugares livres; 0/ausente -> None);
+    - ``amenities`` <- ``beneficios`` (lista da BFF) + "E-ticket" quando
+      ``aceptaEticket``; ausentes/vazios -> ``[]``.
     """
     if booking_url is None:
         from src.scrapers.deonibus import build_deonibus_url
@@ -201,6 +211,19 @@ def parse_deonibus_bff(
         company = (svc.get("nombreProveedor") or svc.get("nombreProveedorTransportista")
                    or "DeOnibus").strip()
         bus_type = svc.get("calidad")
+        # T3: campos aditivos (só quando o dado existe no payload)
+        terminal = str(svc.get("padOrigen") or "").strip() or None
+        previous_price = svc.get("precioAnteriorMayor")
+        original_price_brl = (
+            round(float(previous_price), 2)
+            if isinstance(previous_price, (int, float)) and previous_price > price
+            else None
+        )
+        seats = svc.get("butacas")
+        seats_available = int(seats) if isinstance(seats, (int, float)) and seats >= 0 else None
+        amenities = [str(b) for b in (svc.get("beneficios") or []) if b]
+        if svc.get("aceptaEticket"):
+            amenities.append("E-ticket")
 
         key = (company, dep, arr, round(float(price), 2), bus_type)
         if key in seen:
@@ -217,5 +240,38 @@ def parse_deonibus_bff(
             source="deonibus",
             bus_type=bus_type,
             booking_url=booking_url,
+            terminal=terminal,
+            original_price_brl=original_price_brl,
+            seats_available=seats_available,
+            amenities=amenities,
         ))
     return trips
+
+
+def _first_service_sample(data: dict) -> dict | None:
+    """1 amostra de serviço do shape (``servicios[0]``)."""
+    for svc in (data or {}).get("servicios") or []:
+        if isinstance(svc, dict):
+            return svc
+    return None
+
+
+def shape_fingerprint(payload: dict) -> str:
+    """Hash estável do shape da BFF p10 (sentinela de drift T1).
+
+    Mesmo payload -> mesmo hash; chave de topo nova/ausente -> hash muda.
+    """
+    return _fp_core(payload, _first_service_sample(payload))
+
+
+# T1: chave de topo que a BFF p10 deve trazer. A BFF respondeu mas o
+# parser zerou e ela está ausente => entra em missing_keys do bff_drift
+# (o shape_hash captura a mudança interna dos serviços).
+_EXPECTED_TOP_KEYS: tuple[str, ...] = ("servicios",)
+
+
+def bff_missing_keys(payload: dict) -> list[str]:
+    """T1: chaves de topo esperadas ausentes no payload da BFF p10."""
+    if not isinstance(payload, dict):
+        return list(_EXPECTED_TOP_KEYS)
+    return [k for k in _EXPECTED_TOP_KEYS if k not in payload]
