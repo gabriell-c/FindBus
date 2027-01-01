@@ -12,7 +12,7 @@ Cobre o fluxo completo com o payload amostra capturado em descoberta
 """
 import copy
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from src.core.models import City
@@ -233,6 +233,51 @@ class TestFlixBusTravelDateGuard(unittest.TestCase):
         overnight = next(t for t in trips if t.price_brl == 123.98)
         self.assertEqual(overnight.departure.date(), self.travel_date)
         self.assertEqual(overnight.arrival.date(), self.travel_date + timedelta(days=1))
+
+
+class TestFlixBusBffUtcMinus4Guard(unittest.TestCase):
+    """P2: o guard T4 compara o dia LOCAL da operadora (o fuso que a API
+    devolve), não o dia BRT-convertido — uma partida de 23:40 numa cidade
+    UTC-4 (ex.: Rio Branco, Acre) vira 00:40 BRT do dia seguinte e, antes
+    do P2, era descartada como "vazamento" à toa."""
+
+    def setUp(self):
+        self.origin = make_city("Rio Branco", "AC", "rio-branco-ac")
+        self.destination = make_city("Cuiabá", "MT", "cuiaba-mt")
+        self.travel_date = date(2027, 1, 8)
+
+    def _one_day(self, departure: str, arrival: str, total: float = 200.0) -> dict:
+        return {
+            "trips": [{
+                "date": f"{self.travel_date.isoformat()}T00:00:00-04:00",
+                "results": {
+                    "direct:x:e1:a1": {
+                        "uid": "direct:x:e1:a1",
+                        "status": "available",
+                        "departure": {"date": departure, "station_id": "e1"},
+                        "arrival": {"date": arrival, "station_id": "a1"},
+                        "price": {"total": total, "total_with_platform_fee": round(total * 1.1, 2)},
+                        "legs": [{"operator_id": "flixbr"}],
+                    },
+                },
+            }]
+        }
+
+    def test_late_departure_utc_minus4_same_day_is_kept(self):
+        """23:40-04:00 do dia pedido = 00:40 BRT no dia seguinte: NAO é
+        vazamento (o dia LOCAL é o travel_date) — exibição segue em BRT."""
+        data = self._one_day("2027-01-08T23:40:00-04:00", "2027-01-09T03:25:00-03:00")
+        trips = parse_flixbus_bff(data, self.origin, self.destination, self.travel_date)
+        self.assertEqual(len(trips), 1, "partida noturna UTC-4 do dia pedido não é vazamento")
+        self.assertEqual(trips[0].departure, datetime(2027, 1, 9, 0, 40))  # BRT-naive
+        self.assertEqual(trips[0].arrival, datetime(2027, 1, 9, 3, 25))
+
+    def test_extraneous_local_day_still_skipped(self):
+        """Partida LOCAL do dia seguinte (09/01 -04:00) continua pulada — o
+        P2 só corrigiu o critério do dia, não abriu janela."""
+        data = self._one_day("2027-01-09T09:00:00-04:00", "2027-01-09T12:30:00-04:00")
+        trips = parse_flixbus_bff(data, self.origin, self.destination, self.travel_date)
+        self.assertEqual(trips, [])
 
 
 class TestFlixBusAdditiveFields(unittest.TestCase):

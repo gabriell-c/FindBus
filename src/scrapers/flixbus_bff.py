@@ -182,17 +182,27 @@ def fetch_flixbus_bff(
     return data
 
 
-def _parse_bff_datetime(value: str | None) -> datetime | None:
-    """ISO com offset ('2027-01-08T19:40:00-03:00') -> naive em BRT."""
+def _parse_bff_datetime(value: str | None) -> tuple[datetime, date] | None:
+    """ISO com offset ('2027-01-08T19:40:00-03:00') -> (naive BRT, data local).
+
+    O primeiro elemento é a hora convertida p/ BRT-naive (convenção do
+    pipeline); o segundo é a data NO FUSO ORIGINAL da API — o "dia do
+    operador", que é o critério certo p/ o guard T4 (P2): uma partida
+    noturna de 23:40 numa cidade UTC-4 (Rio Branco, Acre) vira 00:40 BRT
+    do dia seguinte na conversão, mas continua sendo uma saída do dia
+    pedido na agenda da operadora. Sem essa separação, o guard
+    ``dep_brt.date() != travel_date`` descartaria o trecho válido.
+    """
     if not value:
         return None
     try:
         dt = datetime.fromisoformat(value)
     except ValueError:
         return None
+    local_date = dt.date()  # no fuso da API (data de calendário do operador)
     if dt.tzinfo is not None:
         dt = dt.astimezone(_BRT_TZ).replace(tzinfo=None)
-    return dt
+    return dt, local_date
 
 
 def parse_flixbus_bff(
@@ -208,13 +218,15 @@ def parse_flixbus_bff(
     (com e sem taxa da plataforma) e ``legs[]`` (operator_id -> ``operators``).
     Dedupe por (empresa, saída, chegada, preço).
 
-    T4 (guard de travel_date): a BFF já bucketiza por dia em ``trips[]``,
-    então um resultado cuja PARTIDA cai em dia diferente do ``travel_date``
-    pedido é "dia vazado" (além do range pedido) e é pulado. A exceção de
-    rota noturna NÃO abre janela de partida: ônibus noturno parte no
-    ``travel_date`` (o +1 dia se aplica só à CHEGADA), então o guard é só
-    em ``dep.date()`` — documentado pelo shape real (amostra
-    ``data/debug_flixbus_v4_sample.json``: dia único, chegadas +1 preservadas).
+    T4 (guard de travel_date): a BFF já bucketiza por dia em ``trips[]``;
+    um resultado cuja PARTIDA cai em dia diferente do ``travel_date``
+    pedido é "dia vazado" (além do range pedido) e é pulado. O critério é
+    o dia LOCAL da operadora (o fuso que a API devolve — P2), não o dia
+    BRT-convertido: uma saída noturna de 23:40 numa cidade UTC-4 (Rio
+    Branco, Acre) vira 00:40 BRT do dia seguinte na conversão, mas continua
+    sendo saída do dia pedido na agenda da operadora — e NÃO é pulada. A
+    exceção de rota noturna segue valendo p/ a CHEGADA (+1 dia), documenta-
+    do pelo shape real (amostra ``data/debug_flixbus_v4_sample.json``).
 
     T3 (aditivo): ``terminal`` sai de ``stations[departure.station_id].name``;
     ``original_price_brl`` de ``price.original`` SÓ quando ele é > do preço
@@ -235,8 +247,13 @@ def parse_flixbus_bff(
             arr = _parse_bff_datetime((result.get("arrival") or {}).get("date"))
             if not dep or not arr:
                 continue
-            # T4: guarda do dia pedido — saída em dia afora é vazamento
-            if dep.date() != travel_date:
+            dep_brt, dep_local_date = dep
+            arr_brt, _arr_local_date = arr
+            # T4/P2: guarda do dia pedido pelo DIA LOCAL da operadora (o
+            # bucket de departure_date), não pelo dia BRT-convertido: uma
+            # saída noturna de cidade UTC-4 (ex.: Rio Branco 23:40-04:00)
+            # vira 00:40 BRT do dia seguinte e seria descartada à toa.
+            if dep_local_date != travel_date:
                 continue
 
             price_obj = result.get("price") or {}
@@ -270,7 +287,7 @@ def parse_flixbus_bff(
                 else None
             )
 
-            key = (company, dep.strftime("%Y-%m-%d %H:%M"), arr.strftime("%Y-%m-%d %H:%M"), round(float(price_brl), 2))
+            key = (company, dep_brt.strftime("%Y-%m-%d %H:%M"), arr_brt.strftime("%Y-%m-%d %H:%M"), round(float(price_brl), 2))
             if key in seen:
                 continue
             seen.add(key)
@@ -278,8 +295,8 @@ def parse_flixbus_bff(
             trips.append(TripSegment(
                 origin_city=origin,
                 destination_city=destination,
-                departure=dep,
-                arrival=arr,
+                departure=dep_brt,
+                arrival=arr_brt,
                 price_brl=round(float(price_brl), 2),
                 bus_company=company,
                 source="flixbus",
