@@ -73,8 +73,8 @@ Usuário digita: Ribeirão Preto → Curitiba, 25/12/2026
 |--------|------------|
 | **Backend** | FastAPI + Python 3.11+ (CI roda com 3.13) |
 | **Frontend** | Next.js 16 + React 19 + TypeScript 6 + Tailwind CSS 4 |
-| **Scraping** | Patchright (Chromium stealth — ClickBus, Buser) + Camoufox (Firefox stealth — FlixBus) |
-| **HTTP com fingerprint** | curl_cffi (TLS de navegador, usado na BFF direta do ClickBus) |
+| **Scraping** | BFF direta via HTTP (ClickBus, Buser, FlixBus, DeOnibus, Buson, BlaBlaCar) + fallback browser stealth (Chromium p/ ClickBus e Buser; Camoufox Firefox p/ FlixBus, DeOnibus, Buson e BlaBlaCar) + QueroPassagem via HTTP direto |
+| **HTTP com fingerprint** | curl_cffi (TLS de navegador — BFF direta de ClickBus, Buser, FlixBus, DeOnibus, Buson e BlaBlaCar) |
 | **Banco de dados** | SQLite (cache de resultados, TTL configurável) |
 | **Rotas** | NetworkX (grafo de hubs) + distância Haversine |
 | **Cidades** | `data/cidades_brazil.json` com slugs normalizados por operadora |
@@ -104,9 +104,11 @@ findbus/
 │   │   ├── base.py           # Cache-first + contrato dos scrapers
 │   │   ├── clickbus.py       # BFF direta (curl_cffi) + browser stealth + formulário humano
 │   │   ├── buser.py          # NUXT/DOM via browser stealth + formulário humano
-│   │   ├── flixbus.py        # Camoufox + identidade + formulário
-│   │   ├── queropassagem.py / deonibus.py / buson.py / blablacar.py
-│   │   │                     # scrapers próprios (Fase 4b sem o pacote hydra — removido)
+│   │   ├── flixbus.py / flixbus_bff.py         # BFF direta (global.api v4/search) + Camoufox fallback
+│   │   ├── deonibus.py / deonibus_bff.py       # BFF direta (plataforma10 SearchBusTickets) + Camoufox fallback
+│   │   ├── buson.py / buson_bff.py              # BFF direta (BusBud napi v3 c/ poll) + Camoufox fallback
+│   │   ├── blablacar.py / blablacar_bff.py     # BFF via página SSR (v9 cache embutida) + Camoufox fallback
+│   │   ├── queropassagem.py                    # HTTP direto (form server-rendered; Fase 4b sem o pacote hydra — removido)
 │   │   ├── stealth/          # ★ Sistema anti-detecção
 │   │   │   ├── exit_pool.py       # pool de saídas IP grátis (colhe/valida/pune/GC)
 │   │   │   ├── identity.py        # identidades sintéticas coerentes
@@ -137,7 +139,7 @@ findbus/
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
 ├── scripts/                  # one-shots versionados (dedup_cities.py, probes _probe_*.py, qa_manual_simulation.py, run_browser_test.py)
-└── tests/                    # suíte rápida (302, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 65 testes próprios em 11 arquivos em `webapp/test/` (Vitest)
+└── tests/                    # suíte rápida (386, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 65 testes próprios em 11 arquivos em `webapp/test/` (Vitest)
 ```
 
 **Relógio e fusos (UT-1/UT-2, `src/utc.py`):** as expirações de cache,
@@ -516,7 +518,7 @@ Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pag
 
 ## Testes
 
-O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **65 testes de componente da webapp (Vitest, em 11 arquivos)**. A suíte rápida cresce com o repositório (302 testes em 31/12/2026); as contagens exatas ficam no CI/`docs/ci.md`.
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **65 testes de componente da webapp (Vitest, em 11 arquivos)**. A suíte rápida cresce com o repositório (386 testes em 01/01/2027); as contagens exatas ficam no CI/`docs/ci.md`.
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 
@@ -592,8 +594,8 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 | Base de cidades | ✅ Concluído | 5.555 cidades com slugs normalizados |
 | Scraper ClickBus | ✅ Funcional | BFF direta + browser stealth + formulário humano + fallback |
 | Scraper Buser | ✅ Funcional | NUXT/DOM via browser stealth + formulário humano + fallback |
-| Scraper FlixBus | ✅ Funcional | Camoufox + identidade + formulário |
-| Scrapers restantes | ✅ Concluído | QueroPassagem, DeOnibus, Buson e BlaBlaCar ativos (Fase 4b **sem** o pacote hydra — dependência removida; scrapers próprios em `src/scrapers/`) |
+| Scraper FlixBus | ✅ Funcional | BFF direta (global.api v4/search) + Camoufox como fallback |
+| Scrapers restantes | ✅ Concluído | DeOnibus/Buson/BlaBlaCar com BFF direta + browser fallback (onda BFF); QueroPassagem via HTTP direto (Fase 4b **sem** o pacote hydra — dependência removida) |
 | Cálculo de rotas | ✅ Concluído | Haversine + graph + hubs + **BBOX pré-filtrado** + desvio de rota |
 | **Anti-detecção** | ✅ Concluído | pool IP + identidades + rotação + ritmo + comportamento + captcha opcional |
 | **Operação do stealth** | ✅ Concluído | `doctor` (diagnóstico), `prewarm` (pool quente), `audit` (histórico JSONL) |
@@ -603,6 +605,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 | **Webapp P5** | ✅ Concluído | render progressivo (EventSource + fallback POST), CSP em produção (build forçado p/ webpack), PWA offline (registro só em produção), i18n pt/en sem dep nova, `SourcesPanel` |
 | **UTC (UT-1/UT-2)** | ✅ Concluído | expirações em UTC-epoch (`src/utc.py`) — reprodutível entre fusos/máquinas; datas de usuário e horas mudas do pacer seguem BRT |
 | **Cobertura (CV-1)** | ✅ Concluído | passo instrumentado (`--cov=src`) no job `fast` + artifact `coverage-report` — medida observada, **não** gate (referência TOTAL 76% em 31/12/2026) |
+| **Onda BFF** | ✅ Concluído | 7/7 fontes com caminho BFF: FlixBus, DeOnibus, Buson e BlaBlaCar (módulos `*_bff.py` com curl_cffi, BFF 1ª + fallback browser intacto; ClickBus/Buser já tinham BFF; QueroPassagem já era HTTP direto); suíte rápida 302 → 386 |
 | Cache | ✅ Funcional | SQLite, TTL 6h, cache-first (expiração estocada em UTC-epoch) |
 | API REST / Frontend | ✅ Funcionais | FastAPI (`backend/`, extra `backend`) + Next.js 16 (`webapp/`), CORS restrito a localhost |
 

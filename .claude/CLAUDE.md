@@ -13,10 +13,14 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 
 ## Arquitetura Atual
 - **Core**: `src/core/graph.py` (cálculo de rotas), `src/core/distance.py` (distâncias + BBOX + desvio de rota)
-- **Scrapers**: `src/scrapers/` (7 fontes: ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBlaCar)
+- **Scrapers**: `src/scrapers/` (7 fontes: ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBlaCar) — **7/7 com caminho BFF** (HTTP direto 1º, browser intacto como fallback):
   - ClickBus/Buser: BFF direta + browser stealth + **formulário humano** (digitação) com fallback deep-link
-  - FlixBus: Camoufox + identidade + formulário
-  - QueroPassagem/DeOnibus/Buson/BlaBlaCar: scrapers próprios — Fase 4b implementada **sem** o pacote hydra (dependência removida)
+  - FlixBus: BFF direta (`global.api.flixbus.com` v4/search + autocomplete de cidades) + Camoufox fallback
+  - DeOnibus: BFF direta (plataforma10 `SearchBusTickets` + stops) + Camoufox fallback
+  - Buson: BFF direta (BusBud napi v3: bootstrap guest → POST `/napi/searches` → poll) + Camoufox fallback
+  - BlaBlaCar: BFF via página SSR de busca (cache `/trip/search/v9` embutida no HTML, warm-up p/ DataDome) + Camoufox fallback
+  - QueroPassagem: HTTP direto (formulário server-rendered) — Fase 4b implementada **sem** o pacote hydra (dependência removida)
+  - Módulos BFF: `flixbus_bff.py`, `deonibus_bff.py`, `buson_bff.py`, `blablacar_bff.py` (curl_cffi — mesma lib da BFF do ClickBus, **zero dependência nova**)
 - **API/Web**: `backend/main.py` (FastAPI, CORS restrito a localhost; extra `backend`; P4: streaming SSE `GET /api/search/stream` + `GET /api/sources` + `backend/security.py` (segurança opcional DE-2)) + `webapp/` (Next.js 16, Pages Router; P5: render progressivo EventSource, CSP em produção, PWA offline, i18n pt/en, `SourcesPanel`)
 - **Anti-detecção (100% grátis, do zero)**: `src/scrapers/stealth/`
   - `exit_pool.py` — pool de proxies grátis (colheita + validação + pontuação + rotação + GC)
@@ -102,7 +106,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 3. ✅ Fase 3: Remover fallback sintético — **concluído** (fluxo interativo do `src/main.py` removido; CLI operou `doctor`/`prewarm`, e o `wipe` (canal de eliminação LGPD) chegou depois; sem mocks nos resultados)
 4. ✅ Fase 4a: Scraper QueroPassagem, DeOnibus — **concluído** (scrapers próprios em `src/scrapers/`, testados)
 5. ✅ Fase 4b: Buson, BlaBlaCar — **concluído** (implementado **sem** o pacote hydra — a dependência foi removida; scrapers próprios em `src/scrapers/`)
-6. ✅ Fase 5: Atualizar testes — **concluído** (fechou com 201 testes rápidos + 4 marcados `integration` + ruff; hoje a suíte rápida tem 302, ver Qualidade)
+6. ✅ Fase 5: Atualizar testes — **concluído** (fechou com 201 testes rápidos + 4 marcados `integration` + ruff; hoje a suíte rápida tem 386, ver Qualidade)
 
 **Adicionados nesta onda:**
 - Operação do stealth: `doctor`, `prewarm`, `audit` (JSONL)
@@ -115,7 +119,13 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - Webapp (P5): render progressivo (`EventSource` + fallback POST), CSP em produção (build forçado p/ webpack), PWA offline (SW cache-first estáticos / network-first `/api/*`; registro só em produção), i18n pt/en sem dep nova (dados BRL não traduzidos), `SourcesPanel` (GET /api/sources; se oculta se ausente)
 - UTC (UT-1/UT-2): estocagem de expiração (cache/config/seed) em UTC-epoch via `src/utc.py` — reprodutível entre fusos/máquinas; datas de usuário continuam DATA de calendário local; horas mudas do pacer seguem BRT (regra de negócio)
 - CI (a3408fa/CV-1): actions bumpadas p/ Node 24 (`actions/checkout@v7`, `actions/setup-node@v7`, `astral-sh/setup-uv@v10.4.2`, `actions/upload-artifact@v7`) + passo de cobertura pytest-cov (2º passe `--cov=src`, observada e **não** gate) que sobe o artifact `coverage-report` (referência TOTAL 76% em 31/12/2026)
-- Contagens atuais: suíte rápida **302** testes (inclui os 14 do hermético `test_e2e.py`) + 4 `integration` + 5 e2e manuais; webapp **65** testes Vitest em 11 arquivos (`webapp/test/`)
+
+**Onda BFF (2027-01):**
+- 7/7 fontes com caminho BFF: FlixBus (`global.api.flixbus.com` v4/search + autocomplete), DeOnibus (plataforma10 `SearchBusTickets` + stops), Buson (BusBud napi v3: bootstrap guest → POST `/napi/searches` → poll) e BlaBlaCar (página SSR de busca com a cache `/trip/search/v9` embutida) — cada uma com módulo `*_bff.py` (curl_cffi, zero dependência nova) e integração no `_search_sync` (BFF 1ª, fallback browser intacto); QueroPassagem já era HTTP direto
+- Suíte rápida 302 → **386** testes: +4 arquivos de teste BFF (`test_flixbus_bff.py`, `test_deonibus_bff.py`, `test_buson_bff.py`, `test_blablacar_bff.py`) + fixture `tests/fixtures/blablacar_bff_search.json` (commitada)
+- `.gitignore`: evidências offline da onda (dumps JS `data/debug_*/` + listas de URLs) fora do repositório
+
+- Contagens atuais: suíte rápida **386** testes (inclui os 14 do hermético `test_e2e.py`) + 4 `integration` + 5 e2e manuais; webapp **65** testes Vitest em 11 arquivos (`webapp/test/`)
 
 ## Hooks Configurados
 - **SessionEnd**: Roda testes core ao final de cada sessão
@@ -127,12 +137,13 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - Testes anti-detecção: `test_stealth_system.py` (pool, identidades, pacer diário, prewarm, auditoria, doctor, captcha)
 - Testes de scrapers: `test_clickbus_scraper.py`, `test_buser_scraper.py`, `test_flixbus_scraper.py`,
   `test_queropassagem_scraper.py`, `test_deonibus_scraper.py`, `test_buson_scraper.py`,
-  `test_blaBLaCar_scraper.py`, `test_booking_urls.py`
+  `test_blaBLaCar_scraper.py`, `test_booking_urls.py` + testes BFF: `test_flixbus_bff.py`,
+  `test_deonibus_bff.py`, `test_buson_bff.py`, `test_blablacar_bff.py` (fixture `tests/fixtures/blablacar_bff_search.json`)
 - E2E: `test_e2e.py` (pipeline via TestClient — hermético, **entra** no gate rápido) +
   `test_e2e_browser.py` (fluxo completo no browser, manual por padrão); o CI diário roda o
   fluxo offline com cache semeada (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
   + a checagem de fluxo do Next 16 (`tests/e2e_next16_flow_check.py`)
-- **Total: suíte rápida (302 testes, inclui os 14 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 5 testes no e2e de browser manual + 65 de componente da webapp (Vitest, 11 arquivos em `webapp/test/`)**
+- **Total: suíte rápida (386 testes, inclui os 14 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 5 testes no e2e de browser manual + 65 de componente da webapp (Vitest, 11 arquivos em `webapp/test/`)**
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`; `test_e2e.py` é hermético e **entra** no gate)
   - Componentes (webapp): `cd webapp && npm run test` (Vitest)
