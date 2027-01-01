@@ -10,6 +10,12 @@ Sinais e pesos:
 - challenge/captcha na página: 1.0
 - zero_results (0 trechos em rota que sempre tem oferta): 0.5
 - timeout: 0.3
+
+T1 (atribuição correta): quando a auditoria tem ``bff_drift`` recente da
+MESMA fonte (shape da BFF mudou, parser zerou), o ``zero_results`` daquela
+janela é atribuído à fonte — ``recent_bff_drift`` devolve True e o
+orquestrador NÃO sobe a suspeita do IP. Sem drift recente, o zero_results
+pune a saída como sempre.
 """
 from __future__ import annotations
 
@@ -26,6 +32,14 @@ log = logging.getLogger(__name__)
 _STATE_FILE = BASE_DIR / "data" / "stealth_state" / "suspicion.json"
 _DECAY_FACTOR = 0.5  # sucesso: suspeita cai pela metade
 _SMOOTHING = 0.5     # EWMA: peso do sinal novo
+
+# T1 (atribuição correta): janela em que um ``bff_drift`` recente da MESMA
+# fonte absolve o ``zero_results`` de subir a suspeita do IP — o zero
+# provavelmente vem de shape mudado na BFF (problema da fonte), não de
+# bloqueio da saída. O drift é fato recente: drift velho não absolve zero
+# novo. 15min cobre a rajada de buscas que cai no fallback logo após o
+# drift; depois disso, zero volta a punir como sempre.
+_DRIFT_BLAME_WINDOW_S = 900.0
 
 # Marcadores de challenge com confiança alta, ANCORADOS (aplicados ao HTML em
 # minúsculas). Substrings soltas foram retiradas de propósito: "akamai" e
@@ -83,6 +97,20 @@ def detect_challenge(html: str) -> bool:
     """
     low = html.lower()
     return any(p.search(low) for p in _CHALLENGE_PATTERNS)
+
+
+def recent_bff_drift(audit, source: str, within_s: float = _DRIFT_BLAME_WINDOW_S) -> bool:
+    """T1 (atribuição correta): a fonte sofreu ``bff_drift`` RECENTE?
+
+    Lê a auditoria em JSONL (sem estado próprio): se nos últimos
+    ``within_s`` segundos existe evento ``bff_drift`` da MESMA fonte, o
+    ``zero_results`` das buscas dessa janela se atribui à fonte (shape
+    mudou, parser zerou) — e NÃO sobe a suspeita do IP de saída. Sem
+    drift recente, o zero_results pune a saída como sempre (o orquestrador
+    consulta isto antes de alimentar o detector; ver
+    ``orchestrator.StealthOrchestrator.observe``).
+    """
+    return audit.has_recent_event("bff_drift", source=source, within_s=within_s)
 
 
 class BlockDetector:

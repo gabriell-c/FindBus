@@ -1,9 +1,17 @@
 """EXIT MANAGER — pool de saídas de IP 100% grátis, construído do zero.
 
-Pipeline: colheita de listas públicas -> validação contra o alvo real
+Pipeline: colheita de listas públicas -> validação contra alvos reais
 (200 + latência) -> pontuação -> rotação ponderada. O baixo volume do
 projeto (teto de buscas/hora) é o que torna saída grátis viável: cada IP
 carrega ~1 request/10min, impossível de flaggar isoladamente.
+
+T13 (validação multi-alvo): a saída é testada em 1 alvo por família BFF
+(``stealth.validator_urls`` — default: clickbus web, API do FlixBus, API da
+plataforma10) e só PONTUA se passar em ``validator_min_passes`` alvos
+(default 2 de 3). Motivo: proxy grátis de rota única costuma alcançar 1
+site e não os outros — validar em uma família só aprovava saída inútil
+para as demais BFFs. Revalidação rápida (``quick=True``) continua de olho
+no 1º alvo: é renovação, não classificação.
 
 Estado persistido em ``data/stealth_state/pool.json``.
 """
@@ -139,27 +147,54 @@ class ExitPool:
         log.info(f"ExitPool: {len(candidates)} candidatos novos colhidos")
         return candidates
 
-    # ── validação ────────────────────────────────────────────────────
+    # ── validação (T13: multi-alvo, 1 por família BFF) ───────────────
+
+    def _validator_targets(self) -> list[str]:
+        """Alvos de validação (T13) — famílias BFF diferentes.
+
+        Usa ``stealth.validator_urls`` (default: clickbus web, API do
+        FlixBus, API da plataforma10). Lista vazia no yaml -> fallback no
+        alvo único legado ``validator_url``.
+        """
+        cfg = settings.stealth
+        targets = [u for u in (cfg.validator_urls or []) if u]
+        return targets or [cfg.validator_url]
+
+    @staticmethod
+    def _min_passes(n_targets: int) -> int:
+        """Mínimo de alvos p/ a saída pontuar: ``validator_min_passes``
+        (default 2), clamped na lista — com 1 alvo, exige 1 (legado)."""
+        return max(1, min(settings.stealth.validator_min_passes, n_targets))
 
     def _validate_one(self, key: str, quick: bool = False) -> ExitRecord | None:
-        """Testa contra o alvo. Retorna record só se passar.
+        """Testa contra os alvos de validação. Retorna record só se passar.
 
-        ``quick=True`` (revalidação de fundo de saídas existentes): 1 tentativa
-        com timeout curto — o objetivo é só renovar a checagem, não classificar.
+        T13 (multi-alvo): a validação completa faz 1 tentativa por alvo de
+        ``validator_urls`` (famílias BFF diferentes — 1 alvo alcançável não
+        garante o resto) e SÓ pontua a saída que passou em
+        ``>= validator_min_passes`` alvos; o score de estreia é
+        passado/total (2 de 3 -> 0.67, meia-confiança; 3 de 3 -> 1.0).
+        ``quick=True`` (revalidação de fundo de saídas existentes): 1
+        tentativa no 1º alvo — o objetivo é renovar a checagem, não
+        classificar (comportamento do quick antigo, com alvo único).
+        Saída com histórico mantém os contadores (só last_validated e
+        latência se atualizam) — não reclassifica quem já provou.
         """
         from curl_cffi import requests
 
         cfg = settings.stealth
         proxies = {"http": key, "https": key}
-        attempts = 1 if quick else 2
+        all_targets = self._validator_targets()
+        targets = [all_targets[0]] if quick else all_targets
+        min_passes = 1 if quick else self._min_passes(len(targets))
         timeout = min(cfg.validator_timeout_s, 4.0) if quick else cfg.validator_timeout_s
         passed = 0
         latencies: list[float] = []
-        for _ in range(attempts):
+        for target in targets:
             t0 = time.time()
             try:
                 r = requests.get(
-                    cfg.validator_url,
+                    target,
                     impersonate="chrome",
                     proxies=proxies,
                     timeout=timeout,
@@ -168,9 +203,12 @@ class ExitPool:
                     passed += 1
                     latencies.append(time.time() - t0)
             except Exception as e:
-                log.debug(f"exit_pool: validação de '{key}' falhou ({type(e).__name__}) — tenta a próxima")
+                log.debug(f"exit_pool: validação de '{key}' falhou em {target} ({type(e).__name__}) — tenta o próximo alvo")
                 continue
-        if passed == 0:
+        if passed < min_passes:
+            if not quick:
+                log.debug(f"exit_pool: '{key}' passou em {passed}/{len(targets)} alvos "
+                          f"(mínimo {min_passes}) — não pontua (T13)")
             return None
         rec = self.state.exits.get(key)
         if rec is None:
@@ -178,9 +216,10 @@ class ExitPool:
             self.state.exits[key] = rec
         rec.last_validated = time.time()
         rec.last_latency_s = (sum(latencies) / len(latencies)) if latencies else rec.last_latency_s
-        # score: 2/2 perfeito, 1/2 meia-confiança (mantém se já tinha histórico bom)
+        # score de estreia: passado/total — 3/3 perfeito, 2/3 meia-confiança
+        # (mantém se já tinha histórico bom)
         if rec.successes + rec.failures == 0:
-            rec.successes, rec.failures = passed, attempts - passed
+            rec.successes, rec.failures = passed, len(targets) - passed
         return rec
 
     def validate(self, candidates: list[str], limit: int, quick: bool = False) -> int:

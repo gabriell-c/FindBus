@@ -742,6 +742,10 @@ def orch(tmp_path, monkeypatch):
     o.identities = IdentityManager(root=tmp_path / "ids")
     monkeypatch.setattr(orch_mod, "_PAIRS_FILE", tmp_path / "pairs.json")
     monkeypatch.setattr(orch_mod, "pacer", _NoopPacer())
+    # T31: auditoria hermetica — o orquestrador importa o singleton `audit`
+    # (path real data/stealth_state/rotation_events.jsonl); sem o redirect,
+    # cada begin_search/observe dos testes escorre para o arquivo real
+    monkeypatch.setattr(orch_mod, "audit", RotationAudit(path=tmp_path / "audit_events.jsonl"))
     monkeypatch.setattr(o.pool, "ensure_pool", lambda *a, **k: 0)
     return o
 
@@ -905,3 +909,271 @@ def test_doctor_collect_is_hermetic(monkeypatch):
     assert rep["pool"]["total_registered"] == 0
     assert rep["pool"]["pool_ok"] is False  # 0 < min_valid
     assert rep["overall_ok"] is False
+
+
+# ── T1: sentinela de drift (bff_drift) ──────────────────────────────
+
+def test_audit_record_bff_drift(tmp_path):
+    """T1: o evento bff_drift grava source + shape_hash + missing_keys;
+    os gravadores antigos (sem os campos novos) continuam funcionando."""
+    aud = RotationAudit(path=tmp_path / "events.jsonl")
+    aud.record("bff_drift", exit_key="http://1.2.3.4:8080", source="flixbus",
+               shape_hash="abc123", missing_keys=["trips"])
+    ev = aud.tail(5)
+    assert ev[0]["event"] == "bff_drift"
+    assert ev[0]["source"] == "flixbus"
+    assert ev[0]["shape_hash"] == "abc123"
+    assert ev[0]["missing_keys"] == ["trips"]
+    # aditivo: evento antigo sem campos novos — nada quebra, chave ausente
+    aud.record("success", exit_key="direct", source="buser")
+    assert "shape_hash" not in aud.tail(1)[0]
+
+
+def test_record_bff_drift_helper(tmp_path, monkeypatch):
+    """T1: record_bff_drift (usado pelos scrapers BFF) grava no audit do módulo."""
+    import src.scrapers.stealth.audit as audit_mod
+
+    aud = RotationAudit(path=tmp_path / "events.jsonl")
+    monkeypatch.setattr(audit_mod, "audit", aud)
+    audit_mod.record_bff_drift(source="buson", exit_key="direct",
+                               shape_hash="h1", missing_keys=["trips"])
+    ev = aud.tail(1)[0]
+    assert ev["event"] == "bff_drift" and ev["source"] == "buson"
+    assert ev["missing_keys"] == ["trips"] and ev["shape_hash"] == "h1"
+    # missing_keys ausente vira lista vazia (o shape_hash já cobre o resto)
+    aud2 = RotationAudit(path=tmp_path / "ev2.jsonl")
+    monkeypatch.setattr(audit_mod, "audit", aud2)
+    audit_mod.record_bff_drift(source="buson", exit_key="direct", shape_hash="h2")
+    assert aud2.tail(1)[0]["missing_keys"] == []
+
+
+def test_audit_has_recent_event(tmp_path):
+    """T1: só o bff_drift RECENTE (dentro da janela) da MESMA fonte absolve."""
+    import json
+
+    aud = RotationAudit(path=tmp_path / "events.jsonl")
+    aud.record("bff_drift", exit_key="direct", source="clickbus", shape_hash="h", missing_keys=[])
+    assert aud.has_recent_event("bff_drift", source="clickbus", within_s=900.0)
+    assert not aud.has_recent_event("bff_drift", source="buser", within_s=900.0)
+    assert not aud.has_recent_event("success", source="clickbus", within_s=900.0)
+    # evento antigo (ts fora da janela) não absolve
+    with open(aud.path, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": time.time() - 999_999, "event": "bff_drift",
+                            "source": "buser", "exit": "direct", "identity": None}) + "\n")
+    assert not aud.has_recent_event("bff_drift", source="buser", within_s=900.0)
+
+
+def test_block_detector_recent_bff_drift(tmp_path):
+    """T1: a consulta de atribuição do detector — só a fonte certa conta."""
+    from src.scrapers.stealth.block_detector import recent_bff_drift
+
+    aud = RotationAudit(path=tmp_path / "events.jsonl")
+    assert not recent_bff_drift(aud, "clickbus")
+    aud.record("bff_drift", exit_key="direct", source="clickbus", shape_hash="h", missing_keys=[])
+    assert recent_bff_drift(aud, "clickbus")
+    assert not recent_bff_drift(aud, "buser")
+
+
+def _orch_identity(orch, seed: int = 1) -> None:
+    """Par direto + identidade salva, padrão dos testes de observe."""
+    orch._pairs = {"direct": {"seed": seed, "uses": 0, "cap": 5, "updated": time.time()}}
+    orch.identities.save(IdentityBundle(
+        seed=seed, user_agent="x", browser="chrome", platform="windows",
+        viewport_width=1920, viewport_height=1080, locale="pt-BR",
+        languages=["pt-BR"], timezone="America/Sao_Paulo",
+        webgl_vendor="v", webgl_renderer="r", created_at=0.0,
+    ))
+
+
+def test_orchestrator_zero_results_blamed_to_drift(orch):
+    """T1: bff_drift recente da fonte -> zero_results NÃO sobe a suspeita do IP."""
+    import sys
+
+    orch_mod = sys.modules["src.scrapers.stealth.orchestrator"]
+    _orch_identity(orch)
+    orch_mod.audit.record("bff_drift", exit_key="direct", source="clickbus",
+                          shape_hash="h", missing_keys=[])
+    sess = SearchSession("clickbus", "direct", None, orch.identities.load(1), orch._pairs)
+    orch.observe(sess, http_error=False, challenge=False, zero_results=True, timeout=False)
+    assert orch.detector.suspicion.get("direct", 0.0) == 0.0
+
+
+def test_orchestrator_zero_results_without_drift_still_punishes(orch):
+    """T1: sem drift recente, zero_results pune como sempre (0.5 * smoothing)."""
+    _orch_identity(orch)
+    sess = SearchSession("clickbus", "direct", None, orch.identities.load(1), orch._pairs)
+    orch.observe(sess, http_error=False, challenge=False, zero_results=True, timeout=False)
+    assert orch.detector.suspicion["direct"] == pytest.approx(0.25)
+
+
+def test_orchestrator_drift_does_not_absolve_http_error(orch):
+    """T1: a drift só absolve o sinal zero — http_error de verdade segue punindo."""
+    import sys
+
+    orch_mod = sys.modules["src.scrapers.stealth.orchestrator"]
+    _orch_identity(orch)
+    orch_mod.audit.record("bff_drift", exit_key="direct", source="clickbus",
+                          shape_hash="h", missing_keys=[])
+    sess = SearchSession("clickbus", "direct", None, orch.identities.load(1), orch._pairs)
+    orch.observe(sess, http_error=True, challenge=False, zero_results=False, timeout=False)
+    assert orch.detector.suspicion["direct"] == pytest.approx(0.5)
+
+
+# ── T2: métricas da busca (path + duration_s) ────────────────────────
+
+def test_session_report_carries_path_and_duration(orch):
+    """T2: report(path, duration_s) flui p/ os eventos success/failure da auditoria."""
+    import sys
+
+    orch_mod = sys.modules["src.scrapers.stealth.orchestrator"]
+    orch.pool.pick = lambda: None  # type: ignore[method-assign]
+    sess = orch.begin_search("clickbus")
+    sess.report(path="bff")
+    succ = [e for e in orch_mod.audit.tail(10) if e.get("event") == "success" and e.get("path") == "bff"]
+    assert succ, "busca bff deve gravar success com path='bff'"
+    assert succ[0]["source"] == "clickbus"
+    assert isinstance(succ[0]["duration_s"], (int, float)) and succ[0]["duration_s"] >= 0.0
+
+    sess2 = orch.begin_search("flixbus")
+    sess2.report(zero_results=True, path="browser", duration_s=12.5)
+    fail = [e for e in orch_mod.audit.tail(10) if e.get("event") == "failure" and e.get("path") == "browser"]
+    assert fail, "busca browser c/ zero deve gravar failure com path='browser'"
+    assert fail[0]["duration_s"] == 12.5
+    assert fail[0]["signals"]["zero_results"] is True
+
+
+# ── T13: validação multi-alvo do pool (1 alvo por família BFF) ──────
+
+_VALIDATOR_T1 = "https://www.clickbus.com.br/onibus"
+_VALIDATOR_T2 = "https://global.api.flixbus.com/search/autocomplete/cities?q=sao-paulo"
+_VALIDATOR_T3 = "https://p10-stops-api-net.prd.plataforma10.com/stops/stops/search?term=sao-paulo&idCountry=4"
+
+
+class _FakeValidatorResp:
+    def __init__(self, status: int = 200) -> None:
+        self.status_code = status
+
+
+def _mock_validator_http(monkeypatch, statuses: dict[str, int], calls: list) -> None:
+    """Mock do curl_cffi.requests.get do validador: resposta por alvo."""
+    import curl_cffi.requests
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return _FakeValidatorResp(statuses.get(url, 503))
+
+    monkeypatch.setattr(curl_cffi.requests, "get", fake_get)
+
+
+def test_pool_validate_multi_target_scores_n_plus(tmp_path, monkeypatch):
+    """T13: saída que passa em 2 dos 3 alvos (mín 2) entra e pontua 2/3."""
+    pool = _pool(tmp_path)
+    calls: list = []
+    _mock_validator_http(monkeypatch, {_VALIDATOR_T1: 200, _VALIDATOR_T2: 200, _VALIDATOR_T3: 503}, calls)
+    ok = pool.validate(["http://1.2.3.4:3128"], 1)
+    assert ok == 1
+    rec = pool.state.exits["http://1.2.3.4:3128"]
+    assert rec.successes == 2 and rec.failures == 1
+    assert rec.score == pytest.approx(2 / 3)
+    assert calls == [_VALIDATOR_T1, _VALIDATOR_T2, _VALIDATOR_T3]
+
+
+def test_pool_validate_rejects_below_min_passes(tmp_path, monkeypatch):
+    """T13: só 1 dos 3 alvos (< mín 2) -> a saída NÃO entra no pool."""
+    pool = _pool(tmp_path)
+    calls: list = []
+    _mock_validator_http(monkeypatch, {_VALIDATOR_T1: 503, _VALIDATOR_T2: 200, _VALIDATOR_T3: 503}, calls)
+    ok = pool.validate(["http://1.2.3.4:3128"], 1)
+    assert ok == 0
+    assert "http://1.2.3.4:3128" not in pool.state.exits
+    assert len(calls) == 3  # testa as 3 famílias antes de rejeitar
+
+
+def test_pool_validate_min_passes_configurable(tmp_path, monkeypatch):
+    """T13: N configurável — com min 3, só quem passa em todas pontua (score 1.0)."""
+    from src.config import settings
+
+    monkeypatch.setattr(settings.stealth, "validator_min_passes", 3)
+    pool = _pool(tmp_path)
+    calls: list = []
+    _mock_validator_http(monkeypatch, {_VALIDATOR_T1: 200, _VALIDATOR_T2: 200, _VALIDATOR_T3: 200}, calls)
+    assert pool.validate(["http://1.2.3.4:3128"], 1) == 1
+    rec = pool.state.exits["http://1.2.3.4:3128"]
+    assert rec.successes == 3 and rec.failures == 0
+    assert rec.score == 1.0
+
+
+def test_pool_validate_quick_uses_first_target_only(tmp_path, monkeypatch):
+    """T13: quick (renovação) continua de olho no 1º alvo — não reclassifica
+    as outras famílias; 1 alvo passado já pontua."""
+    pool = _pool(tmp_path)
+    calls: list = []
+    _mock_validator_http(monkeypatch, {_VALIDATOR_T1: 200, _VALIDATOR_T2: 503, _VALIDATOR_T3: 503}, calls)
+    assert pool.validate(["http://1.2.3.4:3128"], 1, quick=True) == 1
+    assert calls == [_VALIDATOR_T1]
+    rec = pool.state.exits["http://1.2.3.4:3128"]
+    assert rec.successes == 1 and rec.failures == 0
+
+
+def test_pool_validate_legacy_single_target(tmp_path, monkeypatch):
+    """T13: validator_urls vazio -> fallback no alvo único legado
+    (validator_url); min_passes clampa em 1."""
+    from src.config import settings
+
+    monkeypatch.setattr(settings.stealth, "validator_urls", [])
+    monkeypatch.setattr(settings.stealth, "validator_url", _VALIDATOR_T1)
+    pool = _pool(tmp_path)
+    calls: list = []
+    _mock_validator_http(monkeypatch, {_VALIDATOR_T1: 200}, calls)
+    assert pool.validate(["http://1.2.3.4:3128"], 1) == 1
+    assert calls == [_VALIDATOR_T1]
+    rec = pool.state.exits["http://1.2.3.4:3128"]
+    assert rec.successes == 1 and rec.failures == 0
+
+
+# ── T1/T2: seção de saúde das fontes no doctor ───────────────────────
+
+def test_doctor_sources_health_section(monkeypatch):
+    """T1/T2: 'Saúde das fontes' do collect() — % de fallback por fonte +
+    últimos bff_drift (fonte + chaves faltantes), lidos do JSONL."""
+    import tempfile
+    import threading
+
+    from src.scrapers.stealth import doctor
+    from src.scrapers.stealth.orchestrator import StealthOrchestrator
+    from src.scrapers.stealth.exit_pool import ExitPool
+    from src.scrapers.stealth.block_detector import BlockDetector
+    from src.scrapers.stealth.identity import IdentityManager
+    from src.scrapers.stealth.audit import RotationAudit
+
+    tmp = tempfile.mkdtemp()
+    o = StealthOrchestrator.__new__(StealthOrchestrator)
+    o.pool = ExitPool(state_file=f"{tmp}/pool.json")
+    o.detector = BlockDetector(state_file=f"{tmp}/susp.json")
+    o.identities = IdentityManager(root=f"{tmp}/ids")
+    o._pairs = {}
+    o._flags = {}
+    o._lock = threading.Lock()
+    audit = RotationAudit(path=f"{tmp}/ev.jsonl")
+    monkeypatch.setattr(doctor, "orchestrator", o)
+    monkeypatch.setattr(doctor, "audit", audit)
+
+    # evento legado (sem path) não entra na seção
+    audit.record("success", exit_key="direct", source="clickbus")
+    # T2: métricas por caminho
+    audit.record("success", exit_key="direct", source="clickbus", path="bff", duration_s=1.2)
+    audit.record("failure", exit_key="direct", source="clickbus", path="browser", duration_s=40.0)
+    audit.record("failure", exit_key="direct", source="flixbus", path="browser", duration_s=30.0)
+    # T1: drift
+    audit.record("bff_drift", exit_key="direct", source="flixbus", shape_hash="h1", missing_keys=["trips"])
+
+    rep = doctor.collect()
+    sh = rep["sources_health"]
+    assert sh["fallback_by_source"]["clickbus"]["fallback_pct"] == 50.0
+    assert sh["fallback_by_source"]["clickbus"]["searches"] == 2
+    assert sh["fallback_by_source"]["flixbus"]["fallback_pct"] == 100.0
+    assert sh["last_bff_drift"]["flixbus"]["missing_keys"] == ["trips"]
+    assert sh["last_bff_drift"]["flixbus"]["shape_hash"] == "h1"
+    assert sh["drift_events_in_window"] == 1
+    # print_report sobrevive à seção nova
+    doctor.print_report(rep)

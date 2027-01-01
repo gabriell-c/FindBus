@@ -8,6 +8,12 @@ Fluxo de uma busca:
       -> identidade pareada com essa saída (nova se o par esgotou)
       -> SearchSession (proxy no browser + no HTTP + perfil persistente)
       -> report(signais) -> sucesso: decai suspeita / falha: cooldown do IP
+
+T1: ``zero_results`` com ``bff_drift`` recente da MESMA fonte é atribuído à
+fonte (shape da BFF mudou) — não sobe a suspeita da saída
+(``recent_bff_drift`` do block detector).
+T2: ``report(path, duration_s)`` alimenta a auditoria com o caminho da busca
+("bff"/"browser") e a duração — campos lidos pelo futuro ``/api/sources``.
 """
 from __future__ import annotations
 
@@ -21,7 +27,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 from src.config import BASE_DIR, settings
-from src.scrapers.stealth.block_detector import BlockDetector
+from src.scrapers.stealth.block_detector import BlockDetector, recent_bff_drift
 from src.scrapers.stealth.audit import audit
 from src.scrapers.stealth.exit_pool import ExitPool
 from src.scrapers.stealth.identity import IdentityBundle, IdentityManager, stealth_init_script
@@ -74,6 +80,7 @@ class SearchSession:
         self.identity = identity
         self._pairs_ref = pairs
         self._reported = False
+        self._created_at = time.time()      # T2: origem da duration_s automática
 
     @property
     def proxies(self) -> dict | None:
@@ -117,13 +124,26 @@ class SearchSession:
                     log.debug(f"SearchSession: browser '{profile_key}' fechado")
 
     def report(self, *, http_error: bool = False, challenge: bool = False,
-               zero_results: bool = False, timeout: bool = False) -> None:
-        """Alimenta o block detector + pool + contador do par. Idempotente."""
+               zero_results: bool = False, timeout: bool = False,
+               path: str | None = None, duration_s: float | None = None) -> None:
+        """Alimenta o block detector + pool + contador do par. Idempotente.
+
+        T2 (métricas por fonte, aditivo): ``path`` documenta o caminho que
+        a busca usou ("bff" = BFF direta, sem browser; "browser" = caminho
+        browser) e ``duration_s`` a duração da busca em segundos (quando
+        omitida, mede automaticamente do ``begin_search`` ao report). A
+        auditoria grava os dois no evento success/failure — é o que o leitor
+        de ``GET /api/sources`` (T2) usa p/ ``path_bff_ratio`` e
+        ``p50_latency_s``.
+        """
         if self._reported:
             return
         self._reported = True
+        if duration_s is None:
+            duration_s = round(time.time() - self._created_at, 3)
         orchestrator.observe(self, http_error=http_error, challenge=challenge,
-                             zero_results=zero_results, timeout=timeout)
+                             zero_results=zero_results, timeout=timeout,
+                             path=path, duration_s=duration_s)
 
 
 class StealthOrchestrator:
@@ -238,17 +258,31 @@ class StealthOrchestrator:
                            f"({cfg.identity_retire_challenges} saídas com challenge) — nova cara na próxima busca")
 
     def observe(self, session: SearchSession, *, http_error: bool, challenge: bool,
-                zero_results: bool, timeout: bool) -> None:
+                zero_results: bool, timeout: bool,
+                path: str | None = None, duration_s: float | None = None) -> None:
         cfg = settings.stealth
+        # T1 (atribuição correta): zero_results SÓ é sinal da saída quando a
+        # fonte não sofreu bff_drift recente — se a BFF mudou de shape, o
+        # zero é culpa da fonte (parser zerou no fallback), não do IP.
+        drift_blamed = False
+        if zero_results and not (http_error or challenge or timeout):
+            if recent_bff_drift(audit, session.source):
+                zero_results = False
+                drift_blamed = True
+                log.info(f"StealthOrchestrator[{session.source}]: zero_results atribuído à bff_drift "
+                         f"recente — a saída NÃO é punida (ver auditoria)")
         level = self.detector.signal_level(http_error=http_error, challenge=challenge,
                                            zero_results=zero_results, timeout=timeout)
         exit_key = session.exit_key
         _seed = session.identity.seed if session.identity else None
         _signals = {"http_error": http_error, "challenge": challenge,
                     "zero_results": zero_results, "timeout": timeout}
+        # T2: métricas aditivas no evento de busca (leitor do /api/sources)
+        _metrics = {"path": path, "duration_s": duration_s}
         if level > 0:
             audit.record("failure", exit_key=exit_key, source=session.source,
-                         identity_seed=_seed, signals=_signals, level=round(level, 2))
+                         identity_seed=_seed, signals=_signals, level=round(level, 2),
+                         drift_blamed=drift_blamed or None, **_metrics)
             _score, suspect = self.detector.record(exit_key, level)
             # Qualquer falha (4xx/challenge/zero) pune a saída: 1ª -> cooldown,
             # 2ª consecutiva -> blacklist (record_failure acumula strikes e
@@ -262,7 +296,9 @@ class StealthOrchestrator:
                 log.warning("StealthOrchestrator: IP DIRETO suspeito de bloqueio — "
                             "o pool de saídas está todo indisponível; considere VPN grátis à mão")
         else:
-            audit.record("success", exit_key=exit_key, source=session.source, identity_seed=_seed)
+            audit.record("success", exit_key=exit_key, source=session.source,
+                         identity_seed=_seed,
+                         drift_blamed=drift_blamed or None, **_metrics)
             self.detector.record(exit_key, 0.0)
             if exit_key != "direct":
                 self.pool.record_success(exit_key)

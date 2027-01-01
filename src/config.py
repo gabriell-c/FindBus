@@ -76,6 +76,23 @@ class StealthConfig(BaseModel):
     direct_ip_fallback: bool = True
     validator_url: str = "https://www.clickbus.com.br/onibus"
     validator_timeout_s: float = 8.0
+    # T13 (validação multi-alvo): alvos de validação das saídas, 1 por
+    # família BFF — uma saída só é confiável p/ todas as fontes se alcança
+    # as famílias diferentes (um proxy que só passa no clickbus não serve
+    # pra BFF do flixbus). Endpoints escolhidos: 1 web (clickbus, o de
+    # sempre) + 2 APIs BFF (autocomplete público do FlixBus e stops da
+    # plataforma10 — os mesmos que as BFFs consomem, resposta 200
+    # esperada). Lista vazia no yaml -> volta ao alvo único legado
+    # (validator_url acima).
+    validator_urls: list[str] = [
+        "https://www.clickbus.com.br/onibus",
+        "https://global.api.flixbus.com/search/autocomplete/cities?q=sao-paulo",
+        "https://p10-stops-api-net.prd.plataforma10.com/stops/stops/search?term=sao-paulo&idCountry=4",
+    ]
+    # T13: mínimo de alvos que a saída precisa passar p/ pontuar (clamp na
+    # lista: com menos alvos, exige todos). Default 2 de 3 = meia-confiança
+    # (score 0.67) p/ proxy que atinge 2 das 3 famílias.
+    validator_min_passes: int = 2
     harvester_sources: list[HarvestSource] = [
         HarvestSource(url="https://api.proxyscrape.com/v3/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=4&limit=300", scheme="http"),
         HarvestSource(url="https://api.proxyscrape.com/v3/free-proxy-list/get?request=displayproxies&proxyFormat=protocolless&proxyType=5&limit=300", scheme="socks5"),
@@ -113,6 +130,7 @@ class SourcesConfig(BaseModel):
     deonibus: SourceConfig
     buson: SourceConfig
     blablacar: SourceConfig
+    busbud: SourceConfig
 
 
 class Settings(BaseSettings):
