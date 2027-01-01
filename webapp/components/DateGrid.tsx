@@ -118,8 +118,13 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
       destination: priceDestination,
       days: String(PRICE_CAL_DAYS),
     });
+    // P3: o backend teta o fan-out da grade em 45s (CALENDAR_FANOUT_DEADLINE_S),
+    // então 60s de abort aqui é só guarda contra caso patológico (rede/SW) —
+    // a barra some e o estado volta ao padrão (a grade segue íntegra).
+    const ctrl = new AbortController();
+    const abortTimer = setTimeout(() => ctrl.abort(), 60_000);
     // Promise.resolve() robusta ao fetch real e a mocks de teste (Response direto).
-    Promise.resolve(fetch(`/api/prices/calendar?${params.toString()}`))
+    Promise.resolve(fetch(`/api/prices/calendar?${params.toString()}`, { signal: ctrl.signal }))
       .then((res: Response) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
       .then((data: unknown) => {
         if (disposed) return;
@@ -128,14 +133,17 @@ export const DateGrid: React.FC<DateGridProps> = ({ onDateSelect, selectedDate, 
         if (rows) setPricesLoadedKey(pricesKey);
       })
       .catch(() => {
-        // 404/rede fora/shape antigo → barra oculta (fallback silencioso).
+        // 404/rede fora/abort (P3)/shape antigo → barra oculta (fallback silencioso).
         if (!disposed) setPriceDays(null);
       })
       .finally(() => {
+        clearTimeout(abortTimer);
         if (!disposed) setPricesLoading(false);
       });
     return () => {
       disposed = true;
+      clearTimeout(abortTimer);
+      ctrl.abort();
     };
   }, [showGrid, pricesKey, pricesLoadedKey, priceDays, priceOrigin, priceDestination]);
 

@@ -221,6 +221,87 @@ def test_calendar_incomplete_days_returned_with_warning(client, fake_cache, monk
 
 
 # ======================================================================
+# P3 — teto PRÓPRIO da grade (45s): a UI não segura o fetch até o deadline
+# global de 240s; o combo ida&volta (T9) continua no prazo global.
+# ======================================================================
+
+
+def test_calendar_uses_own_deadline_cap_not_global(client, fake_cache, monkeypatch):
+    """P3: a grade usa ``min(CALENDAR_FANOUT_DEADLINE_S, global)`` — o global
+    fica GRANDE (240s) e o teto da grade é reduzido p/ 2s: um dia lento
+    (5s) vira ``incomplete`` em ~2s SEM esperar o orçamento global. Sem o
+    teto P3, esse dia só estouraria em 240s (e o teste esperaria à toa).
+    O aviso carrega o orçamento efetivo (``2s`` — a prova de que o teto
+    valiu, não o global)."""
+    import src.config
+
+    today = date.today()
+    stall_day = today + timedelta(days=1)
+    out_map = _price_map()
+    out_map[stall_day.isoformat()] = [80.0]
+
+    async def slow_fake_safe_search(scraper, origin_city, dest_city, travel_date,
+                                    timeout=None, retries=None):
+        import asyncio
+        day = travel_date.date() if isinstance(travel_date, datetime) else travel_date
+        if day == stall_day and origin_city.name == ORIGIN:
+            await asyncio.sleep(5.0)  # estoura o teto P3 (2s), nunca o global (240s)
+        key = day.isoformat()
+        if origin_city.name == ORIGIN:
+            prices = out_map.get(key, [])
+        else:
+            prices = []
+        return _fake_trips(origin_city, dest_city, day, prices)
+
+    monkeypatch.setattr(main, "safe_search", slow_fake_safe_search)
+    monkeypatch.setattr(city_repo, "get_hub_cities", lambda: [])
+    monkeypatch.setattr(src.config.settings.scraping, "search_deadline_seconds", 240)
+    monkeypatch.setattr(main, "CALENDAR_FANOUT_DEADLINE_S", 2.0)
+
+    resp = client.get("/api/prices/calendar",
+                      params={"origin": ORIGIN, "destination": DESTINATION, "days": 3})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["incomplete"] == [stall_day.isoformat()]
+    assert body["warning"] and "orçamento do fan-out de 2s" in body["warning"], \
+        "o aviso deve citar o teto P3 efetivo (2s), não o global (240s)"
+    cal = {d["date"]: d for d in body["calendar"]}
+    assert cal[today.isoformat()]["min_price_brl"] is not None  # dia pronto intacto
+
+
+def test_round_trip_ignores_calendar_deadline_cap(client, fake_cache, monkeypatch):
+    """P3 (escopo): o teto da grade NÃO vaza pro combo ida&volta — o T9
+    segue no prazo GLOBAL. Prova: teto da grade minúsculo (0.05s) + fake
+    levemente lento (0.1s). Se o T9 herdasse o teto da grade, TODAS as 7+7
+    buscas estourariam e o combo viraria None; usando o global (60s), o
+    combo completa. Preços reais garantem combo != None quando completo."""
+    import src.config
+
+    ref = date(2031, 6, 15)
+
+    async def slightly_slow_priced_search(scraper, origin_city, dest_city, travel_date,
+                                          timeout=None, retries=None):
+        import asyncio
+        await asyncio.sleep(0.1)  # acima do teto da grade (0.05s), bem abaixo do global
+        day = travel_date.date() if isinstance(travel_date, datetime) else travel_date
+        return _fake_trips(origin_city, dest_city, day, [70.0])  # preço p/ o combo existir
+
+    monkeypatch.setattr(main, "safe_search", slightly_slow_priced_search)
+    monkeypatch.setattr(city_repo, "get_hub_cities", lambda: [])
+    monkeypatch.setattr(src.config.settings.scraping, "search_deadline_seconds", 60)
+    monkeypatch.setattr(main, "CALENDAR_FANOUT_DEADLINE_S", 0.05)  # minúsculo — não pode valer p/ o T9
+
+    resp = client.get("/api/prices/round-trip",
+                      params={"origin": ORIGIN, "destination": DESTINATION, "date": ref.isoformat()})
+    assert resp.status_code == 200
+    combo = resp.json().get("combo")
+    assert combo is not None, \
+        "o T9 usou o prazo global (60s > 0.1s do fake): combo completo. Se tivesse " \
+        "herdado o teto da grade (0.05s), todas as buscas estourariam e o combo seria None."
+    assert combo["legs"][0]["origin"] == ORIGIN
+
+
+# ======================================================================
 # T9 — GET /api/prices/round-trip (combo mais barato em ±3 dias)
 # ======================================================================
 

@@ -121,6 +121,17 @@ describe('T20 — barra de min-preço por dia (grade de datas)', () => {
     expect(screen.queryByText('Menor preço por dia')).not.toBeInTheDocument();
   });
 
+  it('P3: o fetch da grade carrega um AbortSignal (guard de timeout 60s — a barra não trava a UI)', async () => {
+    const { fetchFn, open } = renderGridWithPrices(() => Promise.resolve(jsonResponse(CALENDAR_PAYLOAD)));
+    open();
+    await screen.findByText('Menor preço por dia');
+    const call = fetchFn.mock.calls.find((c) => String((c as unknown[])[0] ?? '').includes('/api/prices/calendar'));
+    expect(call).toBeDefined();
+    const options = (call as unknown as [string, RequestInit])[1];
+    expect(options).toBeDefined();
+    expect(options.signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('sem priceRange (ou cidades vazias): zero fetch do endpoint', async () => {
     const fetchFn = vi.fn(async () => jsonResponse([]));
     vi.stubGlobal('fetch', fetchFn);

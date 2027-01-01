@@ -1522,6 +1522,14 @@ ROUND_TRIP_WINDOW_DAYS = 3
 # do teto → 409 claro).
 WATCHES_MAX = 10
 
+# P3: teto de fan-out PRÓPRIO da grade de calendário — a UI (DateGrid) não
+# pode ficar segurando o fetch do /api/prices/calendar até o deadline GLOBAL
+# de 240s (dias frios × pacer): 45s cobre o ritmo do pacer para poucos dias
+# frios e devolve os prontos (parciais ficam em cache; "rode de novo"). O
+# combo ida&volta (T9) continua no orçamento global: ele é fluxo focado de
+# decisão, não barra decorativa.
+CALENDAR_FANOUT_DEADLINE_S = 45.0
+
 
 def _fanout_deadline_s() -> float:
     """T8/T9: orçamento global do fan-out de dias — o PRAZO GLOBAL EXISTENTE
@@ -1536,11 +1544,16 @@ async def _fanout_day_searches(
     origin_city: City,
     dest_city: City,
     day_dates: list[date],
+    deadline_s: float | None = None,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[str], str | None]:
     """T8/T9: busca cache-first de cada dia em paralelo, reusando o caminho
     existente (_execute_search — cache em memória 5min + cache SQLite por
     fonte; dias frios passam pelo pacer e pelo deadline global como no
     /api/search).
+
+    ``deadline_s`` (P3): teto PRÓPRIO do caller — o orçamento efetivo é
+    ``min(deadline_s, deadline global)``; ``None`` mantém o global (combo
+    ida&volta). A grade de calendário passa CALENDAR_FANOUT_DEADLINE_S.
 
     Devolve ``({date_str: rotas}, [dias incompletos ordenados], aviso|None)``.
     Dia incompleto (cancelado no estouro do fan-out) vira ``[]`` de rotas —
@@ -1554,7 +1567,8 @@ async def _fanout_day_searches(
     }
     if not tasks:
         return {}, [], None
-    completed, pending = await asyncio.wait(tasks.values(), timeout=_fanout_deadline_s())
+    budget = min(deadline_s, _fanout_deadline_s()) if deadline_s is not None else _fanout_deadline_s()
+    completed, pending = await asyncio.wait(tasks.values(), timeout=budget)
     for t in pending:
         t.cancel()
     if pending:
@@ -1576,8 +1590,8 @@ async def _fanout_day_searches(
     warning: str | None = None
     if incomplete:
         warning = (
-            f"{len(incomplete)} dia(s) não terminaram no orçamento global de "
-            f"{int(_fanout_deadline_s())}s: {', '.join(incomplete)} — "
+            f"{len(incomplete)} dia(s) não terminaram no orçamento do fan-out de "
+            f"{int(budget)}s: {', '.join(incomplete)} — "
             "os dias prontos já estão em cache; rode de novo p/ completar."
         )
     return routes_by_day, incomplete, warning
@@ -1614,10 +1628,12 @@ async def prices_calendar(
     busca (_execute_search, o MESMO do /api/search: cache em memória + cache
     SQLite por fonte; dias frios passam pelo pacer e pelo deadline global).
 
-    Política de estouro (documentada): se algum dia não terminar dentro do
-    orçamento global do fan-out (config.scraping.search_deadline_seconds), a
-    resposta devolve os dias prontos e lista os pendentes em ``incomplete``
-    + ``warning`` — sem erro 5xx (o cache dos dias prontos segue valendo).
+    Política de estouro (documentada; P3): a grade usa o teto PRÓPRIO de
+    fan-out (CALENDAR_FANOUT_DEADLINE_S = 45s — nunca acima do deadline
+    global), então a UI do DateGrid não fica segurando o fetch por até 240s:
+    se algum dia não terminar no orçamento, a resposta devolve os dias
+    prontos e lista os pendentes em ``incomplete`` + ``warning`` — sem erro
+    5xx (o cache dos dias prontos segue valendo; re-rode completa).
 
     Resposta (o array pedido vive em ``calendar``):
 
@@ -1649,7 +1665,13 @@ async def prices_calendar(
         for d in day_dates
     }
 
-    routes_by_day, incomplete, warning = await _fanout_day_searches(origin_city, dest_city, day_dates)
+    # P3: a grade tem teto PRÓPRIO de fan-out (45s — não os 240s do deadline
+    # global): os dias que estourarem viram `incomplete` + aviso, e os
+    # prontos já ficaram em cache (o re-rode completa). O combo ida&volta
+    # (T9) continua no prazo global — é fluxo de decisão, não barra decorativa.
+    routes_by_day, incomplete, warning = await _fanout_day_searches(
+        origin_city, dest_city, day_dates, deadline_s=CALENDAR_FANOUT_DEADLINE_S,
+    )
 
     calendar: list[dict[str, Any]] = []
     for d in day_dates:
@@ -1839,7 +1861,7 @@ def upsert_watch_endpoint(body: WatchRequest) -> dict[str, Any]:
     Resposta: ``{"created": bool, "watch": {...}}`` (200 em ambos os casos;
     ``created`` distingue insert de upsert).
     """
-    from src.cache.sqlite_cache import WatchConflict
+    from src.cache.sqlite_cache import WatchCapExceeded, WatchConflict
 
     origin_city, dest_city = _resolve_cities_or_404(body.origin, body.destination)
     try:
@@ -1851,6 +1873,9 @@ def upsert_watch_endpoint(body: WatchRequest) -> dict[str, Any]:
     dest_key = _price_history_city_key(dest_city, body.destination)
 
     if body.id is None:
+        # Fast-path amigável; a garantia ATÔMICA do teto vive no
+        # upsert_watch (N3: check-then-insert concorrente não estoura o
+        # teto nem vira IntegrityError).
         already = cache_module.cache.watch_exists(origin_key, dest_key, date_str)
         if not already and cache_module.cache.count_watches() >= WATCHES_MAX:
             raise HTTPException(
@@ -1868,6 +1893,17 @@ def upsert_watch_endpoint(body: WatchRequest) -> dict[str, Any]:
             below_brl=float(body.below_brl),
             created_at=utc.agora_utc(),
             watch_id=body.id,
+            max_watches=None if body.id is not None else WATCHES_MAX,
+        )
+    except WatchCapExceeded as e:
+        # N3: estouro concorrente (dois POSTs cruzaram o check-then-insert)
+        # — o mesmo 409 do fast-path, agora atômico.
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Teto de {e.max_watches} watches atingido — remova um antes de "
+                f"adicionar (DELETE /api/watches/<id>)."
+            ),
         )
     except WatchConflict as e:
         raise HTTPException(
