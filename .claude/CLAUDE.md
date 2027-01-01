@@ -62,7 +62,14 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 > aposentadas, sucessos/falhas, pool; JSON por default, `--md`),
 > `findbus cities --check` (**T27**: diff do catálogo local
 > `data/cidades_brazil.json` vs municípios IBGE; reusa o fetch existente
-> das malhas — 1 probe real; `--refresh` explícito p/ regenerar) e
+> das malhas — 1 probe real; `--refresh` explícito p/ regenerar),
+> `findbus watch add/list/check/remove` (**T11, completada na onda de
+> fechamento**: alertas de preço locais — `add ORIGEM DESTINO DATA
+> --below R$X` cria/atualiza o watch (teto 10, mesma política do
+> `/api/watches`), `check [ID...] [--refresh]` compara o último preço
+> REGISTRADO com o limiar (exit 1 = disparou; `--refresh` re-rode a busca
+> cache-first, mesmo pipeline do `prime` — exige o extra `backend`),
+> `remove ID`; os dados vivem na tabela `watches` do cache SQLite) e
 > `findbus wipe` (canal de eliminação LGPD:
 > apaga estado stealth, perfis, caches `*.db` — **inclui `price_history` e
 > `watches`** —, debug `*.html`/`*.log` e
@@ -95,8 +102,9 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   `GET /api/prices/calendar` (**T8**: fan-out cache-first por dia,
   `?origin&dest&days=N` c/ N<=14 — alimenta o calendário de min-preço
   do webapp; reusa o cache, zero rede quando quente),
-  `GET/POST /api/watches` (**T11**: alertas de preço locais em SQLite,
-  teto de 10; o "check" ativo fica na CLI — **pendente** desta onda),
+  `GET/POST/DELETE /api/watches` (**T11**: alertas de preço locais em SQLite,
+  teto de 10; o "check" ativo sai pela CLI `findbus watch check` — metade CLI
+  completada na onda de fechamento, `src/cli_watch.py`),
   combo ida&volta ±3 dias (**T9**, bloco aditivo na resposta do
   `/api/search` — reusa o cache), `SearchRequest.passengers` (**T10**,
   default 1; BFFs já aceitam) e marca de **`price_conflict`** (**T12**,
@@ -171,14 +179,15 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 **Onda T1–T31 (2027-01) — 31 itens em 11 agentes, integrados com gates globais:**
 - **Dados (T3/T4):** `TripSegment` ganhou `amenities`/`terminal`/`original_price_brl` (+`seats_available` no DeOnibus) — campos **aditivos** (parsers preenchem onde existe, senão `None`/`[]`); guard de `travel_date` no parser FlixBus (T4 — dia afora vaza); `shape_fingerprint(payload) -> str` em `src/scrapers/utils/fingerprint.py`, exportado pelos 6 módulos BFF
 - **Stealth (T1/T2/T13):** sentinela de drift BFF (evento `bff_drift` + seção no doctor + atribuição no block_detector), métricas por fonte (`path=bff|browser` + `duration_s` na auditoria) e validador multi-alvo do pool (2-3 alvos por família BFF, configurável via `stealth.validator_urls`/`validator_min_passes`)
-- **Backend (T2/T7/T8/T9/T10/T11/T12):** `GET /api/sources` ganha `path_bff_ratio` + `p50_latency_s`; `GET /api/prices/history` (T7, postura local documentada); `GET /api/prices/calendar` (T8, fan-out cache-first, N<=14); combo ida&volta ±3 dias (T9, bloco aditivo, zero rede quando quente); `SearchRequest.passengers` (T10, default 1, chave de cache **aditiva** `_pN` só p/ >1); `GET/POST /api/watches` (T11, SQLite, teto 10; **a metade CLI `findbus watch` fica pendente** — só a API saiu); `price_conflict` (T12, dedupe não funde em silêncio quando mesmo (cia, horários) tem preços divergentes — marca aditiva)
+- **Backend (T2/T7/T8/T9/T10/T11/T12):** `GET /api/sources` ganha `path_bff_ratio` + `p50_latency_s`; `GET /api/prices/history` (T7, postura local documentada); `GET /api/prices/calendar` (T8, fan-out cache-first, N<=14); combo ida&volta ±3 dias (T9, bloco aditivo, zero rede quando quente); `SearchRequest.passengers` (T10, default 1, chave de cache **aditiva** `_pN` só p/ >1); `GET/POST/DELETE /api/watches` (T11, SQLite, teto 10; **metade CLI completada na onda de fechamento** — `findbus watch add/list/check/remove` em `src/cli_watch.py`; `check --refresh` reusa o pipeline do `prime`); `price_conflict` (T12, dedupe não funde em silêncio quando mesmo (cia, horários) tem preços divergentes — marca aditiva)
 - **Fontes (T14–T17):** BusBud (8ª, T14), QueroPassagem reativada via BFF (T15); GigaBus (T16) e 98,10 (T17) **não reativadas — vereditos documentados** em `docs/veredito_gigabus.md` / `docs/veredito_9810.md` (recon dos XHR; sem caminho BFF confiável); recon do XHR da qpx em `docs/recon_queropassagem.md`
 - **CLI (T5/T6/T26–T28):** `findbus status` (pool + cache + fontes + alertas + capacidade diária T28), `findbus prime --smart` (T6, rotas do histórico real), `findbus report --weekly` (T26, agrega `rotation_events.jsonl`), `findbus cities --check` (T27, diff local vs IBGE)
 - **Webapp (T18–T25):** estado da busca na URL (T18), favoritos/chips em localStorage (T19), grade de calendário c/ min-preço por dia consumindo T8 (T20), a11y do streaming `aria-live` + `prefers-reduced-motion` (T21), export `.ics` (T22), banner "só o mínimo" (T23), code-split do chunk inicial (T24), `SourcesPanel` c/ `path_bff_ratio`+`p50_latency_s` (T25)
 - **CI/hardening (T29/T30):** custo medido em minutos/job + 2º passe de cobertura movido p/ o job diário (T29); hardening de deploy público 100% stdlib (T30, ver seção de Segurança acima)
 - **Higiene (T31):** testes que escreviam em `data/stealth_state/rotation_events.jsonl` real viram p/ `tmp_path`; `data/cities.db` (órfão citado no mapa da onda) **não existia na árvore nem no histórico git — nada p/ ligar/remover** (veredicto registrado na integração)
+- **Fechamento pós-QA (correções dos vereditos da onda):** **T11 metade CLI** — `findbus watch add/list/check/remove` (`src/cli_watch.py`; `check --refresh` reusa o pipeline do `prime`, exit 1 = disparou); **C1** — upsert de watch p/ triplo de OUTRO watch vira `WatchConflict` → 409 (antes era 500 de `sqlite3.IntegrityError`); **C2** — capacidade diária do `findbus status` agora usa `available_healthy` do pool (antes `total_registered` — inflada ~3,5×); **P1** — `record_bff_drift` deduplica zeros com shape estável (`_last_bff_drift_shape`: mesmo shape sem chaves faltantes não re-grava — sem falso alerta nem absolvição prolongada); **P4** — a região `aria-live` do streaming existe **desde o início do loading** (antes do 1º lote, senão leitores de tela não anunciavam a 1ª chegada); **N1** — contagens de suíte recalculadas
 
-- Contagens atuais: suíte rápida **615** testes (inclui os 14 do hermético `test_e2e.py`) + 4 `integration` + 5 e2e manuais; webapp **132** testes Vitest em 18 arquivos (`webapp/test/`)
+- Contagens atuais: suíte rápida **630** testes (inclui os 14 do hermético `test_e2e.py`) + 4 `integration` + 5 e2e manuais; webapp **133** testes Vitest em 18 arquivos (`webapp/test/`)
 
 ## Hooks Configurados
 - **SessionEnd**: Roda testes core ao final de cada sessão
@@ -195,14 +204,14 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   `test_busbud_bff.py`, `test_queropassagem_bff.py` (fixture `tests/fixtures/blablacar_bff_search.json`)
 - Testes da onda T1–T31: `test_api_prices_and_metrics.py` (T2/T7/T12 + fontes),
   `test_passengers.py` (T10), `test_prices_calendar_roundtrip.py` (T8/T9),
-  `test_watches.py` (T11), `test_cli_status.py`/`test_cli_prime.py`/`test_cli_report.py`/
-  `test_cli_cities.py` (T5/T6/T26/T27), `tests/conftest.py` (T31: singleton de
+  `test_watches.py` (T11, + C1 WatchConflict/409), `test_cli_status.py`/`test_cli_prime.py`/`test_cli_report.py`/
+  `test_cli_cities.py`/`test_cli_watch.py` (T5/T6/T26/T27 + T11-CLI fechamento), `tests/conftest.py` (T31: singleton de
   auditoria hermetizado p/ tmp)
 - E2E: `test_e2e.py` (pipeline via TestClient — hermético, **entra** no gate rápido) +
   `test_e2e_browser.py` (fluxo completo no browser, manual por padrão); o CI diário roda o
   fluxo offline com cache semeada (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
   + a checagem de fluxo do Next 16 (`tests/e2e_next16_flow_check.py`)
-- **Total: suíte rápida (615 testes, inclui os 14 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 5 testes no e2e de browser manual + 132 de componente da webapp (Vitest, 18 arquivos em `webapp/test/`)**
+- **Total: suíte rápida (630 testes, inclui os 14 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 5 testes no e2e de browser manual + 133 de componente da webapp (Vitest, 18 arquivos em `webapp/test/`)**
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`; `test_e2e.py` é hermético e **entra** no gate)
   - Componentes (webapp): `cd webapp && npm run test` (Vitest)
@@ -214,7 +223,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 ## CI
 - `.github/workflows/ci.yml` — jobs `fast` (ubuntu; suíte rápida + ruff), `fast-windows`
   (windows) e `webapp` (npm ci + next build + eslint + **Vitest** `npm run test` —
-  132 testes em 18 arquivos), a cada push/PR em `main`
+  133 testes em 18 arquivos), a cada push/PR em `main`
 - `.github/workflows/integration-daily.yml` — jobs `integration` (suíte de rede real;
   **T29 (2027-01): 2º passe instrumentado de cobertura CV-1 (`--cov=src` + artifact
   `coverage-report`) AGORA roda aqui**, ANTES da suíte de rede — uma falha de rede
