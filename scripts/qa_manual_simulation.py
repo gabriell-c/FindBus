@@ -17,8 +17,10 @@ if sys.platform == "win32":
 
 # Ensure backend server is running
 def ensure_backend():
+    # Sonda de liveness: /api/health (o GET /api/cities saiu do app; a
+    # referência de cidades segue em /api/cities/search).
     try:
-        r = requests.get("http://127.0.0.1:8000/api/cities", timeout=2)
+        r = requests.get("http://127.0.0.1:8000/api/health", timeout=2)
         if r.status_code == 200:
             print("[QA] Backend FastAPI já está em execução na porta 8000")
             return None
@@ -31,11 +33,11 @@ def ensure_backend():
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL
     )
-    # Wait for server to start
+    # Wait for server to start (mesma sonda de liveness)
     for _ in range(15):
         time.sleep(1)
         try:
-            r = requests.get("http://127.0.0.1:8000/api/cities", timeout=1)
+            r = requests.get("http://127.0.0.1:8000/api/health", timeout=1)
             if r.status_code == 200:
                 print("[QA] Backend FastAPI iniciado e pronto!")
                 return proc
