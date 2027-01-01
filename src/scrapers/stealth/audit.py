@@ -133,7 +133,9 @@ class RotationAudit:
             if source is not None and entry.get("source") != source:
                 continue
             ts = entry.get("ts")
-            if isinstance(ts, (int, float)) and 0 <= now - ts <= within_s:
+            # Tolera até 1s de drift de relógio (ajuste de NTP em VMs/CI):
+            # um evento cujo ts está levemente NO FUTURO segue "recente".
+            if isinstance(ts, (int, float)) and -1.0 <= now - ts <= within_s:
                 return True
         return False
 

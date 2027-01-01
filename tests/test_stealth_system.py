@@ -1000,6 +1000,24 @@ def test_block_detector_recent_bff_drift(tmp_path):
     assert not recent_bff_drift(aud, "buser")
 
 
+def test_has_recent_event_tolerates_clock_skew(tmp_path):
+    """Um evento cujo ts está levemente NO FUTURO (ajuste de NTP em VM/CI,
+    até 1s) ainda conta como recente — protege o par record→has_recent_event
+    contra flake em runners (a janela não corta ts 'futuro' de milissegundos)."""
+    import json
+
+    aud = RotationAudit(path=tmp_path / "events.jsonl")
+    with open(aud.path, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": time.time() + 0.5, "event": "bff_drift",
+                            "source": "clickbus", "exit": "direct", "identity": None}) + "\n")
+    assert aud.has_recent_event("bff_drift", source="clickbus", within_s=900.0)
+    # skew maior que a tolerância (10s no futuro) NÃO conta:
+    with open(aud.path, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": time.time() + 10, "event": "success",
+                            "source": "buser", "exit": "direct", "identity": None}) + "\n")
+    assert not aud.has_recent_event("success", source="buser", within_s=900.0)
+
+
 def _orch_identity(orch, seed: int = 1) -> None:
     """Par direto + identidade salva, padrão dos testes de observe."""
     orch._pairs = {"direct": {"seed": seed, "uses": 0, "cap": 5, "updated": time.time()}}
