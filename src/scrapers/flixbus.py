@@ -1,4 +1,4 @@
-"""FlixBus scraper - Camoufox sync no DOM real."""
+"""FlixBus scraper - BFF direta (global.api.flixbus.com) + Camoufox sync no DOM real."""
 from __future__ import annotations
 
 import logging
@@ -10,6 +10,7 @@ from camoufox.sync_api import Camoufox
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
+from src.scrapers.flixbus_bff import fetch_flixbus_bff, parse_flixbus_bff
 from src.scrapers.utils.stealth import human_delay_ms, simulate_human_activity
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 from src.scrapers.stealth.block_detector import detect_challenge
@@ -102,11 +103,12 @@ def parse_flixbus_html(html: str, origin: City, destination: City, travel_date: 
 
 
 class FlixBusScraper(BaseScraper):
-    """Scraper para o site FlixBus usando Camoufox sync."""
+    """Scraper para o site FlixBus: BFF direta (global.api.flixbus.com) 1º,
+    Camoufox como fallback (padrão ClickBus)."""
     source_name: str = "flixbus"
 
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
-        """Executado em thread separada — Camoufox sync + par (saída, identidade)."""
+        """Executado em thread separada — BFF direta + par (saída, identidade)."""
         url = build_flixbus_url(origin, destination, travel_date)
         log.info(f"FlixBus: buscando {origin.name} -> {destination.name} em {travel_date}")
 
@@ -116,7 +118,22 @@ class FlixBusScraper(BaseScraper):
 
         session = orchestrator.begin_search(self.source_name)
         try:
-            # Passada principal + retry por IP direto (fluxo centralizado)
+            # 1) Tentativa barata: BFF direta (API que o front do FlixBus BR chama)
+            bff_data = fetch_flixbus_bff(origin, destination, travel_date,
+                                         proxies=session.proxies)
+            if bff_data:
+                bff_trips = parse_flixbus_bff(bff_data, origin, destination, travel_date)
+                if bff_trips:
+                    for segment in bff_trips:
+                        segment.booking_url = url
+                    log.info(f"FlixBus: {len(bff_trips)} trechos via BFF direta (sem browser)")
+                    session.report()
+                    return bff_trips
+                log.warning("FlixBus: BFF trouxe dados mas nenhum segmento válido — usando browser")
+            else:
+                log.info("FlixBus: BFF indisponível — usando browser")
+
+            # 2) Camoufox: passada principal + retry por IP direto (fluxo centralizado)
             return self._scrape_with_direct_retry(
                 session, self._scrape_camoufox, origin, destination, travel_date, url
             )
