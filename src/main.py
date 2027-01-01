@@ -11,10 +11,16 @@ from pathlib import Path
 # de expansão: a busca de passagens roda pela API (backend/main.py + webapp).
 INTERACTIVE_MODE_REMOVED_MESSAGE = (
     "Modo interativo removido: a busca de passagens nao faz mais parte do CLI (Fase 3).\n"
-    "Use a API em backend/main.py + webapp, ou os subcomandos do stealth:\n"
-    "  findbus doctor -> diagnostico do sistema anti-deteccao\n"
+    "Use a API em backend/main.py + webapp, ou os subcomandos de operacao:\n"
+    "  findbus doctor  -> diagnostico do sistema anti-deteccao\n"
     "  findbus prewarm -> pre-aquece o pool de saidas (com --force, refresh imediato)\n"
-    "  findbus prime   -> pre-estoca as top rotas no cache SQLite (data = amanha)\n"
+    "  findbus prime   -> pre-estoca as top rotas no cache SQLite (data = amanha; "
+    "--smart p/ rotas do historico real)\n"
+    "  findbus status  -> status operacional agregado: pool, cache por fonte, fontes,\n"
+    "                     alertas bff_drift e capacidade diaria estimada (--json)\n"
+    "  findbus report  -> relatorio da auditoria do stealth (challenges, identidades,\n"
+    "                     sucessos/falhas, pool; default 7 dias, --md p/ Markdown)\n"
+    "  findbus cities  -> diff do catalogo local vs IBGE (--check; --refresh regenera)\n"
     "  findbus wipe    -> apaga o estado local (data/stealth_state/, data/browser_profile/, "
     "caches *.db, dumps *.html, logs *.log e malhas_cache.json)"
 )
@@ -182,7 +188,16 @@ def _prime_run(routes: list[tuple[str, str]], travel_date, force: bool) -> int:
 
 
 def _run_prime(args: list[str]) -> int:
-    """CLI: `findbus prime [--routes 'A -> B,C -> D'] [--date YYYY-MM-DD] [--force]`."""
+    """CLI: `findbus prime [--routes 'A -> B,C -> D'] [--date YYYY-MM-DD]
+    [--days N] [--smart [--top N]] [--force]`.
+
+    - ``--smart`` (T6): rotas do histórico REAL de uso (tabela price_history
+      do cache, por recência) em vez das 5 fixas; sem histórico → fallback
+      p/ as fixas (aviso). ``--routes`` manual continua valendo e tem
+      precedência sobre o --smart.
+    - ``--days N`` (T6): semeia N datas a partir da base (default: amanhã +
+      N-1 — ``--days 2`` = amanhã e depois de amanhã).
+    """
     import argparse
     from datetime import date as date_cls, timedelta
 
@@ -196,27 +211,53 @@ def _run_prime(args: list[str]) -> int:
              "(ex.: 'São Paulo -> Rio de Janeiro,Curitiba -> Belo Horizonte')",
     )
     parser.add_argument("--date", help="data de viagem YYYY-MM-DD (default: amanhã)")
+    parser.add_argument("--days", type=int, default=1,
+                       help="quantas datas semeiar a partir da base (default 1; ex.: --days 2)")
+    parser.add_argument("--smart", action="store_true",
+                       help="T6: rotas do histórico de preço (price_history) em vez das fixas")
+    parser.add_argument("--top", type=int, default=5,
+                       help="T6: quantas rotas do histórico (--smart; default 5)")
     parser.add_argument("--force", "-f", action="store_true",
-                        help="re-estoca: purga o expirado e reprocessa tudo (inclusive entradas frescas)")
+                       help="re-estoca: purga o expirado e reprocessa tudo (inclusive entradas frescas)")
     parsed = parser.parse_args(args)
 
-    routes = _parse_prime_routes(parsed.routes) if parsed.routes else [p for p in PRIME_DEFAULT_ROUTES]
-    if not routes:
-        log.error("prime: --routes não gerou par válido (use 'Origem -> Destino')")
-        return 1
+    if parsed.routes:
+        routes = _parse_prime_routes(parsed.routes)
+        if not routes:
+            log.error("prime: --routes não gerou par válido (use 'Origem -> Destino')")
+            return 1
+    elif parsed.smart:
+        import src.cache.sqlite_cache as cache_module
+        from src.cli_prime import smart_prime_routes
+        routes = smart_prime_routes(cache_module.cache.db_path, top=max(1, parsed.top))
+        if not routes:
+            print("Prime --smart: sem histórico de preço (price_history vazia/ausente) — "
+                  "caindo nas rotas fixas padrão.")
+            routes = [p for p in PRIME_DEFAULT_ROUTES]
+    else:
+        routes = [p for p in PRIME_DEFAULT_ROUTES]
 
     if parsed.date:
         try:
-            travel_date = date_cls.fromisoformat(parsed.date)
+            base_date = date_cls.fromisoformat(parsed.date)
         except ValueError:
             log.error("prime: --date inválido %r (use YYYY-MM-DD)", parsed.date)
             return 1
     else:
         # UTC-1: "amanhã" vem do relógio central (data de calendário local),
         # não do date.today() direto — dá um ponto de injeção único p/ testes.
-        travel_date = data_hoje_brt() + timedelta(days=1)  # padrão: amanhã
+        base_date = data_hoje_brt() + timedelta(days=1)  # padrão: amanhã
 
-    return _prime_run(routes, travel_date, parsed.force)
+    days = max(1, parsed.days)
+    travel_dates = [base_date + timedelta(days=i) for i in range(days)]
+    if days > 1:
+        print(f"Prime --days {days}: semeando de {travel_dates[0].isoformat()} a "
+              f"{travel_dates[-1].isoformat()}")
+
+    rc = 0
+    for travel_date in travel_dates:
+        rc = _prime_run(routes, travel_date, parsed.force) or rc
+    return rc
 
 
 # ---------------------------------------------------------------- fim PR-1
@@ -279,13 +320,16 @@ def _confirm_wipe(targets: list[Path]) -> bool:
 
 def cli_entrypoint() -> None:
     _ensure_utf8_stdout()
-    # Subcomandos operacionais do stealth (não exigem origem/destino/data):
-    #   findbus doctor     -> diagnóstico do sistema anti-detecção
-    #   findbus prewarm    -> pré-aquece o pool de saídas (com --force, refresh imediato)
-    #   findbus prime      -> pré-estoca as top rotas no cache SQLite (PR-1)
-    #   findbus wipe       -> apaga o estado local (LGPD: canal de eliminação do titular)
+    # Subcomandos operacionais (não exigem origem/destino/data):
+    #   findbus doctor  -> diagnóstico do sistema anti-detecção
+    #   findbus prewarm -> pré-aquece o pool de saídas (com --force, refresh imediato)
+    #   findbus prime   -> pré-estoca as top rotas no cache SQLite (PR-1; T6: --smart/--days)
+    #   findbus status  -> status operacional agregado (T5: pool/cache/fontes/alertas + T28)
+    #   findbus report  -> relatório da auditoria do stealth (T26; default 7 dias, --md)
+    #   findbus cities  -> diff do catálogo local vs IBGE (T27; --refresh regenera)
+    #   findbus wipe    -> apaga o estado local (LGPD: canal de eliminação do titular)
     args = sys.argv[1:]
-    if args and args[0] in ("doctor", "prewarm", "prime", "wipe"):
+    if args and args[0] in ("doctor", "prewarm", "prime", "status", "report", "cities", "wipe"):
         cmd = args[0]
         if cmd == "doctor":
             from src.scrapers.stealth.doctor import main as doctor_main
@@ -299,6 +343,15 @@ def cli_entrypoint() -> None:
             return
         if cmd == "prime":
             sys.exit(_run_prime(args[1:]))
+        if cmd == "status":
+            from src.cli_status import main as status_main
+            sys.exit(status_main(args[1:]))
+        if cmd == "report":
+            from src.cli_report import main as report_main
+            sys.exit(report_main(args[1:]))
+        if cmd == "cities":
+            from src.cli_cities import main as cities_main
+            sys.exit(cities_main(args[1:]))
         # cmd == "wipe"
         assume_yes = any(a in ("--yes", "-y") for a in args[1:])
         data_dir = _default_data_dir()
