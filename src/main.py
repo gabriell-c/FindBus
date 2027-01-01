@@ -329,7 +329,7 @@ def cli_entrypoint() -> None:
     #   findbus cities  -> diff do catálogo local vs IBGE (T27; --refresh regenera)
     #   findbus wipe    -> apaga o estado local (LGPD: canal de eliminação do titular)
     args = sys.argv[1:]
-    if args and args[0] in ("doctor", "prewarm", "prime", "status", "report", "cities", "wipe"):
+    if args and args[0] in ("doctor", "prewarm", "prime", "status", "report", "cities", "watch", "wipe"):
         cmd = args[0]
         if cmd == "doctor":
             from src.scrapers.stealth.doctor import main as doctor_main
@@ -352,6 +352,9 @@ def cli_entrypoint() -> None:
         if cmd == "cities":
             from src.cli_cities import main as cities_main
             sys.exit(cities_main(args[1:]))
+        if cmd == "watch":
+            from src.cli_watch import main as watch_main
+            sys.exit(watch_main(args[1:]))
         # cmd == "wipe"
         assume_yes = any(a in ("--yes", "-y") for a in args[1:])
         data_dir = _default_data_dir()
