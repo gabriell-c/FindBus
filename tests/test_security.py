@@ -16,10 +16,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import main
+from backend import security as security_module
 from backend.security import (
+    DEFAULT_CORS_ALLOWED_ORIGINS,
     DEFAULT_RATE_LIMIT_PER_MINUTE,
     OPEN_PATHS,
     SecurityMiddleware,
+    parse_cors_origins,
 )
 from backend.main import app
 
@@ -230,3 +233,179 @@ def test_search_and_stream_require_key(open_buckets, monkeypatch):
     assert CLIENT.get("/api/search/stream",
                       params={"origin": "São Paulo", "destination": "Rio de Janeiro",
                               "date": "2026-09-20"}).status_code == 401
+
+
+# ---------------------------------------------------------------- T30 hardening
+# Cada item abaixo tem um teste explícito de que, SEM as envs (default), o
+# comportamento local continua inalterado.
+
+
+def _no_t30_envs(monkeypatch) -> None:
+    for var in ("FINDBUS_CORS_ORIGINS", "FINDBUS_MAX_BODY_BYTES",
+                "FINDBUS_HSTS_MAX_AGE", "FINDBUS_TRUSTED_PROXY"):
+        monkeypatch.delenv(var, raising=False)
+
+
+def _fake_safe_search_no_network(monkeypatch) -> None:
+    """POST /api/search hermetic: safe_search finto (zero rede), mesmo
+    padrão do test_security_headers_on_streaming_response."""
+    async def fake_safe_search(scraper, origin_city, dest_city, travel_date, timeout=45.0, retries=2):
+        return []
+
+    monkeypatch.setattr(main, "safe_search", fake_safe_search)
+
+
+def _big_search_body(pad_chars: int) -> dict:
+    return {"origin": "São Paulo", "destination": "Rio de Janeiro",
+            "date": "2026-09-20", "pad": "x" * pad_chars}
+
+
+# ---- T30-CORS: FINDBUS_CORS_ORIGINS (default = 4 origens locais)
+
+
+def test_cors_default_unchanged(open_buckets, monkeypatch):
+    """Default local (sem env) continua sendo as 4 origens
+    localhost/127.0.0.1 nas portas 3000/8000 — invariável do T30."""
+    _no_t30_envs(monkeypatch)
+    assert DEFAULT_CORS_ALLOWED_ORIGINS == frozenset({
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    })
+    # sem a env, o parser devolve o MESMO default (e o main, sem env,
+    # registra no CORSMiddleware exatamente essa lista):
+    assert parse_cors_origins(None) is DEFAULT_CORS_ALLOWED_ORIGINS
+
+
+def test_cors_env_parsing_tolerant():
+    """Parsing tolerante: vírgulas/espaços extras e itens vazios são
+    ignorados; sem nenhum item válido → default (nunca CORS vazio)."""
+    assert parse_cors_origins(None) is DEFAULT_CORS_ALLOWED_ORIGINS
+    assert parse_cors_origins("") is DEFAULT_CORS_ALLOWED_ORIGINS
+    assert parse_cors_origins(" , ,   ") is DEFAULT_CORS_ALLOWED_ORIGINS
+    assert parse_cors_origins(" https://bus.exemplo.com , http://admin.exemplo.com:8443 , ,") == \
+        frozenset({"https://bus.exemplo.com", "http://admin.exemplo.com:8443"})
+
+
+# ---- T30-BODY: FINDBUS_MAX_BODY_BYTES (default 64 KB, 413 acima)
+
+
+def test_body_limit_rejects_huge_post(open_buckets, monkeypatch):
+    """POST com body acima do teto (default 64 KB) → 413 no middleware,
+    SEM chegar no app (e sem gastar token de rate limit — o 429 seguinte
+    continua o normal)."""
+    _no_t30_envs(monkeypatch)
+    resp = CLIENT.post("/api/search", json=_big_search_body(70_000))
+    assert resp.status_code == 413
+    assert "limite de tamanho" in resp.json()["error"]
+    # rejeição carrega os security headers de sempre:
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert "no-store" in resp.headers["cache-control"]
+
+
+def test_body_limit_normal_post_unchanged(open_buckets, monkeypatch):
+    """POST normal (~200 B) passa intacto — o teto não atrapalha dev
+    local (default inalterado)."""
+    _no_t30_envs(monkeypatch)
+    _fake_safe_search_no_network(monkeypatch)
+    resp = CLIENT.post("/api/search", json={"origin": "São Paulo", "destination": "Rio de Janeiro",
+                                            "date": "2026-09-20"})
+    assert resp.status_code == 200
+    assert "routes" in resp.json()
+
+
+def test_body_limit_configurable_and_off_switch(open_buckets, monkeypatch):
+    """Teto configurável por pedido; 0 = desligado; valor inválido →
+    default (o 70 KB continua sendo 413)."""
+    _fake_safe_search_no_network(monkeypatch)
+    monkeypatch.setenv("FINDBUS_MAX_BODY_BYTES", "1024")
+    resp = CLIENT.post("/api/search", json=_big_search_body(2048))
+    assert resp.status_code == 413
+    # 0 → limite desligado: o mesmo 2 KB chega no app (200 hermetic):
+    monkeypatch.setenv("FINDBUS_MAX_BODY_BYTES", "0")
+    resp = CLIENT.post("/api/search", json=_big_search_body(2048))
+    assert resp.status_code == 200
+    # valor inválido → default 64 KB:
+    monkeypatch.setenv("FINDBUS_MAX_BODY_BYTES", "abc")
+    assert security_module._max_body_bytes() == 64 * 1024
+    resp = CLIENT.post("/api/search", json=_big_search_body(70_000))
+    assert resp.status_code == 413
+    # e "negativo" (ex.: -1) também cai no default:
+    monkeypatch.setenv("FINDBUS_MAX_BODY_BYTES", "-1")
+    assert security_module._max_body_bytes() == 64 * 1024
+
+
+def test_body_limit_get_requests_unaffected(open_buckets, monkeypatch):
+    """Só métodos COM body passam pela guarda; GET segue o fluxo antigo."""
+    _no_t30_envs(monkeypatch)
+    assert CLIENT.get("/api/health").status_code == 200
+
+
+# ---- T30-HSTS: FINDBUS_HSTS_MAX_AGE (no-op em local)
+
+
+def test_hsts_off_by_default(open_buckets, monkeypatch):
+    """Sem a env (e com valor inválido/<=0), o header HSTS NÃO sai —
+    comportamento local inalterado."""
+    _no_t30_envs(monkeypatch)
+    resp = CLIENT.get("/api/health")
+    assert resp.status_code == 200
+    assert "strict-transport-security" not in resp.headers
+    monkeypatch.setenv("FINDBUS_HSTS_MAX_AGE", "abc")
+    assert "strict-transport-security" not in CLIENT.get("/api/health").headers
+    monkeypatch.setenv("FINDBUS_HSTS_MAX_AGE", "-10")
+    assert "strict-transport-security" not in CLIENT.get("/api/health").headers
+
+
+def test_hsts_on_when_env_positive(open_buckets, monkeypatch):
+    """FINDBUS_HSTS_MAX_AGE > 0 → header em TODA resposta (inclusive
+    rejeição 429 própria do middleware)."""
+    monkeypatch.setenv("FINDBUS_HSTS_MAX_AGE", "31536000")
+    resp = CLIENT.get("/api/health")
+    assert resp.status_code == 200
+    assert resp.headers["strict-transport-security"] == "max-age=31536000"
+    # rejeição (429) também carrega:
+    monkeypatch.setenv("FINDBUS_RATE_LIMIT", "1")
+    open_buckets._buckets.clear()
+    CLIENT.get("/api/health")
+    limited = CLIENT.get("/api/health")
+    assert limited.status_code == 429
+    assert limited.headers["strict-transport-security"] == "max-age=31536000"
+
+
+# ---- T30-XFF: FINDBUS_TRUSTED_PROXY (default = IP do socket)
+
+
+def test_xff_ignored_by_default(open_buckets, monkeypatch):
+    """Sem FINDBUS_TRUSTED_PROXY, o header X-Forwarded-For é IGNORADO —
+    a chave do bucket segue sendo o IP do socket (default inalterado)."""
+    _no_t30_envs(monkeypatch)
+    sec = open_buckets
+    sec._buckets.clear()
+    resp = CLIENT.get("/api/health", headers={"X-Forwarded-For": "203.0.113.7, 172.16.0.9"})
+    assert resp.status_code == 200
+    assert "testclient" in sec._buckets
+    assert "203.0.113.7" not in sec._buckets
+    assert "172.16.0.9" not in sec._buckets
+
+
+def test_xff_first_untrusted_hop_when_trusted_proxy_set(open_buckets, monkeypatch):
+    """Com FINDBUS_TRUSTED_PROXY=10.0.0.5, o bucket usa o primeiro hop
+    NÃO-confiado (leitura da direita p/ a esquerda): aqui, 172.16.0.9."""
+    monkeypatch.setenv("FINDBUS_TRUSTED_PROXY", "10.0.0.5")
+    sec = open_buckets
+    sec._buckets.clear()
+    resp = CLIENT.get("/api/health",
+                      headers={"X-Forwarded-For": "203.0.113.7, 172.16.0.9, 10.0.0.5"})
+    assert resp.status_code == 200
+    assert "172.16.0.9" in sec._buckets
+    # todos os hops confiados → volta ao IP do socket (não chuta nada):
+    sec._buckets.clear()
+    resp = CLIENT.get("/api/health", headers={"X-Forwarded-For": "10.0.0.5, 10.0.0.5"})
+    assert resp.status_code == 200
+    assert "testclient" in sec._buckets
+    # sem o header (proxy que não adiciona XFF) → socket:
+    sec._buckets.clear()
+    assert CLIENT.get("/api/health").status_code == 200
+    assert "testclient" in sec._buckets
