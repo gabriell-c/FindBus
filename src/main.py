@@ -270,6 +270,11 @@ def wipe_targets(data_dir: Path) -> list[Path]:
 
     Só caminhos existentes entram na lista; o que é versionado
     (``data/cidades_brazil.json``, ``config/``) fica fora por construção.
+
+    Inventário LGPD (N2): o glob ``data/*.db`` cobre QUALQUER banco legado
+    ou órfão (ex.: ``data/search_cache.db``, artefato de 2026 sem
+    referência no código) — não é preciso listar arquivos ``.db`` um a
+    um; todo ``.db`` em ``data/`` é estado local do titular e sai no wipe.
     """
     targets: list[Path] = [
         data_dir / "stealth_state",
