@@ -58,20 +58,57 @@ def _build_bff_search_url(origin: City, destination: City, travel_date: date) ->
     return build_blablacar_url(origin, destination, travel_date)
 
 
+def _scan_object_blob(html: str, start: int) -> str | None:
+    """Retorna o objeto ``{...}`` que abre em ``start`` (ignorando espaços).
+
+    A contagem de chaves é consciente de strings JSON: ``{``/``}`` dentro de
+    ``"..."`` (com escapes ``\\x``) não desequilibram. Devolve ``None`` se o
+    texto não abre em ``{`` ou o objeto não fecha no documento.
+    """
+    i = start
+    while i < len(html) and html[i] in " \t\r\n":
+        i += 1
+    if i >= len(html) or html[i] != "{":
+        return None
+    depth = 0
+    in_str = False
+    escape = False
+    for j in range(i, len(html)):
+        ch = html[j]
+        if in_str:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return html[i:j + 1]
+    return None
+
+
 def _extract_infrastructure_cache(html: str) -> dict | None:
     """Extrai o dict embutido em ``window["__INFRASTRUCTURE__cache"]``.
 
-    O blob é JS (permite ``undefined``), então normaliza p/ JSON antes do
-    ``raw_decode`` (que devolve só o objeto, ignorando o resto do script).
+    O blob é JS (permite ``undefined``), então normaliza SOMENTE o blob
+    (delimitado por ``_scan_object_blob`` — nunca o resto do HTML) antes do
+    parse JSON.
     """
     m = _INFRA_CACHE_MARK.search(html)
     if not m:
         return None
-    text = html[m.end():]
-    normalized = re.sub(r":\s*undefined", ": null", text)
-    normalized = re.sub(r",\s*undefined\b", ", null", normalized)
+    blob = _scan_object_blob(html, m.end())
+    if blob is None:
+        return None
+    normalized = re.sub(r"(?<=[:\[,])\s*undefined\b", " null", blob)
     try:
-        cache, _end = json.JSONDecoder().raw_decode(normalized)
+        cache = json.loads(normalized)
     except json.JSONDecodeError:
         log.warning("BlaBlaCar BFF: cache embutida não é JSON válido")
         return None
