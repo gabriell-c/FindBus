@@ -74,7 +74,11 @@ describe('T20 — barra de min-preço por dia (grade de datas)', () => {
     const { fetchFn, open } = renderGridWithPrices(() => Promise.resolve(jsonResponse(CALENDAR_PAYLOAD)));
     open();
     await screen.findByText('Menor preço por dia');
-    expect(fetchFn).toHaveBeenCalledWith(expect.stringContaining('/api/prices/calendar?'));
+    expect(fetchFn).toHaveBeenCalledWith(
+      expect.stringContaining('/api/prices/calendar?'),
+      // P3: o fetch da grade carrega um AbortController (guard de 60s) — 2º arg.
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     const call = fetchFn.mock.calls.find((c) => String(c[0]).includes('/api/prices/calendar'));
     expect(call).toBeDefined();
     const called = String(call![0]);
