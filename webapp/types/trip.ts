@@ -15,6 +15,11 @@ export interface Leg {
   source: string;
   booking_url?: string;
   bus_type?: string;
+  /** T3 (aditivo): dados do trecho já pagos pelas BFFs — ausentes em builds
+   * antigos/outras fontes (a UI esconde, nunca quebra). */
+  amenities?: string[];
+  terminal?: string | null;
+  original_price_brl?: number | null;
 }
 
 export interface ConnectionInfo {
@@ -51,6 +56,13 @@ export interface Trip {
   destination_city?: string;
   /** Provedores extras que vendem o mesmo trecho (ex.: ["buser", "flixbus"]). */
   also_providers?: string[];
+  /** T3 (aditivo): comodidades do trecho (ex.: ["E-ticket", "wifi"]);
+   * em rota direta vive no topo; em escala, vive por perna (ver Leg). */
+  amenities?: string[];
+  /** T3 (aditivo): terminal/rodoviaria de partida (outras fontes: ausente). */
+  terminal?: string | null;
+  /** T3 (aditivo): preço antes do desconto (só quando original > preço atual). */
+  original_price_brl?: number | null;
 }
 
 export interface SearchBody {
@@ -58,6 +70,9 @@ export interface SearchBody {
   destination: string;
   date: string;
   return_date?: string;
+  /** T10 (aditivo): nº de passageiros (1..9); ausente = 1 (comportamento
+   * antigo exato — a chave de cache só muda com >1). */
+  passengers?: number;
 }
 
 export interface SearchResponse {

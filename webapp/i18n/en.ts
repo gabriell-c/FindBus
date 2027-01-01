@@ -44,7 +44,14 @@ export const en: Messages = {
   'date.selectWith': 'Select {label}',
   'date.other': 'Another date',
   'date.close': 'Close',
+  /* T20 — min-price-per-day bar inside the grid (GET /api/prices/calendar) */
+  'date.pricesTitle': 'Lowest price per day',
+  'date.pricesAria': 'Lowest price per day for the next 14 days',
+  'date.pricesLoading': 'Loading prices…',
   'search.returnAfterDeparture': 'The return date must be after the departure date.',
+  /* T10/T18 — number of passengers (1..9; default 1 = old behavior). */
+  'search.passengers': 'Passengers',
+  'search.passengersAria': 'Number of passengers',
   'feature.direct': 'Direct routes',
   'feature.fast': 'Fast connections',
   'feature.free': 'Free search',
@@ -73,6 +80,12 @@ export const en: Messages = {
   'page.of': 'of',
   'page.prev': 'Previous',
   'page.next': 'Next',
+  /* T23 — results headline (data from the response; R$ stays BRL) */
+  'results.summaryLowest': 'Lowest price: R$ {price}',
+  'results.summaryOptions': '{n} options',
+  'results.summaryConnections': '{n} with layover',
+  'results.summaryCheapestVia': 'cheapest via {source}',
+  'results.summaryAria': 'Search summary',
 
   /* ── progressive search (SSE) ── */
   'loading.title': 'Searching in real time',
@@ -139,6 +152,18 @@ export const en: Messages = {
   'sources.offline': 'no recent collection',
   'sources.disabled': 'disabled',
   'sources.aria': 'Health of the search sources',
+  /* T2 (additive): per-source metrics — shown only when /api/sources
+     carries the keys (audit with path/duration_s). */
+  'sources.bffRatio': 'BFF {v}%',
+  'sources.p50': 'p50 {v}s',
+
+  /* ── T19 — saved-search chips (localStorage, cap 8) ── */
+  'favorites.title': 'Saved searches',
+  'favorites.hint': 'Click to search again',
+  'favorites.aria': 'Search {o} to {d} again',
+  'favorites.chip': '{o} → {d} · {date}',
+  'favorites.roundTrip': 'round trip',
+  'favorites.pax': '{n} pax',
 
   /* ── city autocomplete (CityInput) ── */
   'cities.notfound': 'No city found, try a different spelling',
@@ -189,6 +214,11 @@ export const en: Messages = {
   'card.buyAll': 'Buy All Legs (Open {n} Tabs)',
   'card.goBuy': 'Go to Checkout',
   'card.closeEsc': 'Close (ESC)',
+  /* T3 (additive) — amenities/terminal/discount/ICS export (data is not translated) */
+  'card.amenitiesMore': '+{n}',
+  'card.terminal': 'Departs from {name}',
+  'card.ics': 'Export .ics',
+  'card.icsAria': 'Export itinerary as .ics',
 
   /* ── /privacy page ── */
   'privacy.back': 'Back to search',

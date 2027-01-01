@@ -44,7 +44,14 @@ export const pt = {
   'date.selectWith': 'Selecionar {label}',
   'date.other': 'Outra data',
   'date.close': 'Fechar',
+  /* T20 — barra de min-preço por dia dentro da grade (GET /api/prices/calendar) */
+  'date.pricesTitle': 'Menor preço por dia',
+  'date.pricesAria': 'Menor preço por dia dos próximos 14 dias',
+  'date.pricesLoading': 'Carregando preços…',
   'search.returnAfterDeparture': 'A data de volta deve ser posterior à data de ida.',
+  /* T10/T18 — nº de passageiros (1..9; default 1 = comportamento antigo). */
+  'search.passengers': 'Passageiros',
+  'search.passengersAria': 'Número de passageiros',
   'feature.direct': 'Rotas diretas',
   'feature.fast': 'Conexões rápidas',
   'feature.free': 'Busca grátis',
@@ -73,6 +80,12 @@ export const pt = {
   'page.of': 'de',
   'page.prev': 'Anterior',
   'page.next': 'Próxima',
+  /* T23 — faixa de resumo no topo dos resultados (dados da resposta; R$ não é traduzido) */
+  'results.summaryLowest': 'Menor preço: R$ {price}',
+  'results.summaryOptions': '{n} opções',
+  'results.summaryConnections': '{n} com escala',
+  'results.summaryCheapestVia': 'mais barato via {source}',
+  'results.summaryAria': 'Resumo da busca',
 
   /* ── busca progressiva (SSE) ── */
   'loading.title': 'Buscando em tempo real',
@@ -139,6 +152,18 @@ export const pt = {
   'sources.offline': 'sem coleta recente',
   'sources.disabled': 'desativada',
   'sources.aria': 'Saúde das fontes de busca',
+  /* T2 (aditivo): métricas por fonte — só aparecem quando o /api/sources
+     traz as chaves (auditoria com path/duration_s). */
+  'sources.bffRatio': 'BFF {v}%',
+  'sources.p50': 'p50 {v}s',
+
+  /* ── T19 — chips de buscas salvas (localStorage, teto 8) ── */
+  'favorites.title': 'Buscas salvas',
+  'favorites.hint': 'Clique para buscar de novo',
+  'favorites.aria': 'Buscar de novo {o} para {d}',
+  'favorites.chip': '{o} → {d} · {date}',
+  'favorites.roundTrip': 'ida & volta',
+  'favorites.pax': '{n} pessoas',
 
   /* ── autocomplete de cidades (CityInput) ── */
   'cities.notfound': 'Nenhuma cidade encontrada, tente outra ortografia',
@@ -189,6 +214,11 @@ export const pt = {
   'card.buyAll': 'Comprar Todos os Trechos (Abrir {n} Abas)',
   'card.goBuy': 'Ir para Compra',
   'card.closeEsc': 'Fechar (ESC)',
+  /* T3 (aditivo) — comodidades/terminal/desconto/export ICS (dados não são traduzidos) */
+  'card.amenitiesMore': '+{n}',
+  'card.terminal': 'Sai de {name}',
+  'card.ics': 'Exportar .ics',
+  'card.icsAria': 'Exportar itinerário em .ics',
 
   /* ── página /privacidade ── */
   'privacy.back': 'Voltar para a busca',

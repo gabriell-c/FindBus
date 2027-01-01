@@ -16,13 +16,40 @@ export interface SourceRow {
   name: string;
   enabled: boolean;
   last_success?: string | null;
+  /* T2 (aditivo): métricas por fonte da janela recente da auditoria.
+     `undefined` = campo ausente (build antigo → escondido); `null` =
+     backend novo sem estado para a fonte (igual success_rate). */
+  path_bff_ratio?: number | null;
+  p50_latency_s?: number | null;
 }
 
 type SourcesList = Array<Record<string, unknown>>;
-type SourcesMap = Record<string, { enabled?: unknown; last_success?: unknown; note?: unknown }>;
+type SourcesMap = Record<
+  string,
+  {
+    enabled?: unknown;
+    last_success?: unknown;
+    note?: unknown;
+    /* T2 (aditivo): métricas opcionais — o shape antigo não as traz. */
+    path_bff_ratio?: unknown;
+    p50_latency_s?: unknown;
+  }
+>;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** T2 (aditivo): lê a métrica quando ela é number finito (campo ausente ou valor não numérico → undefined). */
+function metricsOf(entry: Record<string, unknown>): Pick<SourceRow, 'path_bff_ratio' | 'p50_latency_s'> {
+  const out: Pick<SourceRow, 'path_bff_ratio' | 'p50_latency_s'> = {};
+  if (typeof entry.path_bff_ratio === 'number' && Number.isFinite(entry.path_bff_ratio)) {
+    out.path_bff_ratio = entry.path_bff_ratio;
+  }
+  if (typeof entry.p50_latency_s === 'number' && Number.isFinite(entry.p50_latency_s)) {
+    out.p50_latency_s = entry.p50_latency_s;
+  }
+  return out;
 }
 
 /** Extrai as linhas de fontes dos dois shapes possíveis; null = não reconhecido. */
@@ -38,6 +65,7 @@ export function parseSourcesPayload(data: unknown): SourceRow[] | null {
         name: String(s.name),
         enabled: s.enabled !== false,
         last_success: typeof s.last_success === 'string' ? s.last_success : null,
+        ...metricsOf(s),
       }));
     return rows.length > 0 ? rows : null;
   }
@@ -56,6 +84,7 @@ export function parseSourcesPayload(data: unknown): SourceRow[] | null {
         name,
         enabled: entry.enabled !== false,
         last_success: typeof entry.last_success === 'string' ? entry.last_success : null,
+        ...metricsOf(entry),
       };
     });
     return rows;
@@ -106,6 +135,12 @@ export function SourcesPanel() {
       <span className="tracking-[0.18em] uppercase font-medium">{t('sources.title')}</span>
       {rows.map((row) => {
         const status = statusOf(row);
+        /* T2 (aditivo): métricas só quando o /api/sources traz as chaves
+           (build novo com auditoria); ausentes → nada (oculto, como todo
+           o resto do painel para builds antigos). */
+        const metrics: string[] = [];
+        if (row.path_bff_ratio != null) metrics.push(t('sources.bffRatio', { v: Math.round(row.path_bff_ratio * 100) }));
+        if (row.p50_latency_s != null) metrics.push(t('sources.p50', { v: row.p50_latency_s }));
         return (
           <span key={row.name} className="inline-flex items-center gap-1.5" title={t(status.key)}>
             <span
@@ -114,6 +149,12 @@ export function SourcesPanel() {
               style={{ background: status.color }}
             />
             <span style={{ color: row.enabled ? 'var(--ink-3)' : 'var(--muted)' }}>{row.name}</span>
+            {metrics.length > 0 && (
+              <span className="inline-flex items-center gap-1 tabular-nums" style={{ color: 'var(--muted)' }}>
+                <span aria-hidden>·</span>
+                <span>{metrics.join(' · ')}</span>
+              </span>
+            )}
           </span>
         );
       })}

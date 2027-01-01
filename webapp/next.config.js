@@ -71,6 +71,13 @@ const nextConfig = {
         source: '/api/sources',
         destination: `${apiBase}/api/sources`,
       },
+      // T20 — barra de min-preço por dia da grade de datas (fan-out
+      // cache-first no backend; teto de 14 dias). Aditivo: endpoint novo
+      // (backend antigo sem ele → a barra se oculta silenciosamente).
+      {
+        source: '/api/prices/calendar',
+        destination: `${apiBase}/api/prices/calendar`,
+      },
     ];
   },
 }

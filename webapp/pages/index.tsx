@@ -2,14 +2,33 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import type { ReactNode, KeyboardEvent as ReactKeyboardEvent, SVGProps } from 'react';
 import Head from 'next/head';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { CityInput } from '../components/CityInput';
 import { ResultCard } from '../components/ResultCard';
 import SkeletonCard from '../components/SkeletonCard';
+import { ResultsSummary } from '../components/ResultsSummary';
 import { DateGrid } from '../components/DateGrid';
 import { LanguageSelector } from '../components/LanguageSelector';
-import { SourcesPanel } from '../components/SourcesPanel';
 import { useI18n } from '../i18n';
+import { usePrefersReducedMotion } from '../lib/motion';
+import { parseUrlState, serializeUrlState, applyUrlState } from '../lib/url-state';
+import {
+  type SavedSearch,
+  loadFavorites,
+  saveFavorites,
+  withFavorite,
+  favoriteSignature,
+} from '../lib/favorites';
 import type { SearchBody, SearchResponse, Trip } from '../types/trip';
+
+/* T24 — code-split: o painel de fontes (fetch de /api/sources + render)
+   sai do primeiro paint; pré-carrega em background e o fallback nulo
+   mantém a área em branco durante a carga (o comportamento "oculto" do
+   panel — fallback silencioso — é idêntico). */
+const SourcesPanel = dynamic(
+  () => import('../components/SourcesPanel').then((m) => m.SourcesPanel),
+  { loading: () => null },
+);
 
 /* P04/Q27 — a busca sai por URL RELATIVA '/api/search': os rewrites do
    next.config.js a fazem proxy para o backend (API_BASE_INTERNAL) no server
@@ -106,6 +125,8 @@ const Filter = ({ s }: { s?: number }) => <I s={s}><polygon points="22 3 2 3 10 
 const SortAZ = ({ s }: { s?: number }) => <I s={s}><path d="M3 6h13M3 12h9M3 18h5M17 8l3-3 3 3M20 5v14" /></I>;
 const Ticket = ({ s }: { s?: number }) => <I s={s}><path d="M2 9a3 3 0 010 6v4a1 1 0 001 1h18a1 1 0 001-1v-4a3 3 0 010-6V5a1 1 0 00-1-1H3a1 1 0 00-1 1v4z" /><path d="M13 5v2M13 17v2M13 11v2" /></I>;
 const Clock = ({ s }: { s?: number }) => <I s={s}><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></I>;
+const Users = ({ s }: { s?: number }) => <I s={s}><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" /></I>;
+const Star = ({ s }: { s?: number }) => <I s={s}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></I>;
 const XMark = ({ s }: { s?: number }) => <I s={s}><path d="M18 6L6 18M6 6l12 12" /></I>;
 const Kbd = ({ s }: { s?: number }) => <I s={s}><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M12 10h.01M17 10h.01M7 14h10" /></I>;
 
@@ -135,16 +156,19 @@ interface MagneticButtonProps {
   disabled?: boolean;
   loading?: boolean;
 }
-function MagneticButton({ children, onClick, disabled, loading }: MagneticButtonProps) {
+export function MagneticButton({ children, onClick, disabled, loading }: MagneticButtonProps) {
   const ref = useRef<HTMLButtonElement>(null);
   const [off, setOff] = useState({ x: 0, y: 0 });
   const [hv, setHv] = useState(false);
+  /* T21 — com prefers-reduced-motion, o transform JS (seguir o mouse)
+     desliga: o botão continua clicável, só não se move. */
+  const reduced = usePrefersReducedMotion();
   const { t } = useI18n();
   return (
     <button
       ref={ref}
       onMouseMove={(e) => {
-        if (!ref.current) return;
+        if (reduced || !ref.current) return;
         const r = ref.current.getBoundingClientRect();
         setOff({ x: (e.clientX - r.left - r.width / 2) * 0.14, y: (e.clientY - r.top - r.height / 2) * 0.28 });
       }}
@@ -155,7 +179,7 @@ function MagneticButton({ children, onClick, disabled, loading }: MagneticButton
       className="group relative w-full mt-7 py-4 rounded-2xl overflow-hidden font-semibold text-[17px] tracking-wide disabled:opacity-40 disabled:cursor-not-allowed transition-[box-shadow] duration-500"
       style={{
         background: 'var(--btn-bg)', color: 'var(--btn-text)',
-        transform: `translate(${off.x}px, ${off.y}px)`,
+        transform: reduced ? undefined : `translate(${off.x}px, ${off.y}px)`,
         transition: hv ? 'transform .15s ease-out, box-shadow .5s' : 'transform .55s cubic-bezier(.16,1,.3,1), box-shadow .5s',
       }}
     >
@@ -175,22 +199,25 @@ function MagneticButton({ children, onClick, disabled, loading }: MagneticButton
 }
 
 /* ═══════════════════ SPOTLIGHT CARD ═══════════════════ */
-function Spotlight({ children, delay = 0 }: { children: ReactNode; delay?: number }) {
+export function Spotlight({ children, delay = 0 }: { children: ReactNode; delay?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: 50, y: 50 });
   const [hv, setHv] = useState(false);
+  /* T21 — com prefers-reduced-motion, o spot não segue o mouse e o
+     scale JS fica desligado (o gradiente continua estático, no centro). */
+  const reduced = usePrefersReducedMotion();
   return (
     <div ref={ref}
       onMouseMove={(e) => {
-        if (!ref.current) return;
+        if (reduced || !ref.current) return;
         const r = ref.current.getBoundingClientRect();
         setPos({ x: ((e.clientX - r.left) / r.width) * 100, y: ((e.clientY - r.top) / r.height) * 100 });
       }}
       onMouseEnter={() => setHv(true)} onMouseLeave={() => setHv(false)}
       className="relative animate-[fadeUp_.6s_ease-out_both]" style={{ animationDelay: `${delay}ms` }}>
       <div className="pointer-events-none absolute inset-0 z-20 rounded-2xl transition-opacity duration-300"
-        style={{ opacity: hv ? 1 : 0, background: `radial-gradient(420px circle at ${pos.x}% ${pos.y}%, var(--gold-bg), transparent 55%)` }} />
-      <div className={`transition-transform duration-500 ease-[cubic-bezier(.16,1,.3,1)] ${hv ? 'scale-[1.005]' : 'scale-100'}`}>
+        style={{ opacity: hv ? 1 : 0, background: `radial-gradient(420px circle at ${reduced ? 50 : pos.x}% ${reduced ? 50 : pos.y}%, var(--gold-bg), transparent 55%)` }} />
+      <div className={`transition-transform duration-500 ease-[cubic-bezier(.16,1,.3,1)] ${hv && !reduced ? 'scale-[1.005]' : 'scale-100'}`}>
         {children}
       </div>
     </div>
@@ -244,7 +271,14 @@ export default function Home() {
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
   const [sort, setSort] = useState('price');
+  /* T10/T18 — passageiros da busca (1..9; default 1 = comportamento antigo
+     exato: a chave de cache só muda, aditivamente, com >1). */
+  const [passengers, setPassengers] = useState(1);
   const [companyFilter, setCompanyFilter] = useState('');
+  /* T19 — chips de buscas salvas (localStorage; teto 8; re-executa em 1
+     clique). Estado em memória: storage bloqueado (modo privado) segue
+     valendo na sessão, padrão do tema. */
+  const [favorites, setFavorites] = useState<SavedSearch[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
   const resultsRef = useRef<HTMLDivElement>(null);
   /* Q18/W-1 — a badge 'Sistema online' era decorativa: agora sonda a API
@@ -265,10 +299,27 @@ export default function Home() {
        conhece a data atual, então o SSR renderiza '' (neutro) e o effect
        preenche. O react-hooks/set-state-in-effect é um false positive neste
        caso: a inicialização pós-mount de um valor client-only é o padrão
-       recomendado para evitar o mismatch (react.dev/learn). */
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setDepartureDate(toISODate(new Date()));
+       recomendado para evitar o mismatch (react.dev/learn).
+       T18 — deep-link/reload: o card parte do location.search (novo = vazio,
+       e a data volta a ser 'hoje', como antes).
+       T19 — busca persistida no navegador (guarda de modo privado interna). */
+    /* eslint-disable react-hooks/set-state-in-effect */
+    const u = parseUrlState(window.location.search);
+    setOrigin(u.origin);
+    setDestination(u.destination);
+    setSort(u.sort);
+    setPassengers(u.passengers);
+    setDepartureDate(u.date || toISODate(new Date()));
+    setFavorites(loadFavorites());
+    /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
+
+  /* T18 — espelha o estado do card na URL (history.replaceState, sem nova
+     entrada de navegação): reload/deep-link reconstroem a busca. Defaults
+     (sort 'price', 1 passageiro, campos vazios) não poluem a URL. */
+  useEffect(() => {
+    applyUrlState(serializeUrlState({ origin, destination, date: departureDate, sort, passengers }));
+  }, [origin, destination, departureDate, sort, passengers]);
 
   useEffect(() => {
     /* W-1 — sonda de saúde leve: GET /api/health → 200 {"status":"ok"}; só
@@ -302,7 +353,9 @@ export default function Home() {
       setStreamResults([]);
       setLoading(false);
     }
-  }, []);
+    /* Setters do useState (estáveis): dependências explícitas para o
+       React Compiler preservar a memoização (preserve-manual-memoization). */
+  }, [setCanceled, setStreamResults, setLoading]);
 
   /* WEB-F2 — unmount: fecha stream em voo, aborta o POST pendente e
      limpa o timer de 5 min (evita callbacks num componente desmontado). */
@@ -355,8 +408,18 @@ export default function Home() {
     if (!roundTrip && departureDate) setReturnDate(departureDate); else setReturnDate('');
   };
 
-  const fetchTrips = async (pageO?: number, sortO?: string, compO?: string) => {
+  /* T19 — re-execução de busca salva: o fetch carrega os PRÓPRIOS valores
+     do chip (o setState é assíncrono; sem isso, a busca sairia com o card
+     ainda no estado antigo). */
+  const fetchTrips = async (
+    pageO?: number,
+    sortO?: string,
+    compO?: string,
+    searchO?: { origin: string; destination: string; date: string; returnDate?: string; passengers?: number }
+  ) => {
     const tp = pageO ?? page, ts = sortO ?? sort, tc = compO ?? companyFilter;
+    const s = searchO ?? { origin, destination, date: departureDate, returnDate };
+    const pax = searchO?.passengers ?? passengers;
     const first = tp === 1;
     if (first) {
       setLoading(true);
@@ -434,8 +497,10 @@ export default function Home() {
        Mantido intacto — o streaming é um aprimoramento, não uma troca. */
     const postSearch = async () => {
       try {
-        const body: SearchBody = { origin, destination, date: departureDate };
-        if (returnDate) body.return_date = returnDate;
+        const body: SearchBody = { origin: s.origin, destination: s.destination, date: s.date };
+        if (s.returnDate) body.return_date = s.returnDate;
+        /* T10 — só envia com >1 (ausente = 1 pax, contrato antigo exato). */
+        if (pax > 1) body.passengers = pax;
         const params = new URLSearchParams({
           page: String(tp),
           pageSize: String(pageSize),
@@ -505,15 +570,17 @@ export default function Home() {
         return;
       }
       const params = new URLSearchParams({
-        origin,
-        destination,
-        date: departureDate,
+        origin: s.origin,
+        destination: s.destination,
+        date: s.date,
         page: String(tp),
         pageSize: String(pageSize),
         sort: ts,
       });
-      if (returnDate) params.set('return_date', returnDate);
+      if (s.returnDate) params.set('return_date', s.returnDate);
       if (tc) params.set('filterCompany', tc);
+      /* T10 — só entra no query com >1 (ausente = 1 pax, contrato antigo). */
+      if (pax > 1) params.set('passengers', String(pax));
       const es = new EventSource(`/api/search/stream?${params.toString()}`);
       streamRef.current = es;
       ownStream = es;
@@ -603,7 +670,48 @@ export default function Home() {
       setError(t('search.errorReturnBefore'));
       return;
     }
+    /* T19 — busca vira chip (dedupe + teto 8 na lib; storage bloqueado só
+       persiste em memória — o chip continua re-execuando na sessão). */
+    const fav: SavedSearch = {
+      origin,
+      destination,
+      date: departureDate,
+      sort,
+      passengers,
+      ...(roundTrip && returnDate ? { return_date: returnDate } : {}),
+    };
+    const nextFavs = withFavorite(favorites, fav);
+    setFavorites(nextFavs);
+    saveFavorites(nextFavs);
     setPage(1); setHasSearched(true); fetchTrips(1, sort, companyFilter);
+  };
+
+  /* T19 — re-execução em 1 clique: aplica as cidades/datas/ordenação/
+     passageiros do chip NO card e busca com os PRÓPRIOS valores do chip
+     (override no fetch, sem esperar o ciclo de estado assíncrono). */
+  const runFavorite = (fav: SavedSearch) => {
+    setOrigin(fav.origin);
+    setDestination(fav.destination);
+    setDepartureDate(fav.date);
+    setReturnDate(fav.return_date ?? '');
+    setRoundTrip(Boolean(fav.return_date));
+    setSort(fav.sort);
+    setPassengers(fav.passengers);
+    setCompanyFilter('');
+    setPage(1);
+    setHasSearched(true);
+    fetchTrips(
+      1,
+      fav.sort,
+      '',
+      {
+        origin: fav.origin,
+        destination: fav.destination,
+        date: fav.date,
+        returnDate: fav.return_date,
+        passengers: fav.passengers,
+      }
+    );
   };
   const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => { if (e.key === 'Enter') { e.preventDefault(); handleSearch(); } };
 
@@ -753,7 +861,16 @@ export default function Home() {
               <div className={`grid grid-cols-1 ${roundTrip ? 'md:grid-cols-2' : ''} gap-4`}>
                 {/* Q17 — calendário livre (input type="date") + atalhos; Q16 —
                    a volta não pode cair antes da ida (minDate). */}
-                <DateGrid onDateSelect={setDepartureDate} selectedDate={departureDate} label={t('date.departure')} minDate={toISODate(new Date())} />
+                <DateGrid
+                  onDateSelect={setDepartureDate}
+                  selectedDate={departureDate}
+                  label={t('date.departure')}
+                  minDate={toISODate(new Date())}
+                  /* T20 — barra de min-preço por dia (só a grade de IDA; a de
+                     volta segue como antes — a janela de preços vale para a
+                     data que o usuário está escolhendo agora). */
+                  priceRange={origin && destination ? { origin, destination } : null}
+                />
                 {roundTrip && (
                   <div className="animate-[fadeUp_.4s_ease-out]">
                     <DateGrid onDateSelect={setReturnDate} selectedDate={returnDate} label={t('date.return')} disabled={!departureDate} minDate={departureDate || undefined} />
@@ -766,6 +883,29 @@ export default function Home() {
                   <Alert s={15} /> {t('search.returnAfterDeparture')}
                 </p>
               )}
+
+              {/* T10/T18 — nº de passageiros (1..9). Default 1 = comportamento
+                 antigo exato; com >1, a busca usa chave de cache própria
+                 (aditivo _pN) e repassa às BFFs que aceitam. O valor entra
+                 na URL espelhada (T18) quando difere de 1. */}
+              <div className="mt-5 flex items-center gap-2.5">
+                <Users s={15} />
+                <label htmlFor="findbus-passengers" className="text-[15px] font-medium" style={{ color: 'var(--muted)' }}>
+                  {t('search.passengers')}
+                </label>
+                <select
+                  id="findbus-passengers"
+                  aria-label={t('search.passengersAria')}
+                  value={passengers}
+                  onChange={(e) => setPassengers(Number(e.target.value))}
+                  className="appearance-none rounded-lg px-3 py-1.5 text-[15px] font-medium cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--gold-border)]"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                >
+                  {Array.from({ length: 9 }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>{n}</option>
+                  ))}
+                </select>
+              </div>
 
               {/* Q20 — copy honesta: o FindBus não vende e não parcela;
                  ele compara e a compra acontece no site da operadora. */}
@@ -799,6 +939,51 @@ export default function Home() {
             </div>
           </div>
         </div>
+
+        {/* ── T19 — BUSCAS SALVAS (chips; 1 clique re-executa a busca) ──
+           Persistem em localStorage (guarda de modo privado na lib); até 8,
+           mais recente primeiro; oculto quando não há busca salva. */}
+        {favorites.length > 0 && (
+          <section aria-label={t('favorites.title')} className="mt-6 animate-[fadeUp_.5s_ease-out]">
+            <div className="flex items-center gap-2.5 mb-3">
+              <Star s={14} />
+              <span className="text-[14px] tracking-[0.18em] uppercase font-medium" style={{ color: 'var(--muted)' }}>
+                {t('favorites.title')}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {favorites.map((f) => {
+                const chip = t('favorites.chip', {
+                  o: f.origin,
+                  d: f.destination,
+                  date: `${f.date.slice(8, 10)}/${f.date.slice(5, 7)}`,
+                });
+                const extras = [
+                  f.return_date ? t('favorites.roundTrip') : null,
+                  f.passengers > 1 ? t('favorites.pax', { n: f.passengers }) : null,
+                ].filter((x): x is string => x !== null);
+                return (
+                  <button
+                    key={favoriteSignature(f)}
+                    type="button"
+                    onClick={() => runFavorite(f)}
+                    title={t('favorites.hint')}
+                    aria-label={t('favorites.aria', { o: f.origin, d: f.destination })}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[14px] font-medium transition-all duration-300 hover:scale-[1.02] active:scale-95"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  >
+                    <span>{chip}</span>
+                    {extras.length > 0 && (
+                      <span className="text-[12px] font-semibold" style={{ color: 'var(--muted)' }}>
+                        {extras.join(' · ')}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* ── ERROR ── */}
         {error && (
@@ -877,6 +1062,9 @@ export default function Home() {
                   </div>
                 </div>
               </div>
+
+              {/* T23 — faixa de headline com o mínimo da busca (oculta sem resultados). */}
+              <ResultsSummary trips={results} total={total} />
 
               <div className="space-y-3">
                 {results.map((route, idx) => (
@@ -996,7 +1184,9 @@ export default function Home() {
             </p>
             {streamResults.length > 0 ? (
               <>
-                <p className="text-[16px] flex items-center gap-2 mb-5" style={{ color: 'var(--ink-3)' }}>
+                {/* T21 — aria-live="polite" anuncia o progresso ao leitor de
+                   tela a cada lote sem interromper (polite, não assertive). */}
+                <p className="text-[16px] flex items-center gap-2 mb-5" style={{ color: 'var(--ink-3)' }} aria-live="polite">
                   <Sparkles s={14} /> {t('loading.progress', { n: streamResults.length })}
                 </p>
                 <div className="space-y-3">
@@ -1059,7 +1249,7 @@ export default function Home() {
                 <button onClick={() => {
                   setOrigin(''); setDestination('');
                   setDepartureDate(toISODate(new Date()));
-                  setReturnDate(''); setCompanyFilter(''); setSort('price'); setPage(1); setHasSearched(false);
+                  setReturnDate(''); setCompanyFilter(''); setSort('price'); setPassengers(1); setPage(1); setHasSearched(false);
                   setCanceled(false); setStreamResults([]); setSearchTimedOut(false);
                 }}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-[16px] font-medium transition-all"

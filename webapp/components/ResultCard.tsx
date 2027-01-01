@@ -1,7 +1,18 @@
 import { useState, useEffect } from 'react';
-import { Modal } from './Modal';
+import dynamic from 'next/dynamic';
 import { useI18n } from '../i18n';
 import type { Trip } from '../types/trip';
+import { bookingUrlFor } from '../lib/booking';
+import { buildItineraryIcs, downloadIcs, icsFilename } from '../lib/ics';
+
+/* T24 — code-split: o modal de detalhes (e o Modal em si) sai do chunk do
+   primeiro paint; o next/dynamic pré-carrega o chunk no background e o
+   fallback nulo mantém o card estável durante a carga. O clique continua
+   idempotente (abrir de novo antes de carregar só reabre, sem efeito
+   colateral — o `open` segue controlado pelo estado do card). */
+const Modal = dynamic(() => import('./Modal').then((m) => m.Modal), {
+  loading: () => null,
+});
 
 // Modern UI/UX icons
 const Bus = () => (
@@ -42,6 +53,15 @@ const ExternalLink = () => (
   </svg>
 );
 
+/* T22 — exportar itinerário em .ics (download client-side). */
+const Ics = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 3v12" />
+    <polyline points="8 11 12 15 16 11" />
+    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+  </svg>
+);
+
 const formatTime = (isoString: string) => {
   if (!isoString) return '--:--';
   const date = new Date(isoString);
@@ -60,44 +80,6 @@ const formatDuration = (minutes: number) => {
   if (hours === 0) return `${mins}min`;
   if (mins === 0) return `${hours}h`;
   return `${hours}h ${mins}min`;
-};
-
-const isUsableBookingUrl = (url?: string): url is string => {
-  // Só aceitamos uma URL absoluta de produção, não localhost/dev nem query de busca
-  // genérica que redireciona. O backend já entrega a URL no padrão exato do
-  // provedor, então confiamos nela.
-  if (!url) return false;
-  if (/^http:\/\//.test(url)) return false; // nunca um link local (dev)
-  if (url.includes('127.0.0.1') || url.includes('localhost')) return false;
-  if (!/^https?:\/\//.test(url)) return false;
-  return true;
-};
-
-// Fallback conservador: quando o backend NÃO enviou booking_url, leva o usuário
-// à página de busca da operadora (onde ele completa a busca), em vez de um
-// deep-link que pode não resolver. Cada provedor tem a sua.
-const operatorSearchHome = (source: string): string => {
-  const src = source.toLowerCase();
-  if (src.includes('buser'))
-    return 'https://www.buser.com.br/onibus';
-  if (src.includes('flixbus'))
-    return 'https://www.flixbus.com.br';
-  if (src.includes('blablacar'))
-    return 'https://www.blablacar.com.br/';
-  if (src.includes('deonibus'))
-    return 'https://deonibus.com/passagens-de-onibus';
-  if (src.includes('queropassagem'))
-    return 'https://www.queropassagem.com.br/onibus';
-  if (src.includes('buson'))
-    return 'https://www.buson.com.br/';
-  return 'https://www.clickbus.com.br/onibus';
-};
-
-const bookingUrlFor = (source?: string, existing?: string): string => {
-  // 1) Fonte da verdade: a URL que o backend já montou no padrão do provedor.
-  if (isUsableBookingUrl(existing)) return existing;
-  // 2) Ausente/inválida → home de busca da operadora (nunca deep-link cego).
-  return operatorSearchHome(source || '');
 };
 
 
@@ -133,6 +115,25 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
     trip.source || mainLeg?.source,
     trip.booking_url
   );
+
+  /* T3 (aditivo): dados do trecho que as BFFs já pagam. Campos ausentes
+     (builds antigos / outras fontes) deixam a UI escondida — nunca quebram. */
+  const amenities = trip.amenities?.length ? trip.amenities : (mainLeg?.amenities ?? []);
+  const terminal = trip.terminal ?? mainLeg?.terminal ?? null;
+  const originalPrice =
+    trip.original_price_brl != null ? trip.original_price_brl
+    : legs.length > 0 && legs.every((l) => l.original_price_brl != null)
+      ? legs.reduce((sum, l) => sum + (l.original_price_brl ?? 0), 0)
+      : null;
+  const discountPct =
+    originalPrice != null && originalPrice > price && originalPrice > 0
+      ? Math.round(((originalPrice - price) / originalPrice) * 100)
+      : 0;
+
+  /* T22 — exporta o itinerário em .ics (client-side; 1 evento por perna). */
+  const onExportIcs = () => {
+    downloadIcs(icsFilename(trip), buildItineraryIcs(trip));
+  };
 
   return (
     <div data-testid="result-card" className="result-card group relative rounded-2xl p-5 shadow-sm hover:shadow-xl transition-all duration-300 hover:-translate-y-1"
@@ -194,6 +195,24 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
           {trip.bus_type && (
             <p className="text-xs text-[var(--muted)] mt-0.5">{trip.bus_type}</p>
           )}
+          {/* T3 — chips de comodidades: dados da BFF (não traduzidos);
+              máx. 4 visíveis + "+N". Ausentes → linha não renderiza. */}
+          {amenities.length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-1.5">
+              {amenities.slice(0, 4).map((a) => (
+                <span key={a} className="px-2 py-0.5 bg-[var(--surface-2)] border border-[var(--line)] rounded-full text-[10px] font-medium"
+                  style={{ color: 'var(--ink-3)' }}>
+                  {a}
+                </span>
+              ))}
+              {amenities.length > 4 && (
+                <span className="px-2 py-0.5 bg-[var(--surface-2)] rounded-full text-[10px] font-bold"
+                  style={{ color: 'var(--muted)' }}>
+                  {t('card.amenitiesMore', { n: amenities.length - 4 })}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Price - Large and Prominent */}
@@ -214,6 +233,14 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
               R$ {trip.direct_reference_price.toFixed(2).replace('.', ',')}
             </p>
           )}
+          {/* T3 — desconto da própria passagem (preço original riscado + %),
+              só quando a fonte traz original_price_brl > preço atual. */}
+          {discountPct > 0 && originalPrice != null && (
+            <p className="text-xs text-[var(--muted)] mt-1">
+              <span className="line-through">R$ {originalPrice.toFixed(2).replace('.', ',')}</span>{' '}
+              <span className="font-black" style={{ color: 'var(--success)' }}>-{discountPct}%</span>
+            </p>
+          )}
         </div>
       </div>
 
@@ -228,6 +255,12 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
             <p className="text-xs text-[var(--ink-3)] font-semibold">
               {trip.origin_city || trip.origin}
             </p>
+            {/* T3 — terminal/rodoviaria de partida (quando a fonte traz). */}
+            {terminal && (
+              <p className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
+                {t('card.terminal', { name: terminal })}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col items-center">
@@ -300,6 +333,17 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
         {t('card.bookingWarning')}
       </p>
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+        {/* T22 — export .ics do itinerário (download client-side, local-first). */}
+        <button
+          onClick={onExportIcs}
+          title={t('card.icsAria')}
+          aria-label={t('card.icsAria')}
+          className="py-2.5 px-4 bg-[var(--surface-2)] text-[var(--ink)] rounded-xl font-semibold text-xs sm:text-sm hover:bg-[var(--line)] transition-all duration-200 active:scale-95 flex items-center justify-center gap-1.5"
+        >
+          <Ics />
+          <span>{t('card.ics')}</span>
+        </button>
+
         <button
           onClick={() => setOpen(true)}
           className="py-2.5 px-4 bg-[var(--surface-2)] text-[var(--ink)] rounded-xl font-semibold text-xs sm:text-sm hover:bg-[var(--line)] transition-all duration-200 active:scale-95 flex items-center justify-center gap-1.5"
