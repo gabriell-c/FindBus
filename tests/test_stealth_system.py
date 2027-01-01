@@ -947,6 +947,32 @@ def test_record_bff_drift_helper(tmp_path, monkeypatch):
     assert aud2.tail(1)[0]["missing_keys"] == []
 
 
+def test_record_bff_drift_dedupes_stable_shape_zero(tmp_path, monkeypatch):
+    """P1: zero repetido com shape IGUAL e estável (sem chaves faltantes)
+    não grava bff_drift novo — evita falso alerta "shape mudou?" e a
+    absolvição de 900s do zero_results se estendendo a cada zero legítimo.
+    Shape novo ou chave faltando continua gravando (drift de verdade)."""
+    import src.scrapers.stealth.audit as audit_mod
+
+    aud = RotationAudit(path=tmp_path / "ev.jsonl")
+    monkeypatch.setattr(audit_mod, "audit", aud)
+    audit_mod.record_bff_drift(source="clickbus", exit_key="direct", shape_hash="h1")
+    assert len(aud.tail(10)) == 1
+    # mesmo zero repetido (shape estável) → sem evento novo:
+    audit_mod.record_bff_drift(source="clickbus", exit_key="direct", shape_hash="h1")
+    assert len(aud.tail(10)) == 1
+    # shape mudou → grava de novo:
+    audit_mod.record_bff_drift(source="clickbus", exit_key="direct", shape_hash="h2")
+    assert len(aud.tail(10)) == 2
+    # shape igual mas CHAVE FALTANDO (mudança estrutural) → grava:
+    audit_mod.record_bff_drift(source="clickbus", exit_key="direct", shape_hash="h2",
+                               missing_keys=["trips"])
+    assert len(aud.tail(10)) == 3
+    # outra fonte não herdou o estado (dedupe é por fonte):
+    audit_mod.record_bff_drift(source="buson", exit_key="direct", shape_hash="h1")
+    assert len(aud.tail(10)) == 4
+
+
 def test_audit_has_recent_event(tmp_path):
     """T1: só o bff_drift RECENTE (dentro da janela) da MESMA fonte absolve."""
     import json

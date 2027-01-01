@@ -141,6 +141,14 @@ class RotationAudit:
 audit = RotationAudit()
 
 
+def _last_bff_drift_shape(reader, source: str, scan: int = 500) -> str | None:
+    """P1: shape_hash do ÚLTIMO ``bff_drift`` da fonte (ou None)."""
+    for entry in reversed(reader.tail(scan)):
+        if entry.get("event") == "bff_drift" and entry.get("source") == source:
+            return entry.get("shape_hash")
+    return None
+
+
 def record_bff_drift(*, source: str, exit_key: str, shape_hash: str,
                      missing_keys: list[str] | None = None) -> None:
     """T1 (sentinela de drift): a BFF respondeu mas o parser extraiu ZERO
@@ -153,11 +161,24 @@ def record_bff_drift(*, source: str, exit_key: str, shape_hash: str,
     puni a saída — é exatamente esse evento que faz o block detector
     atribuir o ``zero_results`` à fonte, não ao IP (ver
     ``block_detector.recent_bff_drift``).
+
+    P1 (falso positivo): um zero com shape IDÊNTICO ao último
+    ``bff_drift`` da fonte e SEM chaves faltantes é um zero legítimo
+    repetido (ex.: rota sem oferta num dia), não drift — não grava,
+    evitando alerta "shape mudou?" falso e a absolvição prolongada do
+    ``zero_results``. Shape novo ou chave faltando continua gravando.
     """
+    keys = list(missing_keys or [])
+    if not keys and _last_bff_drift_shape(audit, source) == shape_hash:
+        log.debug(
+            "record_bff_drift: zero com shape estável p/ %s — "
+            "não é drift, sem novo evento", source,
+        )
+        return
     audit.record(
         "bff_drift",
         exit_key=exit_key,
         source=source,
         shape_hash=shape_hash,
-        missing_keys=list(missing_keys or []),
+        missing_keys=keys,
     )
