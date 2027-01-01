@@ -90,20 +90,12 @@ jobs:
       - name: Run fast test suite
         run: uv run pytest tests/ -q --ignore=tests/test_e2e_browser.py
 
-      # Coverage (CV-1): an EXPLICIT target — `--cov` is deliberately NOT in
-      # the [tool.pytest] addopts, so the fast gate above stays lean (no
-      # measurement overhead, no coverage.json churn). This step measures
-      # src/ with pytest-cov: `term:skip-covered` prints only the files
-      # below 100% plus the TOTAL % line; `json:coverage.json` feeds the
-      # artifact below (read it per docs/ci.md, "Cobertura").
-      - name: Run coverage report (pytest-cov)
-        run: uv run pytest tests/ --cov=src --cov-report=term:skip-covered --cov-report=json:coverage.json -q --ignore=tests/test_e2e_browser.py
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-report
-          path: coverage.json
+      # T29 (2027-01): the instrumented coverage pass (`--cov=src` +
+      # `coverage-report` artifact) MOVED to the daily `integration` job in
+      # integration-daily.yml — coverage is observed, not gated, so the PR
+      # gate no longer pays a full second suite pass. The artifact keeps
+      # its name (`coverage-report`), now under the daily run. Measured
+      # minutes/job + rationale: docs/ci.md "Cobertura (CV-1)".
 
   fast-windows:
     name: fast — lint + unit tests (Windows)

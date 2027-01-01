@@ -4,8 +4,8 @@ GitHub Actions pipelines for FindBus. Files:
 
 | File | Triggers | Purpose |
 |---|---|---|
-| `.github/workflows/ci.yml` | push / PR to `main` | Fast gates: lint + no-network test suite (linux + windows) + cobertura pytest-cov com artifact `coverage-report` (CV-1), webapp build + component tests (vitest) |
-| `.github/workflows/integration-daily.yml` | daily cron (`0 12 * * *` UTC) + manual dispatch | Real-network tests (`-m integration`) + offline/deterministic browser e2e |
+| `.github/workflows/ci.yml` | push / PR to `main` | Fast gates: lint + no-network test suite (linux + windows) + webapp build + component tests (vitest) |
+| `.github/workflows/integration-daily.yml` | daily cron (`0 12 * * *` UTC) + manual dispatch | Real-network tests (`-m integration`) + offline/deterministic browser e2e + cobertura pytest-cov com artifact `coverage-report` (CV-1, movido p/ cá no T29/2027-01) |
 | — | — | Dependency updates are **manual** (dependabot desativado em 2026-12; sem PRs semanais) |
 
 ## Design principles
@@ -34,9 +34,11 @@ same ref are cancelled by newer pushes).
 
 ### `fast` (ubuntu-latest) / `fast-windows` (windows-latest)
 
-Passos 1–3 valem para os dois jobs; **o passo 4 (cobertura) existe só no
-job `fast`** — o `fast-windows` só roda lint + suíte rápida (paridade de
-plataforma, sem o overhead do 2º passe instrumentado).
+Passos 1–3 valem para os dois jobs. **O passo antigo 4 (cobertura) foi
+removido daqui no T29 (2027-01)** — o 2º passe instrumentado (`--cov=src`)
+agora roda no job diário `integration` (integration-daily.yml) para manter o
+gate de PR enxuto; ver "Cobertura (CV-1)" abaixo (localização + minutos
+medidos).
 
 1. `astral-sh/setup-uv@v10.4.2` (uv `0.12.x`, Python `3.13`, `enable-cache: true` keyed
    on `uv.lock`), then `uv sync --locked --extra dev --extra backend` —
@@ -64,19 +66,15 @@ plataforma, sem o overhead do 2º passe instrumentado).
    The fast suite stays seconds on a runner (the test count grows with
    the repo — 302 at the time of writing, plus 4 `integration`-marked
    tests deselected by the addopt).
-4. **Coverage (CV-1, explicit target):**
-   `pytest tests/ --cov=src --cov-report=term:skip-covered
-   --cov-report=json:coverage.json -q --ignore=tests/test_e2e_browser.py`
-   — a second, instrumented pass of the fast suite that prints the
-   `TOTAL` line (the `term:skip-covered` report lists only the files
-   below 100%) and writes `coverage.json`, uploaded as the
-   `coverage-report` artifact (`actions/upload-artifact@v7`). `--cov`
-   is deliberately **not** in the `[tool.pytest]` addopts, so the gate
-   in step 3 stays lean and the fast gate does not fail on coverage
-   percentage (no floor/threshold is enforced — coverage is observed,
-   not gated). How to read the artifact: "Cobertura (CV-1)" below.
-   Cost: one extra suite run (~1–3 min on a runner); still inside the
-   job's `timeout-minutes: 10` budget.
+4. **Cobertura — movido para o job diário (T29, 2027-01):** este passo não
+   existe mais em `ci.yml`. O 2º passe instrumentado da suíte rápida
+   (`--cov=src`, artifact `coverage-report`) rodou no PR a cada push/PR
+   (~1–3 min de job extra medidos); a cobertura é observada e **não é
+   gate**, então o custo de PR não se justificava. Ele agora roda no job
+   diário `integration` (`integration-daily.yml`), ANTES da suíte de rede
+   real (uma falha de rede não afasta o artifact de cobertura). Ver a
+   seção "Cobertura (CV-1)" — lá está a localização nova + a medição de
+   minutos por job.
 
 ### `webapp` (ubuntu-latest)
 
@@ -236,11 +234,36 @@ confere-se 2026-12-31):
   `[tool.pytest] addopts` continua apenas `-m 'not integration'` —
   o gate rápido (passo 3 acima) não paga overhead de medição e
   cobertura **não é floor/gate**: o % é observado, não bloqueante.
-- O alvo explícito é o passo 4 do job `fast` (ci.yml): um segundo
-  passe da suíte rápida instrumentado (`--cov=src`) que escreve
-  `coverage.json` e o sobe como artifact **`coverage-report`**.
+- **T29 (2027-01): localização atual do alvo explícito.** O 2º passe
+  instrumentado (`--cov=src`) foi **removido do job `fast` de PR**
+  (`ci.yml`) e movido para o job diário **`integration`**
+  (`integration-daily.yml`), rodando **antes** da suíte de rede real
+  (uma falha de rede não afasta o artifact). O artifact continua
+  `coverage-report` (o mesmo nome, agora sob o run diário) via
+  `actions/upload-artifact@v7`.
 
-**Como ler o artifact** (em qualquer run do `fast`):
+**Medição de custo por job (T29 — `gh api`, leitura de ~10 runs por
+workflow, 2027-01-01):**
+
+| Job (workflow) | min | mediana | máx | n |
+|---|---|---|---|---|
+| `fast` (ci.yml) | 0.5 | 0.7 | 1.2 | 10 |
+| `fast-windows` (ci.yml) | 0.9 | 1.1 | 1.4 | 10 |
+| `webapp` (ci.yml) | 0.4 | 0.6 | 0.7 | 10 |
+| `integration` (diário) | 7.6 (sucesso) | 8.8 | 16.7 | 10 |
+| `e2e` (diário) | 1.7 | 2.1 | 2.3 | 8 |
+
+- O job `fast` ubuntu (0.5–1.2 min, mediana 0.7) era medido COM o 2º
+  passe instrumentado incluído; a API não expõe duração por passo
+  (`steps` chega vazio), então a economia por PR fica da ordem de um
+  passe extra da suíte rápida (a referência antiga citava ~1–3 min no
+  runner; o job medido total ~0.7 min sugere bem menos na prática com
+  o cache do uv). A referência nova sai no primeiro run diário pós-T29.
+- O job diário `integration` (mediana ~9 min, rede real; 2 runs de
+  falha <0.2 min e 1 cancelado a 30 min na janela medida) ganha o passe
+  de cobertura dentro do orçamento `timeout-minutes: 60` com folga.
+
+**Como ler o artifact** (em qualquer run diário do `integration`, 12:00 UTC):
 
 1. Na página do run, seção *Artifacts* → baixar **`coverage-report`**
    (contém `coverage.json`).
@@ -284,9 +307,10 @@ uv run ruff check src/ tests/
 # 3. Fast suite (hermetic test_e2e.py in; browser e2e out)
 uv run pytest tests/ -q --ignore=tests/test_e2e_browser.py
 
-# 3b. Coverage (CV-1 — same explicit target as the CI `fast` job;
-#     writes coverage.json at the repo root: a generated artifact,
-#     review the numbers and delete it — do not commit)
+# 3b. Coverage (CV-1 — T29: alvo diário no job `integration` de
+#     integration-daily.yml, não mais no `fast` de PR; escreve
+#     coverage.json na raiz do repo: artifact gerado, revise os
+#     números e apague — não commite)
 uv run pytest tests/ --cov=src --cov-report=term:skip-covered --cov-report=json:coverage.json -q --ignore=tests/test_e2e_browser.py
 
 # 4. Webapp build + component tests
