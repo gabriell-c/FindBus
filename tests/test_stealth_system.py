@@ -1221,3 +1221,177 @@ def test_doctor_sources_health_section(monkeypatch):
     assert sh["drift_events_in_window"] == 1
     # print_report sobrevive à seção nova
     doctor.print_report(rep)
+
+
+# ── Caminho browser (fallback Camoufox): modelo fpgen em caminho não-ASCII ──
+
+def _fake_fpgen_model(tmp_path, *, with_dat=False, corrupt_dat=False, missing_zst=False,
+                      pin_expected=None, pin_sha="0" * 64):
+    """Modelo fpgen sintético (em tmp) + pin do camoufox — sem tocar o venv real."""
+    import hashlib
+    import json
+
+    import zstandard
+
+    data = tmp_path / "fpgen" / "data"
+    data.mkdir(parents=True)
+    payload = b"VALUES-DAT-PAYLOAD-" + b"x" * 64
+    zst_blobs = {
+        "fingerprint-network.json.zst": zstandard.ZstdCompressor().compress(b"network"),
+        "values.json.zst": zstandard.ZstdCompressor().compress(b"values-json"),
+        "values.dat.zst": zstandard.ZstdCompressor().compress(payload),
+    }
+    for name, blob in zst_blobs.items():
+        if not missing_zst:
+            (data / name).write_bytes(blob)
+    pin = tmp_path / "fpgen-model.json"
+    pin.write_text(json.dumps({
+        "tag": "model-test",
+        "sha256": pin_sha,
+        "decompressed_sha256": {"values.dat": (
+            pin_expected if pin_expected is not None else hashlib.sha256(payload).hexdigest())},
+    }), encoding="utf-8")
+    (data / ".pinned-model").write_text(pin_sha + "\n", encoding="utf-8")
+    if with_dat:
+        (data / "values.dat").write_bytes(payload if not corrupt_dat else b"corrompido")
+    return data, pin, payload
+
+
+def test_camoufox_fpgen_repair_selective(tmp_path):
+    """C1: descomprime SOMENTE values.dat (os 3 .zst ficam intactos — exigência
+    do guard is_pinned do camoufox); o hash é assertado contra o pin; idempotente."""
+    import hashlib
+
+    from src.scrapers.stealth.camoufox_fpgen import repair_values_dat
+
+    data, pin, payload = _fake_fpgen_model(tmp_path)
+    res = repair_values_dat(data_dir=data, pin_path=pin)
+    assert res["status"] == "repaired"
+    assert (data / "values.dat").read_bytes() == payload
+    assert res["sha256"] == hashlib.sha256(payload).hexdigest()
+    for name in ("fingerprint-network.json.zst", "values.dat.zst", "values.json.zst"):
+        assert (data / name).exists()
+
+    # idempotente: values.dat já correto → não reescreve nada
+    res2 = repair_values_dat(data_dir=data, pin_path=pin)
+    assert res2["status"] == "ok"
+
+    # hash divergente → reescreve do .zst (o .zst continua intacto)
+    (data / "values.dat").write_bytes(b"lixo")
+    res3 = repair_values_dat(data_dir=data, pin_path=pin)
+    assert res3["status"] == "repaired"
+    assert (data / "values.dat").read_bytes() == payload
+
+
+def test_camoufox_fpgen_repair_pin_mismatch_raises(tmp_path):
+    """Assert do hash fixo: descompresso != valor do pin → para sem deixar
+    arquivo (escrita atômica: só substitui quando o hash confere)."""
+    from src.scrapers.stealth.camoufox_fpgen import repair_values_dat
+
+    data, pin, _ = _fake_fpgen_model(tmp_path, pin_expected="f" * 64)
+    with pytest.raises(ValueError, match="pin do camoufox"):
+        repair_values_dat(data_dir=data, pin_path=pin)
+    assert not (data / "values.dat").exists()
+
+
+def test_camoufox_fpgen_repair_missing_model(tmp_path):
+    """Sem .zst nem .dat → model_incomplete (aponta p/ uv sync / fpgen fetch)."""
+    from src.scrapers.stealth.camoufox_fpgen import repair_values_dat
+
+    data, pin, _ = _fake_fpgen_model(tmp_path, missing_zst=True)
+    res = repair_values_dat(data_dir=data, pin_path=pin)
+    assert res["status"] == "model_incomplete"
+    assert "fpgen fetch" in res["error"]
+
+
+def test_camoufox_fpgen_repair_no_fpgen(tmp_path, monkeypatch):
+    """fpgen ausente (resolução real None) → error honesto, sem exception."""
+    import src.scrapers.stealth.camoufox_fpgen as cf
+
+    monkeypatch.setattr(cf, "_fpgen_data_dir", lambda: None)
+    res = cf.repair_values_dat()
+    assert res["status"] == "error"
+
+
+def test_collect_browser_fallback_states(tmp_path, monkeypatch):
+    """C2: a seção JSON do doctor cobre os estados reais — hermetic (caminhos
+    sintéticos, probe do indexed_zstd desligado, cache de binário vazio)."""
+    import src.scrapers.stealth.camoufox_fpgen as cf
+
+    empty_cache = tmp_path / "bin-cache"  # não existe → binário ausente
+    kwargs = dict(binary_cache_dir=empty_cache, probe_indexed_zstd=False)
+
+    # needs_repair: .zst em ordem, values.dat ausente (o estado que quebra a dev)
+    data, pin, _ = _fake_fpgen_model(tmp_path)
+    rep = cf.collect_browser_fallback(data_dir=data, pin_path=pin, **kwargs)
+    assert rep["status"] == "needs_repair"
+    assert rep["fpgen"]["values_dat"]["state"] == "missing"
+    assert rep["fpgen"]["pinned"] is True
+    assert "camoufox_fpgen" in rep["hint"]
+    assert rep["browser_binary"]["installed"] is False
+
+    # ok: pós-reparo (values.dat com o hash do pin)
+    cf.repair_values_dat(data_dir=data, pin_path=pin)
+    rep = cf.collect_browser_fallback(data_dir=data, pin_path=pin, **kwargs)
+    assert rep["status"] == "ok"
+    assert rep["fpgen"]["values_dat"]["state"] == "ok"
+
+    # hash_mismatch: values.dat corrompido
+    (data / "values.dat").write_bytes(b"lixo")
+    rep = cf.collect_browser_fallback(data_dir=data, pin_path=pin, **kwargs)
+    assert rep["status"] == "hash_mismatch"
+
+    # model_incomplete: dir sem .zst nem .dat
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    rep = cf.collect_browser_fallback(data_dir=bare, pin_path=pin, **kwargs)
+    assert rep["status"] == "model_incomplete"
+
+    # camoufox_missing: a deteção de versão é monkeypatchada
+    monkeypatch.setattr(cf, "_camoufox_version", lambda: (False, None))
+    rep = cf.collect_browser_fallback(data_dir=bare, pin_path=pin, **kwargs)
+    assert rep["status"] == "camoufox_missing"
+    assert rep["camoufox"]["installed"] is False
+
+
+def test_doctor_browser_fallback_section(monkeypatch):
+    """C2: collect() carrega a seção browser_fallback (JSON) e o print_report
+    (texto) sobrevive — mesmo padrão dos testes de seção do doctor."""
+    import tempfile
+    import threading
+
+    from src.scrapers.stealth import doctor
+    from src.scrapers.stealth.orchestrator import StealthOrchestrator
+    from src.scrapers.stealth.exit_pool import ExitPool
+    from src.scrapers.stealth.block_detector import BlockDetector
+    from src.scrapers.stealth.identity import IdentityManager
+    from src.scrapers.stealth.audit import RotationAudit
+
+    tmp = tempfile.mkdtemp()
+    o = StealthOrchestrator.__new__(StealthOrchestrator)
+    o.pool = ExitPool(state_file=f"{tmp}/pool.json")
+    o.detector = BlockDetector(state_file=f"{tmp}/susp.json")
+    o.identities = IdentityManager(root=f"{tmp}/ids")
+    o._pairs = {}
+    o._flags = {}
+    o._lock = threading.Lock()
+    monkeypatch.setattr(doctor, "orchestrator", o)
+    monkeypatch.setattr(doctor, "audit", RotationAudit(path=f"{tmp}/ev.jsonl"))
+
+    fake_section = {
+        "camoufox": {"installed": True, "version": "0.5.9"},
+        "browser_binary": {"installed": True, "active_version": "158.0.1", "path": "x"},
+        "fpgen": {"installed": True, "pinned": True, "status": "needs_repair",
+                  "values_dat": {"state": "missing"}, "hint": "rode o fix"},
+        "indexed_zstd_probe": {"attempted": True, "ok": False,
+                               "error": "ValueError: Unable to create a ZSTDSeekContext"},
+        "status": "needs_repair",
+        "cause": "caminho não-ASCII",
+        "hint": "rode o fix",
+    }
+    monkeypatch.setattr(doctor, "collect_browser_fallback", lambda: fake_section)
+    rep = doctor.collect()
+    assert rep["browser_fallback"] == fake_section
+    # a seção não contamina o overall_ok (política de pool): aqui é False por pool vazio
+    assert rep["overall_ok"] is False
+    doctor.print_report(rep)

@@ -18,6 +18,7 @@ import time
 
 from src.config import settings
 from src.scrapers.stealth.audit import audit
+from src.scrapers.stealth.camoufox_fpgen import collect_browser_fallback
 from src.scrapers.stealth.orchestrator import orchestrator
 
 
@@ -88,7 +89,7 @@ def collect() -> dict:
     if not pool_ok:
         now_ok = False
 
-    return {
+    rep = {
         "pool": {
             "total_registered": len(exits),
             "available_healthy": len(healthy),
@@ -119,6 +120,11 @@ def collect() -> dict:
         "event_count_last_n": n_events,
         "overall_ok": now_ok,
     }
+    # Caminho browser (fallback BFF -> Camoufox): estado real do fpgen/binário,
+    # 100% hermetic (só lê disco — não abre browser, não toca rede). Não entra
+    # no overall_ok: numa máquina sem browser instalado o pool segue operacional.
+    rep["browser_fallback"] = collect_browser_fallback()
+    return rep
 
 
 def print_report(rep: dict) -> None:
@@ -171,6 +177,25 @@ def print_report(rep: dict) -> None:
     for src, d in last_drift.items():
         keys = ", ".join(d.get("missing_keys") or []) or "sem chaves faltantes"
         print(f"   bff_drift {src}: hash {str(d.get('shape_hash'))[:16]}... chaves: {keys}")
+
+    # Caminho browser (fallback BFF -> Camoufox): estado real do fpgen/binário
+    # nesta máquina (seção 100% hermetic — não abre browser, não toca rede).
+    bf = rep.get("browser_fallback") or {}
+    if bf:
+        cf = bf.get("camoufox") or {}
+        br = bf.get("browser_binary") or {}
+        fp = bf.get("fpgen") or {}
+        vd = fp.get("values_dat") or {}
+        ok = bf.get("status") == "ok"
+        mark = "[OK]" if ok else "[!!]"
+        bin_txt = f"browser {br['active_version']}" if br.get("installed") else "binário de browser ausente (camoufox fetch)"
+        print("\nCAMINHO BROWSER (fallback BFF -> Camoufox):")
+        print(f"   {mark} {bf.get('status')} | camoufox {cf.get('version') or '?'} | {bin_txt} | "
+              f"fpgen pinned={fp.get('pinned')} | values.dat: {vd.get('state') or '-'}")
+        if bf.get("cause"):
+            print(f"   causa: {bf['cause']}")
+        if bf.get("hint"):
+            print(f"   dica:  {bf['hint']}")
 
     print("\n" + "=" * 60)
     print(f"RESUMO: {'sistema operacional' if rep['overall_ok'] else 'POOL FRACO - rode o prewarm com refresh'}")

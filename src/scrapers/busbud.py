@@ -6,8 +6,12 @@ O domínio-mae (busbud.com) é a plataforma-mãe do white-label Buson
 entrega trechos SEM browser. O fallback de browser é um fork estrutural do
 fluxo do Buson (formulário "Origem"/"Destino" da UI pt + captura da
 resposta do napi): na home há challenge Cloudflare/Turnstile — só o Camoufox
-atravessa. Nota: Camoufox NÃO sobe nesta máquina de desenvolvimento (erro
-fpgen), então o caminho browser foi validado por mock, não em rede.
+atravessa. Nota (2027-01): o Camoufox agora sobe nesta dev — o erro fpgen
+(caminho não-ASCII do venv) foi consertado por descompressão seletiva do
+``values.dat`` em ``src/scrapers/stealth/camoufox_fpgen.py`` (a seção
+"Caminho browser" do doctor vigia a regressão após ``uv sync``); o fluxo
+browser tem evidência de rede real em
+``tests/test_camoufox_fpgen_integration.py`` (marcado ``integration``).
 """
 from __future__ import annotations
 
