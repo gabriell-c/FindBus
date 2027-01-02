@@ -822,12 +822,20 @@ async def _execute_search(
     # Item 4 (combo): quando o caller repassou um orçamento total p/ a perna
     # (leg_budget != None — o combo ida&volta), a fase de hubs consome o
     # RESTANTE desse orçamento: min(teto próprio de hub, leg_budget - direto).
-    # Sem caller (busca de perna única), hub_deadline_s segue o default (60s).
+    # Busca de perna única (2027-01, fix do 500 do dev): o teto GLOBAL
+    # (search_deadline_seconds) também vale p/ a fase de hubs — o pior caso
+    # era 240s (diretas) + 60s (hubs) = 300s, estourando o guard de 5min do
+    # webapp na raça; agora a busca INTEIRA respeita o teto global (mesma
+    # filosofia P3/T8: teto próprio nunca acima do global).
     # ``leg_budget`` (e não deadline_s) é a flag: deadline_s já foi
     # reatribuído aos dois caminhos acima.
     if leg_budget is not None:
         hub_deadline_s = min(
             hub_deadline_s, max(leg_budget - (_time() - leg_start), 0.0),
+        )
+    else:
+        hub_deadline_s = min(
+            hub_deadline_s, max(deadline_s - (_time() - leg_start), 0.0),
         )
 
     # 3. Search hub routes with global timeout

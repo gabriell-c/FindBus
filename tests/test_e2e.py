@@ -434,6 +434,60 @@ def test_hub_timeout_without_pending_hubs_no_warning(monkeypatch, caplog):
         "sem hub pendente não pode haver log de estouro")
 
 
+def test_single_leg_hub_phase_clamped_by_global_deadline(monkeypatch, caplog):
+    """2027-01 (fix do 500 no dev): na busca de PERNA ÚNICA a fase de hubs
+    também consome o RESTANTE do teto global — antes o pior caso era
+    240s (diretas) + 60s (hubs) = 300s, estourando o guard de 5min do
+    webapp; agora a busca inteira respeita search_deadline_seconds."""
+    import logging
+    import time
+
+    import src.config
+
+    sp = city_repo.resolve(ORIGIN)
+    rj = city_repo.resolve(DESTINATION)
+    hubs = city_repo.get_hub_cities()
+    hub = hubs[0]
+    monkeypatch.setattr(city_repo, "get_hub_cities", lambda: [hub])
+
+    async def fake_safe_search(scraper, origin_city, dest_city, travel_date,
+                               timeout=45.0, retries=2):
+        if scraper.source_name != "clickbus":
+            return []
+        o, d = origin_city.name, dest_city.name
+        if o == ORIGIN and d == DESTINATION:
+            await asyncio.sleep(1.2)  # fase de diretas consome 1.2s do teto 1.5s
+            dep = datetime(2026, 9, 20, 8, 0)
+            return [TripSegment(origin_city=origin_city, destination_city=dest_city,
+                                departure=dep, arrival=dep + timedelta(hours=3),
+                                price_brl=120.0, bus_company="Guaíra", source="clickbus",
+                                booking_url="https://exemplo.com.br/reserva")]
+        # pernas de hub: 5s cada — SEM o clamp, a fase de hubs esperaria o
+        # default de 60s (testaria p/ 60s+); com o clamp, estoura no resto
+        # (~0.3s) e o search termina em ~1.5-2s.
+        try:
+            await asyncio.sleep(5.0)
+        except asyncio.CancelledError:
+            raise
+        return []
+
+    monkeypatch.setattr(main, "safe_search", fake_safe_search)
+    monkeypatch.setattr(src.config.settings.scraping, "search_deadline_seconds", 1.5)
+
+    with caplog.at_level(logging.WARNING, logger="backend.main"):
+        t0 = time.time()
+        routes = asyncio.run(main._execute_search(
+            sp, rj, DATE, date.fromisoformat(DATE), "price", None, None,
+        ))
+        elapsed = time.time() - t0
+
+    assert any(r.get("type") == "direct" for r in routes), "direta finalizada segue"
+    assert not [r for r in routes if r.get("type") == "combined"], "hub estourou o resto"
+    # O ponto do teste: o search inteiro termina no teto global (1.5s), não em
+    # 1.5 + 60s. Margem generosa p/ CI lento — sem o clamp isso seria ~61s+.
+    assert elapsed < 5.0, f"busca de perna única estourou o teto global ({elapsed:.1f}s)"
+
+
 # ======================================================================
 # Item 4 — orçamento global ÚNICO p/ combo ida&volta (a volta herda o
 # restante da ida, nunca orçamento próprio; teto clamped pelo global)
