@@ -133,11 +133,44 @@ class SourcesConfig(BaseModel):
     busbud: SourceConfig
 
 
+class OperadoraConfig(BaseModel):
+    """Onda R1 (2027-01): registro de operadora da BFF generica orientada a
+    config (``src/scrapers/operadora_bff.py``) — os campos por plataforma são
+    opcionais; o fetch valida o que a plataforma exige (devolve None honesta
+    quando falta). As 8 fontes de ``sources:`` seguem inalteradas.
+
+    Recon de referencia (``docs/``): ``recon_expresso_do_sul.md``,
+    ``recon_viacao_1001.md``, ``recon_cometa.md`` (plataforma JCA/Wemobi,
+    1 API por ``company_id``), ``recon_guaira.md`` (white-label ClickBus,
+    ``clientId`` proprio) e ``recon_aguia_branca.md`` (catalogo sem horarios).
+    """
+    # "jcatlm" | "clickbus_whitelabel" | "strapi_catalog"
+    platform: str = "jcatlm"
+    enabled: bool = True
+    # False = operadora so de cobertura/min-preco por rota (sem horarios —
+    # criterio CR-1 da casa; ex.: o catalogo da Águia Branca). O scraper
+    # devolve [] honesto e não entra em busca de trechos.
+    segments: bool = True
+    # jcatlm (plataforma white-label JCA Holding — 1 API, 1 marca por company_id)
+    company_id: int | None = None
+    site_base: str | None = None       # skin AEM da marca (auth + deep-link)
+    skin_path: str | None = None       # /content/jca/<slug>/pt-br
+    results_path: str = "/resultado-de-busca"  # pagina de resultado da skin
+    # clickbus_whitelabel (portal ClickBus da operadora — BFF v6, outro clientId)
+    clickbus_client_id: int | None = None
+    white_label_base: str | None = None
+    # strapi_catalog (catalogo JSON unauth — cobertura de rota sem horarios)
+    cms_base: str | None = None
+
+
 class Settings(BaseSettings):
     scraping: ScrapingConfig
     rules: RulesConfig
     sources: SourcesConfig
     stealth: StealthConfig = StealthConfig()
+    # R1: operadoras da BFF generica (secao aditiva — o yaml pode não ter a
+    # chave; default vazio mantém o comportamento exato das 8 fontes).
+    operadoras: dict[str, OperadoraConfig] = {}
 
     @classmethod
     def load_from_yaml(cls, yaml_file: Path = CONFIG_PATH) -> "Settings":

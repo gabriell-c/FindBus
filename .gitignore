@@ -217,6 +217,8 @@ coverage.json
 # backend/scripts: os 4 scripts de coleta/diagnóstico versionados ficam fora;
 # só os probes ad-hoc são ignorados (novos probes: prefixo probe_)
 backend/scripts/probe_*.py
+# Dumps ad-hoc de probes na raiz (onda R1: captura de stream SSE do recon) — nunca versionar
+probe_*.txt
 
 # Data files (runtime generated)
 data/*.db

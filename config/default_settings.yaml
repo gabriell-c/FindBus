@@ -132,3 +132,43 @@ sources:
     # offline + probes 2027-01 (search 201 + poll 200 com 284 trechos).
     enabled: true
     priority: 8
+
+# Onda R1 (2027-01): operadoras com BFF viavel — modulo generico orientado a
+# config (src/scrapers/operadora_bff.py + operadora.py). As 8 fontes acima
+# seguem INALTERADAS (secao puramente aditiva; o modelo lê de src/config.py).
+# Recons: docs/recon_expresso_do_sul.md, docs/recon_viacao_1001.md,
+# docs/recon_cometa.md, docs/recon_guaira.md, docs/recon_aguia_branca.md.
+# jcatlm = plataforma white-label JCA Holding/"Wemobi" (1 API api.jcatlm.com.br,
+# 1 marca por company_id — auth client_credentials de 2 passos, TTL 3600s).
+operadoras:
+  expresso_do_sul:
+    platform: jcatlm
+    company_id: 4
+    site_base: "https://www.expressodosul.com.br"
+    skin_path: "/content/jca/expresso-sul/pt-br"
+    results_path: "/resultado-de-busca"
+  viacao_1001:
+    platform: jcatlm
+    company_id: 2
+    site_base: "https://www.autoviacao1001.com.br"
+    skin_path: "/content/jca/viacao1001/pt-br"
+    results_path: "/disponibilidade"
+  cometa:
+    platform: jcatlm
+    company_id: 7
+    site_base: "https://www.viacaocometa.com.br"
+    skin_path: "/content/jca/cometa/pt-br"
+    results_path: "/disponibilidade"
+  guaira:
+    # Viação Danúbio Azul (Grupo Vida) no portal white-label da ClickBus
+    # (clientId 10810 — slugs ClickBus; recon resolveu o nome "Guairá").
+    platform: clickbus_whitelabel
+    clickbus_client_id: 10810
+    white_label_base: "https://danubio-braganca.clickbus.com.br"
+  aguia_branca:
+    # Catálogo JSON unauth (Strapi, cms) — snapshot de marketing: min-preco/
+    # duração/distancia por rota, SEM data/horarios (CR-1). Trecho completo
+    # só sai do motor HTML (farefinder) — caminho browser fica p/ R2.
+    platform: strapi_catalog
+    segments: false
+    cms_base: "https://cms.aguiabranca.com.br"
