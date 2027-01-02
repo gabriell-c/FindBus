@@ -114,11 +114,16 @@ def test_stream_is_sse_with_expected_events(client, mocked_search):
     assert resp.headers["content-type"].startswith("text/event-stream")
     events = parse_sse(resp.text)
     # 0..N partials (um por fonte da fase de diretas), EXATAMENTE um final:
+    # Item 2: o evento de abertura 'start' (orçamento global) é o 1º quadro.
     names = [n for n, _ in events]
+    assert names[0] == "start"
+    assert names[-1] == "done"
     assert names.count("done") == 1
     assert names.count("error") == 0
-    assert names[-1] == "done"
-    assert all(n == "partial" for n in names[:-1])
+    assert all(n == "partial" for n in names[1:-1])
+    # o 'start' carrega o orçamento global em segundos (aditivo p/ o P5):
+    start_data = next(d for n, d in events if n == "start")
+    assert start_data == {"deadline_s": int(main.settings.scraping.search_deadline_seconds)}
     # um partial por FONTE habilitada (as 4 fontes vazias do mock entram com
     # "routes": [] — o partial informa que a fonte COMPLETOU, não só que
     # trouxe rota). No modo paralelo a ordem é a de CONCLUSÃO (as_completed),
@@ -187,12 +192,13 @@ def test_partial_emitted_in_sequential_mode(client, mocked_search, monkeypatch):
 
 
 def test_cache_hit_has_no_partials(client, mocked_search):
-    """HIT no cache em memória: não há fase de diretas → zero partials, só done."""
+    """HIT no cache em memória: não há fase de diretas → zero partials,
+    só o 'start' de abertura (item 2) + 'done'."""
     client.post("/api/search", params={"pageSize": 100},
                 json={"origin": ORIGIN, "destination": DESTINATION, "date": DATE})
     events = parse_sse(client.get("/api/search/stream", params=STREAM_PARAMS).text)
     names = [n for n, _ in events]
-    assert names == ["done"]
+    assert names == ["start", "done"]
 
 
 # ---------------------------------------------------------------- erros
@@ -201,23 +207,24 @@ def test_cache_hit_has_no_partials(client, mocked_search):
 def test_unknown_city_becomes_error_event(client):
     events = parse_sse(client.get("/api/search/stream",
                                   params={**STREAM_PARAMS, "origin": "Cidade Inexistente XYZ"}).text)
-    assert [n for n, _ in events] == ["error"]
-    assert "Cidade de origem não encontrada" in events[0][1]["error"]
+    # item 2: o 'start' de abertura precede até o erro de validação
+    assert [n for n, _ in events] == ["start", "error"]
+    assert "Cidade de origem não encontrada" in events[1][1]["error"]
 
 
 def test_invalid_date_becomes_error_event(client):
     events = parse_sse(client.get("/api/search/stream",
                                   params={**STREAM_PARAMS, "date": "20/09/2026"}).text)
-    assert [n for n, _ in events] == ["error"]
-    assert "Formato de data inválido" in events[0][1]["error"]
+    assert [n for n, _ in events] == ["start", "error"]
+    assert "Formato de data inválido" in events[1][1]["error"]
 
 
 def test_unknown_provider_becomes_error_event(client):
     events = parse_sse(client.get("/api/search/stream",
                                   params={**STREAM_PARAMS, "providers": ["nubus"]}).text)
-    assert [n for n, _ in events] == ["error"]
-    assert "nubus" in events[0][1]["error"]
-    assert "Suportados" in events[0][1]["error"]
+    assert [n for n, _ in events] == ["start", "error"]
+    assert "nubus" in events[1][1]["error"]
+    assert "Suportados" in events[1][1]["error"]
 
 
 def test_internal_failure_becomes_generic_error_event(client, mocked_search, monkeypatch):
@@ -228,9 +235,9 @@ def test_internal_failure_becomes_generic_error_event(client, mocked_search, mon
 
     monkeypatch.setattr(main, "_execute_search", boom)
     events = parse_sse(client.get("/api/search/stream", params=STREAM_PARAMS).text)
-    assert [n for n, _ in events] == ["error"]
-    assert events[0][1]["error"] == "Falha interna na busca. Tente novamente."
-    assert "segredo" not in events[0][1]["error"]
+    assert [n for n, _ in events] == ["start", "error"]
+    assert events[1][1]["error"] == "Falha interna na busca. Tente novamente."
+    assert "segredo" not in events[1][1]["error"]
 
 
 def test_error_event_shape_matches_post_contract(client, mocked_search):

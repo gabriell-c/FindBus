@@ -611,3 +611,95 @@ def test_sse_partial_and_done_carry_t3_fields(client, sp, rj, monkeypatch):
     post = client.post("/api/search",
                        json={"origin": ORIGIN, "destination": DESTINATION, "date": DATE})
     assert post.json() == done
+
+
+# ======================================================================
+# Item 2 — evento SSE inicial "start" (orçamento global, aditivo)
+# ======================================================================
+
+
+def _parse_sse(text: str) -> list[tuple[str, dict]]:
+    """Parse do stream no padrão do P5/test_streaming (blocos vazios; cada
+    quadro tem 1 linha event: + 1 linha data:)."""
+    events: list[tuple[str, dict]] = []
+    for block in text.split("\n\n"):
+        if not block.strip():
+            continue
+        name = data = None
+        for line in block.split("\n"):
+            if line.startswith("event: "):
+                name = line[len("event: "):]
+            elif line.startswith("data: "):
+                data = json.loads(line[len("data: "):])
+        events.append((name, data))
+    return events
+
+
+def test_sse_start_event_is_first_with_global_budget(client, sp, rj, monkeypatch):
+    """Item 2: o 1º quadro do stream é 'start' com o orçamento global em
+    segundos — ANTES de qualquer partial e do evento final; o shape de
+    partial/done/error segue inalterado (aditivo p/ o consumidor)."""
+    import src.config
+
+    rich = _make_trip(sp, rj, 8, 0, 150.0, "clickbus", "Guaíra")
+
+    async def fake_safe_search(scraper, origin_city, dest_city, travel_date,
+                               timeout=45.0, retries=2):
+        return [rich] if scraper.source_name == "clickbus" else []
+
+    monkeypatch.setattr(main, "safe_search", fake_safe_search)
+    monkeypatch.setattr(city_repo, "get_hub_cities", lambda: [])
+    monkeypatch.setattr(src.config.settings.scraping, "search_deadline_seconds", 123)
+
+    text = client.get("/api/search/stream",
+                      params={"origin": ORIGIN, "destination": DESTINATION, "date": DATE}).text
+    events = _parse_sse(text)
+    assert events, "stream vazio"
+    first_name, first_data = events[0]
+    assert first_name == "start"
+    assert first_data == {"deadline_s": 123}
+    # start é o ÚNICO evento antes dos partials; o final segue 'done'
+    names = [n for n, _ in events]
+    assert names.count("start") == 1
+    assert names[-1] == "done"
+    assert all(n in ("partial",) for n in names[1:-1])
+    assert "done" not in names[:-1] and "error" not in names[:-1]
+
+
+def test_sse_start_event_on_validation_error(client, monkeypatch):
+    """Item 2: o 'start' sai mesmo no caminho de erro de validação — o
+    orçamento é conhecido ANTES de rodar o pipeline (1º quadro garantido)."""
+    import src.config
+
+    monkeypatch.setattr(src.config.settings.scraping, "search_deadline_seconds", 240)
+    text = client.get("/api/search/stream",
+                      params={"origin": "Cidade Que Não Existe Zé",
+                              "destination": DESTINATION, "date": DATE}).text
+    events = _parse_sse(text)
+    assert [n for n, _ in events] == ["start", "error"]
+    assert events[0][1] == {"deadline_s": 240}
+    assert "error" in events[1][1]
+
+
+def test_sse_start_event_cache_hit_no_partials(client, sp, rj, monkeypatch):
+    """Item 2: no cache HIT (sem partials) o stream é exatamente
+    [start, done] — a abertura continua o 1º quadro em todo caminho."""
+    rich = _make_trip(sp, rj, 8, 0, 150.0, "clickbus", "Guaíra")
+
+    async def fake_safe_search(scraper, origin_city, dest_city, travel_date,
+                               timeout=45.0, retries=2):
+        return [rich] if scraper.source_name == "clickbus" else []
+
+    monkeypatch.setattr(main, "safe_search", fake_safe_search)
+    monkeypatch.setattr(city_repo, "get_hub_cities", lambda: [])
+    params = {"origin": ORIGIN, "destination": DESTINATION, "date": DATE}
+
+    events1 = _parse_sse(client.get("/api/search/stream", params=params).text)
+    assert [n for n, _ in events1][0] == "start"  # MISS: start + partials + done
+    assert "partial" in [n for n, _ in events1]
+
+    events2 = _parse_sse(client.get("/api/search/stream", params=params).text)  # HIT
+    assert [n for n, _ in events2] == ["start", "done"]
+    done1 = next(d for n, d in events1 if n == "done")
+    done2 = next(d for n, d in events2 if n == "done")
+    assert done1 == done2  # HIT == MISS (shape intacto)

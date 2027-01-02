@@ -3,7 +3,7 @@ inteiro (cache + dedupe P35 + sort P07 + paginação + return_date P06 + CORS P0
 roda de verdade. O teste de rede real continua em tests/test_api_search.py
 (marker ``integration``)."""
 import asyncio
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -309,3 +309,257 @@ def test_main_block_serve_uvicorn():
     source = (Path(__file__).resolve().parent.parent / "backend" / "main.py").read_text(encoding="utf-8")
     assert 'if __name__ == "__main__":' in source
     assert 'uvicorn.run(app, host="127.0.0.1", port=8000)' in source
+
+
+# ======================================================================
+# Item 3 — estouro do timeout da fase de hubs NÃO zera o resultado:
+# hubs finalizados seguem (parcial honrado) + log de quais sobrou
+# ======================================================================
+
+
+def test_hub_timeout_keeps_finished_hubs(monkeypatch, caplog):
+    """Item 3: com o timeout da fase de hubs estourado, os hubs que já
+    finalizaram seguem no resultado (antes: 'using direct routes only'
+    zerava tudo); os hubs pendentes são cancelados (não seguem vivos em
+    background) e o log registra quais hubs sobrou."""
+    import logging
+    from src.core.distance import filter_viable_hubs
+
+    sp = city_repo.resolve(ORIGIN)
+    rj = city_repo.resolve(DESTINATION)
+    hubs = filter_viable_hubs(sp, rj, city_repo.get_hub_cities())
+    assert len(hubs) >= 2, "precisa de 2 hubs p/ testar finalizado x pendente"
+    fast_hub, slow_hub = hubs[0], hubs[1]
+    monkeypatch.setattr(city_repo, "get_hub_cities", lambda: [fast_hub, slow_hub])
+
+    cancelled: list[str] = []
+
+    def _leg_trip(o, d, dep_h, dep_m, dur_min, price):
+        dep = datetime(2026, 9, 20, dep_h, dep_m)
+        return TripSegment(
+            origin_city=o, destination_city=d,
+            departure=dep, arrival=dep + timedelta(minutes=dur_min),
+            price_brl=price, bus_company="Guaíra", source="clickbus",
+            booking_url="https://exemplo.com.br/reserva",
+        )
+
+    async def fake_safe_search(scraper, origin_city, dest_city, travel_date,
+                               timeout=45.0, retries=2):
+        if scraper.source_name != "clickbus":
+            return []
+        o, d = origin_city.name, dest_city.name
+        if o == ORIGIN and d == fast_hub.name:
+            return [_leg_trip(origin_city, dest_city, 8, 0, 30, 30.0)]
+        if o == fast_hub.name and d == DESTINATION:
+            # espera de conexão 60 min (dentro da janela 45/240)
+            return [_leg_trip(origin_city, dest_city, 9, 30, 90, 40.0)]
+        if o == ORIGIN and d == slow_hub.name:
+            try:
+                await asyncio.sleep(5.0)  # estoura o hub_deadline_s (1.0s)
+            except asyncio.CancelledError:
+                cancelled.append(f"{o}>{d}")
+                raise
+            return [_leg_trip(origin_city, dest_city, 8, 0, 30, 30.0)]
+        if o == slow_hub.name and d == DESTINATION:
+            try:
+                await asyncio.sleep(5.0)
+            except asyncio.CancelledError:
+                cancelled.append(f"{o}>{d}")
+                raise
+            return [_leg_trip(origin_city, dest_city, 9, 30, 90, 40.0)]
+        return []  # diretas O->D: vazio (sem referência de economia p/ hubs)
+
+    monkeypatch.setattr(main, "safe_search", fake_safe_search)
+
+    with caplog.at_level(logging.WARNING, logger="backend.main"):
+        routes = asyncio.run(main._execute_search(
+            sp, rj, DATE, date.fromisoformat(DATE), "price", None, None,
+            hub_deadline_s=1.0,
+        ))
+
+    combined = [r for r in routes if r.get("type") == "combined"]
+    # hub que FINALIZOU dentro do timeout segue no resultado (parcial honrado):
+    assert combined, "hub finalizado deve seguir no resultado mesmo no estouro"
+    assert all(r["connection"]["hub_city"] == fast_hub.name for r in combined)
+    # hub PENDENTE ficou de fora:
+    assert slow_hub.name not in [r.get("connection", {}).get("hub_city") for r in combined]
+    # log de quais hubs sobrou:
+    left_logs = [r.getMessage() for r in caplog.records if "left pending" in r.getMessage()]
+    assert left_logs, "o log deve registrar quais hubs ficaram de fora"
+    assert slow_hub.name in left_logs[0]
+    # as pernas do hub pendente de fato foram canceladas (não seguem rodando):
+    assert cancelled, "pernas do hub pendente devem ser canceladas"
+
+
+def test_hub_timeout_without_pending_hubs_no_warning(monkeypatch, caplog):
+    """Item 3 (contraponto): fase completa dentro do timeout → resultado com
+    todos os hubs e SEM o log de 'left pending'."""
+    import logging
+    from src.core.distance import filter_viable_hubs
+
+    sp = city_repo.resolve(ORIGIN)
+    rj = city_repo.resolve(DESTINATION)
+    hubs = filter_viable_hubs(sp, rj, city_repo.get_hub_cities())
+    fast_hub = hubs[0]
+    monkeypatch.setattr(city_repo, "get_hub_cities", lambda: [fast_hub])
+
+    async def fake_safe_search(scraper, origin_city, dest_city, travel_date,
+                               timeout=45.0, retries=2):
+        if scraper.source_name != "clickbus":
+            return []
+        o, d = origin_city.name, dest_city.name
+        if o == ORIGIN and d == fast_hub.name:
+            dep = datetime(2026, 9, 20, 8, 0)
+            return [TripSegment(origin_city=origin_city, destination_city=dest_city,
+                               departure=dep, arrival=dep + timedelta(minutes=30),
+                               price_brl=30.0, bus_company="Guaíra", source="clickbus",
+                               booking_url="https://exemplo.com.br/reserva")]
+        if o == fast_hub.name and d == DESTINATION:
+            dep = datetime(2026, 9, 20, 9, 30)
+            return [TripSegment(origin_city=origin_city, destination_city=dest_city,
+                               departure=dep, arrival=dep + timedelta(minutes=90),
+                               price_brl=40.0, bus_company="Guaíra", source="clickbus",
+                               booking_url="https://exemplo.com.br/reserva")]
+        return []
+
+    monkeypatch.setattr(main, "safe_search", fake_safe_search)
+    with caplog.at_level(logging.WARNING, logger="backend.main"):
+        routes = asyncio.run(main._execute_search(
+            sp, rj, DATE, date.fromisoformat(DATE), "price", None, None,
+            hub_deadline_s=5.0,
+        ))
+
+    assert [r for r in routes if r.get("type") == "combined"], "hub dentro do prazo entra"
+    assert not [r for r in caplog.records if "left pending" in r.getMessage()], (
+        "sem hub pendente não pode haver log de estouro")
+
+
+# ======================================================================
+# Item 4 — orçamento global ÚNICO p/ combo ida&volta (a volta herda o
+# restante da ida, nunca orçamento próprio; teto clamped pelo global)
+# ======================================================================
+
+
+def _combo_trips(sp, rj):
+    def _trip(o, d, h, m, price):
+        dep = datetime(2026, 9, 20, h, m)
+        return TripSegment(
+            origin_city=o, destination_city=d,
+            departure=dep, arrival=dep + timedelta(hours=3),
+            price_brl=price, bus_company="Guaíra", source="clickbus",
+            booking_url="https://exemplo.com.br/reserva",
+        )
+    return _trip
+
+
+def test_combo_shares_single_budget_return_gets_remainder(client, monkeypatch):
+    """Item 4: combo ida&volta usa um ÚNICO orçamento (teto próprio clamped
+    pelo global do search): a ida toma o total e a volta recebe apenas o
+    RESTANTE — sem o orçamento único, a volta teria seu próprio prazo
+    global (aí completaria; aqui estoura o restante → vazio honesto)."""
+    import src.config
+
+    sp = city_repo.resolve(ORIGIN)
+    rj = city_repo.resolve(DESTINATION)
+    _trip = _combo_trips(sp, rj)
+
+    async def fake_safe_search(scraper, origin_city, dest_city, travel_date,
+                               timeout=45.0, retries=2):
+        if scraper.source_name != "clickbus":
+            return []
+        o, d = origin_city.name, dest_city.name
+        if o == ORIGIN and d == DESTINATION:
+            await asyncio.sleep(0.4)  # ida consome ~0.4 do teto de 1.5s
+            return [_trip(origin_city, dest_city, 8, 0, 120.0)]
+        if o == DESTINATION and d == ORIGIN:
+            await asyncio.sleep(1.2)  # volta dorme 1.2 > restante (~1.1s)
+            return [_trip(origin_city, dest_city, 10, 0, 90.0)]
+        return []
+
+    monkeypatch.setattr(main, "safe_search", fake_safe_search)
+    monkeypatch.setattr(city_repo, "get_hub_cities", lambda: [])
+    monkeypatch.setattr(src.config.settings.scraping, "search_deadline_seconds", 100)
+    monkeypatch.setattr(main, "ROUND_TRIP_COMBO_DEADLINE_S", 1.5)
+
+    resp = client.post("/api/search", params={"pageSize": 100},
+                       json=_payload(return_date="2026-09-21"))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["routes"], "ida completa dentro do teto (0.4s < 1.5s)"
+    assert data["return_routes"] == [] and data["return_total"] == 0, (
+        "volta estoura o RESTANTE do orçamento único (~1.1s) — com orçamentos "
+        "separados por perna ela teria o prazo global inteiro (100s) e "
+        "completaria")
+
+
+def test_combo_return_completes_when_fits_in_remainder(client, monkeypatch):
+    """Item 4 (contraponto): a volta que CAIBA no restante da ida completa —
+    o orçamento é um teto de pior caso, não uma cota que zera a volta."""
+    import src.config
+
+    sp = city_repo.resolve(ORIGIN)
+    rj = city_repo.resolve(DESTINATION)
+    _trip = _combo_trips(sp, rj)
+
+    async def fake_safe_search(scraper, origin_city, dest_city, travel_date,
+                               timeout=45.0, retries=2):
+        if scraper.source_name != "clickbus":
+            return []
+        o, d = origin_city.name, dest_city.name
+        if o == ORIGIN and d == DESTINATION:
+            await asyncio.sleep(0.1)
+            return [_trip(origin_city, dest_city, 8, 0, 120.0)]
+        if o == DESTINATION and d == ORIGIN:
+            await asyncio.sleep(0.3)  # 0.3 < restante (~1.4s) → completa
+            return [_trip(origin_city, dest_city, 10, 0, 90.0)]
+        return []
+
+    monkeypatch.setattr(main, "safe_search", fake_safe_search)
+    monkeypatch.setattr(city_repo, "get_hub_cities", lambda: [])
+    monkeypatch.setattr(src.config.settings.scraping, "search_deadline_seconds", 100)
+    monkeypatch.setattr(main, "ROUND_TRIP_COMBO_DEADLINE_S", 1.5)
+
+    resp = client.post("/api/search", params={"pageSize": 100},
+                       json=_payload(return_date="2026-09-21"))
+    data = resp.json()
+    assert data["routes"], "ida completa"
+    assert data["return_routes"], "volta cabe no restante → completa"
+    assert data["return_total"] == len(data["return_routes"])
+
+
+def test_combo_budget_clamped_never_above_global(client, monkeypatch):
+    """Item 4 (mesma filosofia do CALENDAR_FANOUT_DEADLINE_S): o teto do
+    combo NUNCA excede o global do search — global (0.3s) < teto próprio
+    (0.8s) ⇒ orçamento efetivo = 0.3s; pernas de 0.5s estouram as duas."""
+    import src.config
+
+    sp = city_repo.resolve(ORIGIN)
+    rj = city_repo.resolve(DESTINATION)
+    _trip = _combo_trips(sp, rj)
+
+    async def fake_safe_search(scraper, origin_city, dest_city, travel_date,
+                               timeout=45.0, retries=2):
+        if scraper.source_name != "clickbus":
+            return []
+        o, d = origin_city.name, dest_city.name
+        if o == ORIGIN and d == DESTINATION:
+            await asyncio.sleep(0.5)  # > 0.3 (clampado) — estoura; < 0.8, se não clampasse
+            return [_trip(origin_city, dest_city, 8, 0, 120.0)]
+        if o == DESTINATION and d == ORIGIN:
+            await asyncio.sleep(0.5)
+            return [_trip(origin_city, dest_city, 10, 0, 90.0)]
+        return []
+
+    monkeypatch.setattr(main, "safe_search", fake_safe_search)
+    monkeypatch.setattr(city_repo, "get_hub_cities", lambda: [])
+    monkeypatch.setattr(src.config.settings.scraping, "search_deadline_seconds", 0.3)
+    monkeypatch.setattr(main, "ROUND_TRIP_COMBO_DEADLINE_S", 0.8)
+
+    resp = client.post("/api/search", params={"pageSize": 100},
+                       json=_payload(return_date="2026-09-21"))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["routes"] == [], (
+        "ida estoura o orçamento clampado (0.3s global < 0.8s do teto) — a "
+        "prova de que o teto nunca excede o global do search")
+    assert data["return_routes"] == [] and data["return_total"] == 0
