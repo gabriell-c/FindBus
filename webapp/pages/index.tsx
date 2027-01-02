@@ -845,6 +845,20 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {/* M1 — monitor ao vivo (página /monitor: 3 painéis —
+                provedores, buscas recentes por fonte e eventos do
+                stealth). Link discreto no header, padrão do nav do
+                rodapé (next/link — regra @next/next/no-html-link-for-
+                pages); a aria-label completa o texto "Monitor" com o
+                contexto (home.monitorAria). */}
+            <Link
+              href="/monitor"
+              aria-label={t('home.monitorAria')}
+              className="px-3.5 py-2 rounded-full text-[15px] tracking-wide font-medium transition-colors underline-offset-4 hover:underline"
+              style={{ background: 'var(--surface)', border: '1px solid var(--line)', color: 'var(--ink-3)' }}
+            >
+              {t('home.monitor')}
+            </Link>
             {/* P5/PD-2 — seletor de idioma no topo (pt/en, persiste em localStorage). */}
             <LanguageSelector />
             {/* Q18/W-1 — a badge agora reflete o estado real da API (GET /api/health). */}

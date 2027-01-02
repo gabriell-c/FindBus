@@ -87,6 +87,25 @@ const nextConfig = {
         source: '/api/prices/history',
         destination: `${apiBase}/api/prices/history`,
       },
+      // M1/MONITOR — GET /api/searches (M2: ring buffer em memória das
+      // buscas finalizadas, POST /api/search e SSE /api/search/stream;
+      // 200 sempre, [] honesto quando vazio/restart). Mesmo padrão D1:
+      // sem o rewrite o fetch relativo 404 no servidor Next e o painel
+      // "Buscas recentes" ficaria oculto para sempre (o fallback
+      // silencioso esconderia o sintoma).
+      {
+        source: '/api/searches',
+        destination: `${apiBase}/api/searches`,
+      },
+      // M1/MONITOR — GET /api/events (M3: cauda do
+      // data/stealth_state/rotation_events.jsonl via o leitor existente
+      // RotationAudit.tail; arquivo ausente → []; 200 sempre). Mesma
+      // lição D1 acima (sem rewrite = painel "Eventos ao vivo" oculto
+      // para sempre).
+      {
+        source: '/api/events',
+        destination: `${apiBase}/api/events`,
+      },
     ];
   },
 }

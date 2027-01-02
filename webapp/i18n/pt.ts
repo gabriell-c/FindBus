@@ -15,6 +15,9 @@ export const pt = {
 
   /* ── header home ── */
   'home.subtitle': 'Passagens de ônibus',
+  /* M1 — link do header p/ a página /monitor (3 painéis ao vivo). */
+  'home.monitor': 'Monitor',
+  'home.monitorAria': 'Abrir o monitor ao vivo das buscas',
   'health.online': 'Sistema online',
   'health.offline': 'API indisponível',
   'health.checking': 'Verificando sistema…',
@@ -173,6 +176,61 @@ export const pt = {
      traz as chaves (auditoria com path/duration_s). */
   'sources.bffRatio': 'BFF {v}%',
   'sources.p50': 'p50 {v}s',
+
+  /* ── M1 — página /monitor (3 painéis ao vivo: provedores, buscas
+     recentes e eventos de auditoria). Frases traduzidas; números, datas
+     e nomes de fontes/operadoras NUNCA (regra P5). O estado "ativo" das
+     fontes reusa os keys sources.ok/offline/disabled acima. */
+  'monitor.title': 'Monitor ao vivo',
+  'monitor.back': 'Voltar para a busca',
+
+  /* Painel (a) — PROVEDORES ao vivo (GET /api/sources existente, ~15s). */
+  'monitor.providers': 'Provedores ao vivo',
+  'monitor.providers.aria': 'Saúde ao vivo dos {n} provedores',
+  'monitor.providers.updated': 'atualizado {n}s atrás',
+  'monitor.providers.col.name': 'Provedor',
+  'monitor.providers.col.status': 'Status',
+  'monitor.providers.col.last': 'Última coleta',
+  'monitor.providers.col.success': 'Sucesso',
+  'monitor.providers.col.p50': 'p50',
+  'monitor.providers.col.bff': 'BFF',
+
+  /* Painel (b) — BUSCAS RECENTES (GET /api/searches, em memória; ~10s
+     + refresh manual). Responde a "achei 1 resultado, os outros
+     falharam?". */
+  'monitor.recent': 'Buscas recentes',
+  'monitor.recent.aria': 'Buscas recentes registradas pela API (histórico em memória)',
+  'monitor.recent.empty': 'Nenhuma busca registrada — o histórico é em memória e some no restart da API',
+  'monitor.recent.refresh': 'Atualizar',
+  'monitor.recent.expand': 'Detalhar {o} → {d} por fonte',
+  'monitor.recent.cached': 'atendida do cache local — nenhuma operadora chamada',
+  'monitor.recent.failed': 'busca terminou em erro: {msg}',
+  'monitor.recent.total': '{n} resultados',
+  'monitor.recent.returnLeg': 'volta: {n} resultados em {d}',
+  'monitor.recent.noSources': 'nenhuma chamada por fonte nesta busca',
+  /* Vocabulário de status por fonte (o TEXTO carrega a a11y — a cor do
+     chip é reforço, nunca o único canal; desconhecido → texto cru). */
+  'monitor.status.ok': 'ok',
+  'monitor.status.zero': '0 rotas',
+  'monitor.status.erro': 'erro',
+  'monitor.status.timeout': 'estourou o prazo',
+  'monitor.status.pulada': 'pulada',
+  'monitor.status.route': '{n} rota',
+  'monitor.status.routes': '{n} rotas',
+
+  /* Painel (c) — EVENTOS AO VIVO (GET /api/events, cauda do JSONL; ~30s). */
+  'monitor.events': 'Eventos ao vivo',
+  'monitor.events.aria': 'Eventos recentes de auditoria do anti-detecção',
+  'monitor.events.empty': 'Nenhum evento de auditoria ainda (o arquivo de rotação ainda não existe)',
+  'monitor.events.missing': 'faltando: {keys}',
+  'monitor.events.drift': 'drift {hash}',
+
+  /* Tempo relativo compartilhado pelos 3 painéis (números nunca
+     traduzidos — só a frase). */
+  'monitor.rel.now': 'agora',
+  'monitor.rel.min': 'há {n} min',
+  'monitor.rel.hour': 'há {n} h',
+  'monitor.rel.day': 'há {n} d',
 
   /* ── T19 — chips de buscas salvas (localStorage, teto 8) ── */
   'favorites.title': 'Buscas salvas',

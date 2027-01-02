@@ -16,6 +16,11 @@ export interface SourceRow {
   name: string;
   enabled: boolean;
   last_success?: string | null;
+  /* M1 (aditivo): taxa de sucesso recente da auditoria do stealth —
+     `undefined` = campo ausente (shape antigo, escondido); `null` =
+     backend novo sem estado da fonte (igual last_success). O parser do
+     P4 nunca a trazia; a página /monitor é a 1ª consumidora. */
+  success_rate?: number | null;
   /* T2 (aditivo): métricas por fonte da janela recente da auditoria.
      `undefined` = campo ausente (build antigo → escondido); `null` =
      backend novo sem estado para a fonte (igual success_rate). */
@@ -30,7 +35,8 @@ type SourcesMap = Record<
     enabled?: unknown;
     last_success?: unknown;
     note?: unknown;
-    /* T2 (aditivo): métricas opcionais — o shape antigo não as traz. */
+    /* T2/M1 (aditivo): métricas opcionais — o shape antigo não as traz. */
+    success_rate?: unknown;
     path_bff_ratio?: unknown;
     p50_latency_s?: unknown;
   }
@@ -40,9 +46,13 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** T2 (aditivo): lê a métrica quando ela é number finito (campo ausente ou valor não numérico → undefined). */
-function metricsOf(entry: Record<string, unknown>): Pick<SourceRow, 'path_bff_ratio' | 'p50_latency_s'> {
-  const out: Pick<SourceRow, 'path_bff_ratio' | 'p50_latency_s'> = {};
+/** T2/M1 (aditivo): lê as métricas quando são number finitos (campo
+    ausente ou valor não numérico → undefined). */
+function metricsOf(entry: Record<string, unknown>): Pick<SourceRow, 'success_rate' | 'path_bff_ratio' | 'p50_latency_s'> {
+  const out: Pick<SourceRow, 'success_rate' | 'path_bff_ratio' | 'p50_latency_s'> = {};
+  if (typeof entry.success_rate === 'number' && Number.isFinite(entry.success_rate)) {
+    out.success_rate = entry.success_rate;
+  }
   if (typeof entry.path_bff_ratio === 'number' && Number.isFinite(entry.path_bff_ratio)) {
     out.path_bff_ratio = entry.path_bff_ratio;
   }

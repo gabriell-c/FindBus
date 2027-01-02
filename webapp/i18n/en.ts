@@ -13,6 +13,9 @@ export const en: Messages = {
 
   /* ── header ── */
   'home.subtitle': 'Bus tickets',
+  /* M1 — header link to the /monitor page (3 live panels). */
+  'home.monitor': 'Monitor',
+  'home.monitorAria': 'Open the live search monitor',
   'health.online': 'System online',
   'health.offline': 'API unavailable',
   'health.checking': 'Checking system…',
@@ -173,6 +176,60 @@ export const en: Messages = {
      carries the keys (audit with path/duration_s). */
   'sources.bffRatio': 'BFF {v}%',
   'sources.p50': 'p50 {v}s',
+
+  /* ── M1 — /monitor page (3 live panels: providers, recent searches,
+     audit events). Phrases translated; numbers, dates and
+     operator/source names are NEVER (P5 rule). The provider "active"
+     state reuses the sources.ok/offline/disabled keys above. */
+  'monitor.title': 'Live monitor',
+  'monitor.back': 'Back to search',
+
+  /* Panel (a) — LIVE PROVIDERS (existing GET /api/sources, ~15s). */
+  'monitor.providers': 'Live providers',
+  'monitor.providers.aria': 'Live health of {n} providers',
+  'monitor.providers.updated': 'updated {n}s ago',
+  'monitor.providers.col.name': 'Provider',
+  'monitor.providers.col.status': 'Status',
+  'monitor.providers.col.last': 'Last collection',
+  'monitor.providers.col.success': 'Success',
+  'monitor.providers.col.p50': 'p50',
+  'monitor.providers.col.bff': 'BFF',
+
+  /* Panel (b) — RECENT SEARCHES (GET /api/searches, in-memory; ~10s +
+     manual refresh). Answers "I got 1 result, did the others fail?". */
+  'monitor.recent': 'Recent searches',
+  'monitor.recent.aria': 'Recent searches recorded by the API (in-memory history)',
+  'monitor.recent.empty': 'No searches recorded — the history is in memory and disappears when the API restarts',
+  'monitor.recent.refresh': 'Refresh',
+  'monitor.recent.expand': 'Expand {o} → {d} per source',
+  'monitor.recent.cached': 'served from local cache — no operator was called',
+  'monitor.recent.failed': 'search ended in error: {msg}',
+  'monitor.recent.total': '{n} results',
+  'monitor.recent.returnLeg': 'return: {n} results on {d}',
+  'monitor.recent.noSources': 'no per-source calls on this search',
+  /* Per-source status vocabulary (the TEXT carries the a11y — chip color
+     is reinforcement, never the only channel; unknown → raw text). */
+  'monitor.status.ok': 'ok',
+  'monitor.status.zero': '0 routes',
+  'monitor.status.erro': 'error',
+  'monitor.status.timeout': 'timed out',
+  'monitor.status.pulada': 'skipped',
+  'monitor.status.route': '{n} route',
+  'monitor.status.routes': '{n} routes',
+
+  /* Panel (c) — LIVE EVENTS (GET /api/events, tail of the JSONL; ~30s). */
+  'monitor.events': 'Live events',
+  'monitor.events.aria': 'Recent anti-detection audit events',
+  'monitor.events.empty': 'No audit events yet (the rotation file does not exist yet)',
+  'monitor.events.missing': 'missing: {keys}',
+  'monitor.events.drift': 'drift {hash}',
+
+  /* Relative time shared by the 3 panels (numbers never translated —
+     only the phrasing). */
+  'monitor.rel.now': 'now',
+  'monitor.rel.min': '{n} min ago',
+  'monitor.rel.hour': '{n} h ago',
+  'monitor.rel.day': '{n} d ago',
 
   /* ── T19 — saved-search chips (localStorage, cap 8) ── */
   'favorites.title': 'Saved searches',
