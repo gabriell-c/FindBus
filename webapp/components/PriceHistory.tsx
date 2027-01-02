@@ -204,9 +204,7 @@ export const PriceHistory = memo(function PriceHistoryView({ origin, destination
     if (loadedKey === key && entries !== null) return;
     let disposed = false;
     /* Sinal de loading é client-only (padrão documentado da casa, Q14/FE-2). */
-    /* eslint-disable react-hooks/set-state-in-effect */
     setLoading(true);
-    /* eslint-enable react-hooks/set-state-in-effect */
     const params = new URLSearchParams({
       origin,
       destination,
