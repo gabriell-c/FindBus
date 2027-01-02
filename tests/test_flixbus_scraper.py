@@ -94,8 +94,9 @@ class TestFlixBusScraper(unittest.TestCase):
         self.assertEqual(trips[0].price_brl, 144.99)
 
     @pytest.mark.integration
+    @patch('src.scrapers.flixbus.fetch_flixbus_bff', return_value=None)
     @patch('src.scrapers.flixbus.Camoufox')
-    def test_http_429_raises(self, MockCamoufox):
+    def test_http_429_raises(self, MockCamoufox, _mock_fetch_bff):
         """Test HTTP 429 handling returns empty."""
         mock_fox = _create_mock_fox("<html><body>429 Too Many Requests</body></html>", status=429)
         MockCamoufox.return_value = mock_fox
@@ -103,8 +104,9 @@ class TestFlixBusScraper(unittest.TestCase):
         self.assertEqual(len(trips), 0)
 
     @pytest.mark.integration
+    @patch('src.scrapers.flixbus.fetch_flixbus_bff', return_value=None)
     @patch('src.scrapers.flixbus.Camoufox')
-    def test_404_page_returns_empty(self, MockCamoufox):
+    def test_404_page_returns_empty(self, MockCamoufox, _mock_fetch_bff):
         """Test 404 page returns empty."""
         mock_fox = _create_mock_fox("<html><body>Error 404</body></html>", status=404)
         MockCamoufox.return_value = mock_fox
@@ -112,8 +114,9 @@ class TestFlixBusScraper(unittest.TestCase):
         self.assertEqual(len(trips), 0)
 
     @pytest.mark.integration
+    @patch('src.scrapers.flixbus.fetch_flixbus_bff', return_value=None)
     @patch('src.scrapers.flixbus.Camoufox')
-    def test_no_matching_price_returns_empty(self, MockCamoufox):
+    def test_no_matching_price_returns_empty(self, MockCamoufox, _mock_fetch_bff):
         sample_html = """
         <html>
         <li data-e2e="search-result-item">
