@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, memo } from 'react';
 import dynamic from 'next/dynamic';
 import { useI18n } from '../i18n';
 import type { Trip } from '../types/trip';
@@ -83,7 +83,10 @@ const formatDuration = (minutes: number) => {
 };
 
 
-export const ResultCard = ({ trip }: { trip: Trip }) => {
+/* O card re-renderiza a cada lote SSE (o map da lista roda de novo); com
+   a MESMA referência de `trip` o memo salta o re-render — só trechos novos
+   montam. */
+export const ResultCard = memo(function ResultCardView({ trip }: { trip: Trip }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
 
@@ -591,4 +594,4 @@ export const ResultCard = ({ trip }: { trip: Trip }) => {
       </Modal>
     </div>
   );
-};
+});

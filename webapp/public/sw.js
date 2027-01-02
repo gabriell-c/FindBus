@@ -11,6 +11,9 @@
  *   * teto por cache (SW-4): máx 50 entradas em API_CACHE / 200 em
  *     STATIC_CACHE; excedendo, evicta as mais antigas (a cada put e no
  *     activate);
+ *   * SW-QUOTA: a gravação de cache (put/trim) tem try/catch PRÓPRIO —
+ *     estouro de quota não derruba a resposta online (antes: cache.put
+ *     falhando escapava para o catch de rede e virava 503);
  *   * navegação de página offline — página "você está offline" em pt-BR.
  *
  * Registro: apenas em produção (lib/pwa.ts + _document). Em dev não ativa.
@@ -39,6 +42,23 @@ async function trimCache(cacheName, maxEntries) {
   if (keys.length <= maxEntries) return;
   const oldestFirst = keys.slice(0, keys.length - maxEntries);
   await Promise.all(oldestFirst.map((k) => cache.delete(k)));
+}
+
+/* SW-QUOTA: grava no cache SEM DERRUBAR a resposta online.
+   Estouro de quota (teto 50/200 itens, quota do disco do SO) faz o
+   cache.put/trimCache lançar QuotaExceededError; antes do SW-QUOTA essa
+   exceção escapava para o catch de rede do fetch e transformava uma
+   resposta 200 fresca em 503/fallback de cache. Aqui o try/catch é
+   PRÓPRIO do cache: falha de gravação é logada (auditoria, não silêncio)
+   e a resposta de rede segue valendo. */
+async function putAndTrim(cacheName, maxEntries, req, res) {
+  try {
+    const cache = await caches.open(cacheName);
+    await cache.put(req, res);
+    await trimCache(cacheName, maxEntries);
+  } catch (err) {
+    console.warn('[findbus-sw] falha de gravação no cache (quota?):', err);
+  }
 }
 
 const OFFLINE_HTML = `<!doctype html>
@@ -111,8 +131,9 @@ self.addEventListener('fetch', (event) => {
           /* SW-SSE: o stream SSE segue network-first, mas NUNCA entra no
              cache (um replay offline mostraria um stream velho). */
           if (net.ok && url.pathname !== SSE_STREAM_PATH) {
-            await cache.put(req, net.clone());
-            await trimCache(API_CACHE, API_CACHE_MAX);
+            /* SW-QUOTA: put/trim isolados — estouro de quota nunca vira
+               503 para uma resposta online válida. */
+            await putAndTrim(API_CACHE, API_CACHE_MAX, req, net.clone());
           }
           return net;
         } catch (err) {
@@ -136,8 +157,8 @@ self.addEventListener('fetch', (event) => {
         const cache = await caches.open(STATIC_CACHE);
         try {
           const net = await fetch(req);
-          await cache.put(req, net.clone());
-          await trimCache(STATIC_CACHE, STATIC_CACHE_MAX);
+          /* SW-QUOTA: put/trim isolados (idem branch de API). */
+          await putAndTrim(STATIC_CACHE, STATIC_CACHE_MAX, req, net.clone());
           return net;
         } catch (err) {
           const hit = await cache.match(req);
@@ -160,8 +181,8 @@ self.addEventListener('fetch', (event) => {
       if (hit) return hit;
       const net = await fetch(req);
       if (net.ok && url.origin === self.location.origin) {
-        await cache.put(req, net.clone());
-        await trimCache(STATIC_CACHE, STATIC_CACHE_MAX);
+        /* SW-QUOTA: put/trim isolados; falha de cache não rejeita a resposta. */
+        await putAndTrim(STATIC_CACHE, STATIC_CACHE_MAX, req, net.clone());
       }
       return net;
     })()

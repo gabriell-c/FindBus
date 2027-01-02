@@ -93,6 +93,9 @@ export const pt = {
   'loading.mayTake': 'pode levar até 5 min (buscando nas operadoras)',
   'loading.progress': '{n} resultados encontrados até agora',
   'loading.awaiting': 'aguardando os primeiros resultados…',
+  /* Evento `start` do SSE ({ deadline_s }): previsão "até N min" enquanto
+     aguarda o 1º resultado; só aparece quando o backend emite o evento. */
+  'loading.awaitingDeadline': 'aguardando os primeiros resultados (previsão: até {n} min)…',
 
   /* ── seção volta ── */
   'return.title': 'Volta',

@@ -1,9 +1,13 @@
 /**
- * SW-SSE / SW-4 — regras de cache do service worker (public/sw.js):
+ * SW-SSE / SW-4 / SW-QUOTA — regras de cache do service worker (public/sw.js):
  *  - o stream SSE (`GET /api/search/stream`) continua network-first, mas
  *    NUNCA é cacheado — um replay offline exibiria um stream velho;
  *  - os caches têm teto por nome (50 em API_CACHE / 200 em STATIC_CACHE):
- *    excedendo, evicta as entradas mais antigas.
+ *    excedendo, evicta as entradas mais antigas;
+ *  - SW-QUOTA: a gravação de cache (put + trim) é isolada em try/catch
+ *    próprio (`putAndTrim`): estouro de quota NÃO derruba a resposta online
+ *    (antes, cache.put falhando escapava para o catch de rede e virava 503
+ *    / página offline mesmo com a rede funcionando).
  *
  * O sw.js é um script de worker sem sistema de módulos (não faz parte do
  * bundle do Next), então os testes leem o arquivo e asserem as condições
@@ -64,10 +68,15 @@ describe('SW-4 — teto por cache com evicção das mais antigas', () => {
   it('aplica o teto a cada put (branch API + navegação + estáticos)', () => {
     const src = swSource();
     const fetchPart = src.slice(src.indexOf("addEventListener('fetch'"));
-    /* 3 puts guardados: branch API (1) + navegação offline (1) + estáticos (1). */
-    expect(fetchPart.match(/await trimCache\(/g)).toHaveLength(3);
-    expect(fetchPart).toContain('await trimCache(API_CACHE, API_CACHE_MAX)');
-    expect(fetchPart).toContain('await trimCache(STATIC_CACHE, STATIC_CACHE_MAX)');
+    /* 3 writes isolados via putAndTrim: branch API (1) + navegação (1) +
+       estáticos (1); o trim fica DENTRO do putAndTrim (1 ocorrência aqui). */
+    expect(fetchPart.match(/await putAndTrim\(/g)).toHaveLength(3);
+    expect(fetchPart).toContain('await putAndTrim(API_CACHE, API_CACHE_MAX, req, net.clone())');
+    expect((fetchPart.match(/await putAndTrim\(STATIC_CACHE, STATIC_CACHE_MAX, req, net\.clone\(\)\);/g) ?? []).length).toBe(2);
+    expect(src).toMatch(/async function putAndTrim\(cacheName, maxEntries, req, res\)/);
+    /* O put/trim é o dono do teto no fetch handler — sem `cache.put`
+       solto fora do helper (ele é quem escapava p/ o catch de rede). */
+    expect(fetchPart.match(/await cache\.put\(/g) ?? []).toHaveLength(0);
   });
 
   it('aplica o teto também no activate (limpeza de uma vez)', () => {
@@ -75,5 +84,31 @@ describe('SW-4 — teto por cache com evicção das mais antigas', () => {
     const activate = src.slice(src.indexOf("addEventListener('activate'"));
     expect(activate).toContain('await trimCache(API_CACHE, API_CACHE_MAX)');
     expect(activate).toContain('await trimCache(STATIC_CACHE, STATIC_CACHE_MAX)');
+  });
+});
+
+describe('SW-QUOTA — estouro de quota não derruba a resposta online', () => {
+  it('putAndTrim isola put/trim em try/catch próprio (logado, não silencioso)', () => {
+    const src = swSource();
+    const helper = src.slice(
+      src.indexOf('async function putAndTrim'),
+      src.indexOf('const OFFLINE_HTML'),
+    );
+    expect(helper).toMatch(/await cache\.put\(req, res\);/);
+    expect(helper).toMatch(/await trimCache\(cacheName, maxEntries\);/);
+    /* try/catch PRÓPRIO, depois do fetch de rede (que continua no catch
+       de transporte de cada branch) — a resposta online segue valendo. */
+    expect(helper).toMatch(/try\s*\{[\s\S]*cache\.put[\s\S]*trimCache[\s\S]*catch\s*\(\s*err\s*\)\s*\{\s*console\.warn/);
+  });
+
+  it('o branch API só chama putAndTrim guardado pelo SSE (stream segue fora do cache)', () => {
+    const branch = apiBranch(swSource());
+    expect(branch).toMatch(
+      /if \(net\.ok\s*&&\s*url\.pathname\s*!==\s*SSE_STREAM_PATH\)\s*\{[\s\S]*?await putAndTrim\(API_CACHE, API_CACHE_MAX, req, net\.clone\(\)\);[\s\S]*?\n\s+\}/,
+    );
+    /* putAndTrim NUNCA joga: a falha de cache não entra no catch de rede
+       (que produz o 503 JSON offline). */
+    expect(branch.match(/await putAndTrim\(/g)).toHaveLength(1);
+    expect(branch).toContain('return net;');
   });
 });

@@ -4,15 +4,28 @@ import { I18nProvider } from '../i18n';
 import '../styles/globals.css';
 
 // Poppins (substitui a injeção de <link> via JS no index.tsx).
-// O next/font do Next 16 expõe as itálicas do Poppins (`styles: ["normal","italic"]`
-// no font-data.json), então as itálicas 300/400/500 do CSS antigo são carregadas
-// de verdade via `style: ['normal','italic']` — não há mais fallback sintético.
 // `weight` segue discreto (300-700) porque este next/font modela o Poppins com
 // pesos fixos, não como fonte variável (`weight: 'variable'` não passa no type).
+//
+// Onda T9 (performance): apenas `style: ['normal']` — as itálicas reais do
+// Poppins (300/400/500) saíram do bundle; os usos decorativos de `italic`
+// (hero, títulos de estado vazio, _error) ficam com itálica sintética do
+// navegador (font-synthesis: oblique) — aceitável para texto pontual.
+//
+// Limitação documentada (subsets): no next/font do Next 16 (16.5.x), a opção
+// `subsets` NÃO filtra os blocos @font-face que entram no build — a URL do
+// Google Fonts é montada só de família + eixos (pesos/estilos) + display, e
+// o loader baixa TODOS os subconjuntos da resposta da API css2 (o Poppins
+// traz devanagari, latin-ext e latin — 3 blocos por peso/estilo). `subsets`
+// só decide quais arquivos são PRELOADados (find-font-files-in-css:
+// `preloadFontFile: subsets.includes(currentSubset)`). Ou seja: não há
+// configuração que retire o subset Devanagari do bundle; a única alavanca
+// que temos aqui é o `style` (metade dos arquivos). `subsets: ['latin']`
+// fica por isso mesmo (preload correto, sem efeito no tamanho).
 const poppins = Poppins({
   subsets: ['latin'],
   weight: ['300', '400', '500', '600', '700'],
-  style: ['normal', 'italic'],
+  style: ['normal'],
   display: 'swap',
 });
 

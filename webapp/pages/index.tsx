@@ -39,6 +39,13 @@ const SourcesPanel = dynamic(
 /* P32 — o backend pode levar minutos; abortamos após 5 minutos. */
 const SEARCH_TIMEOUT_MS = 5 * 60 * 1000;
 
+/* Retry de erro TRANSITÓRIO do stream (falha de rede / 5xx na conexão SSE):
+   até 2 tentativas in-place, com backoff curto, ANTES do fallback POST.
+   Erro PERMANENTE (evento `error` com data do servidor) e o timeout de 5
+   min seguem sem retry, exatamente como antes. */
+const STREAM_TRANSIENT_RETRIES = 2;
+const STREAM_RETRY_BACKOFF_MS = [500, 1500];
+
 /* Q14 — data local em ISO (yyyy-mm-dd). Usada para aplicar 'hoje'
    pós-mount sem congelar a data da build no HTML estático. */
 const toISODate = (d: Date): string =>
@@ -290,6 +297,11 @@ export default function Home() {
   /* P5/ST-2 — busca progressiva: lotes parciais (SSE) substituem o
      skeleton enquanto o stream corre; 'done' aplica o payload final. */
   const [streamResults, setStreamResults] = useState<Trip[]>([]);
+  /* Evento `start` do stream ({ deadline_s }): o prazo global que o
+     servidor reservou para a busca — a região de loading (aria-live)
+     mostra a previsão ("até N min") enquanto aguarda o 1º resultado.
+     Null quando o backend não emite o evento (contrato antigo). */
+  const [streamDeadlineS, setStreamDeadlineS] = useState<number | null>(null);
   /* P5/ST-2 — a busca estourou o teto de 5 min (distinto de 'falhou'):
      a seção de volta mostra a mensagem específica de timeout. */
   const [searchTimedOut, setSearchTimedOut] = useState(false);
@@ -351,11 +363,12 @@ export default function Home() {
       abortRef.current = null;
       setCanceled(true);
       setStreamResults([]);
+      setStreamDeadlineS(null);
       setLoading(false);
     }
     /* Setters do useState (estáveis): dependências explícitas para o
        React Compiler preservar a memoização (preserve-manual-memoization). */
-  }, [setCanceled, setStreamResults, setLoading]);
+  }, [setCanceled, setStreamResults, setStreamDeadlineS, setLoading]);
 
   /* WEB-F2 — unmount: fecha stream em voo, aborta o POST pendente e
      limpa o timer de 5 min (evita callbacks num componente desmontado). */
@@ -429,6 +442,7 @@ export default function Home() {
     setCanceled(false);
     setSearchTimedOut(false);
     setStreamResults([]);
+    setStreamDeadlineS(null);
     setPage(tp); setSort(ts); setCompanyFilter(tc);
 
     /* P32 — aborta pedido pendente (POST) e o stream ativo (SSE) e
@@ -443,6 +457,9 @@ export default function Home() {
        (que pode já ser o stream da busca nova). */
     let ownStream: EventSource | null = null;
     let timedOut = false;
+    /* Erro transitório do stream (falha de rede/5xx): contagem de
+       retries DESTA busca — esgotados, o fallback POST entra. */
+    let streamTransientRetries = 0;
     /* WEB-F1 — limpa o timer da busca preempida antes de sobrescrever a
        referência: ele nunca pode matar o stream da busca nova. */
     if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
@@ -556,13 +573,16 @@ export default function Home() {
 
     /* P5/ST-2 — progressivo: EventSource no GET /api/search/stream (P4).
        Eventos:
+         * `start`   → {"deadline_s": N} (aditivo; backend antigo não emite)
+                       — previsão na região de loading (aria-live);
          * `partial` → { source, routes } por fonte (lotes substituem o
            skeleton enquanto o stream corre);
          * `done`    → payload final IDÊNTICO ao POST /api/search;
          * `error`   → evento do servidor (data JSON {"error": msg}) mostra a
                        mensagem (mesma do POST) SEM fallback — o pipeline do
                        backend já falhou; falha de TRANSPORTE (data vazia,
-                       ex.: backend antigo sem o endpoint) → fallback POST.
+                       ex.: backend antigo sem o endpoint) → retry transitório
+                       1-2x (backoff 500/1500ms) e, esgotado, fallback POST.
        Sem EventSource (jsdom, browsers antigos) → POST direto. */
     const openStream = () => {
       if (typeof EventSource === 'undefined') {
@@ -607,6 +627,24 @@ export default function Home() {
           console.warn('FindBus: lote partial malformado do SSE', err);
         }
       });
+      /* `start` (aditivo — backend antigo não emite): {"deadline_s": N} é o
+         prazo global que o servidor reservou para a busca. A região de
+         loading (aria-live) passa a mostrar a previsão "até N min" em vez
+         do texto genérico de aguarda. Ausente/inválido → comportamento
+         antigo intacto. */
+      es.addEventListener('start', (ev) => {
+        if (settled) return;
+        const raw = (ev as MessageEvent).data;
+        if (!raw) return;
+        try {
+          const parsed = JSON.parse(raw) as { deadline_s?: unknown };
+          if (typeof parsed.deadline_s === 'number' && Number.isFinite(parsed.deadline_s) && parsed.deadline_s > 0) {
+            setStreamDeadlineS(parsed.deadline_s);
+          }
+        } catch (err) {
+          console.warn('FindBus: evento start do SSE malformado', err);
+        }
+      });
       es.addEventListener('done', (ev) => {
         if (settled) return;
         settle(() => {
@@ -644,8 +682,28 @@ export default function Home() {
             settleLifecycle();
           });
         } else {
-          /* Erro de transporte (endpoint ausente/offline): fecha o stream
-             e usa o POST de hoje como fallback — sem regressão. */
+          /* Erro TRANSITÓRIO de transporte (falha de rede / 5xx / endpoint
+             que derrubou a conexão): retry 1-2x no próprio stream, com
+             backoff curto, ANTES de cair no fallback POST de sempre.
+             Erro PERMANENTE (evento `error` com data acima) e cancel/timeout
+             não chegam aqui — seguem o caminho de hoje. */
+          if (controller.signal.aborted) return; // cancel/timeout já tratou
+          if (streamTransientRetries < STREAM_TRANSIENT_RETRIES) {
+            streamTransientRetries += 1;
+            const backoffMs = STREAM_RETRY_BACKOFF_MS[streamTransientRetries - 1];
+            settle(() => {
+              /* O guard `aborted` re-checa no disparo: uma busca nova (ou o
+                 teto de 5 min) já abortou este controller → o retry morre
+                 aqui, sem abrir stream de uma busca morta. */
+              window.setTimeout(() => {
+                if (controller.signal.aborted) return;
+                openStream();
+              }, backoffMs);
+            });
+            return;
+          }
+          /* Retries esgotados (ou 1º erro já esgotou a cota): o POST de
+             hoje é o fallback — sem regressão. */
           settle(() => {
             if (controller.signal.aborted) return; // cancel/timeout já tratou
             void postSearch();
@@ -1188,7 +1246,9 @@ export default function Home() {
             <p className="text-[16px] flex items-center gap-2 mb-5" style={{ color: 'var(--ink-3)' }} aria-live="polite">
               <Sparkles s={14} /> {streamResults.length > 0
                 ? t('loading.progress', { n: streamResults.length })
-                : t('loading.awaiting')}
+                : streamDeadlineS != null
+                  ? t('loading.awaitingDeadline', { n: Math.max(1, Math.ceil(streamDeadlineS / 60)) })
+                  : t('loading.awaiting')}
             </p>
             {streamResults.length > 0 ? (
               <div className="space-y-3">

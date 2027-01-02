@@ -93,6 +93,9 @@ export const en: Messages = {
   'loading.mayTake': 'can take up to 5 min (searching operators)',
   'loading.progress': '{n} results found so far',
   'loading.awaiting': 'waiting for the first results…',
+  /* `start` SSE event ({ deadline_s }): "up to N min" estimate while
+     awaiting the first result; only shown when the backend emits it. */
+  'loading.awaitingDeadline': 'waiting for the first results (expected: up to {n} min)…',
 
   /* ── return section ── */
   'return.title': 'Return',
