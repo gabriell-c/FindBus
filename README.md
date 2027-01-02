@@ -145,7 +145,7 @@ findbus/
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
 ├── scripts/                  # one-shots versionados (dedup_cities.py, probes _probe_*.py, qa_manual_simulation.py, run_browser_test.py)
-└── tests/                    # suíte rápida (683, inclui os 19 do test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 141 testes próprios em 19 arquivos em `webapp/test/` (Vitest)
+└── tests/                    # suíte rápida (689, inclui os 19 do test_e2e.py hermético) + 6 `integration` (rede/browser) + 5 e2e manuais de browser; a webapp tem 159 testes próprios em 20 arquivos em `webapp/test/` (Vitest)
 ```
 
 **Relógio e fusos (UT-1/UT-2, `src/utc.py`):** as expirações de cache,
@@ -348,6 +348,23 @@ uv run playwright install chromium
 uv run python -m patchright install chromium   # build patcheado (inde detectável)
 uv run python -m camoufox fetch                # Firefox stealth
 ```
+
+> **Windows + caminho do projeto com caracteres acentuados** (ex.: `Área de
+> Trabalho`): o fallback Camoufox quebra no fingerprint do fpgen — a extensão
+> nativa `indexed_zstd` não abre o `values.dat.zst` em caminho não-ASCII
+> (`ValueError: Unable to create a ZSTDSeekContext`). Rode o fix, que
+> descomprime **só** o `values.dat` (hash conferido contra o pin do camoufox;
+> os `.zst` ficam intactos):
+>
+> ```bash
+> uv run python -m src.scrapers.stealth.camoufox_fpgen
+> ```
+>
+> Reaplicar após `uv sync`/recriação do venv — a seção **"Caminho browser"**
+> do `findbus doctor` (texto ou `--json`) mostra o estado real e avisa se
+> regrediu. Alternativa estrutural: mover o projeto para um caminho ASCII.
+> O smoke de evidência (browser real) vive em `tests/test_camoufox_fpgen_integration.py`
+> (marcado `integration` — roda no CI diário/manual, fora da suíte rápida).
 
 ### 4. Frontend (opcional)
 
@@ -607,6 +624,30 @@ servidor do Next faz o proxy para o backend — sem CORS e sem variável
 - **`SourcesPanel` estendido** (T25) — mostra `path_bff_ratio` +
   `p50_latency_s` (T2) quando presentes; senão oculta, como hoje.
 
+**Recursos da onda 2027-01b (dashboard + Camoufox-dev, 01/01/2027):**
+
+- **Dashboard de preço local** (D1–D5, `webapp/components/PriceHistory.tsx`)
+  — abaixo dos resultados, para a perna IDA: min-preço por dia em **barras
+  SVG puras** (zero dependência de chart) com hover/tooltip, "menor na
+  janela" + "melhor dia p/ comprar" + delta vs mediana e tendência 7d de
+  coleta (chip escondido quando faltam dados). Consome
+  `GET /api/prices/history` (T7 — histórico LOCAL append-only, postura
+  documentada: "dados locais das suas buscas", não cotação de mercado).
+  Fallback silencioso (janela vazia / 404 / build antigo → painel oculto;
+  o fluxo de busca nunca quebra), a11y (`aria-busy`, `role="img"`,
+  valores em texto visível) e i18n pt/en (dados BRL nunca traduzidos).
+  O rewrite de `/api/prices/history` em `next.config.js` é obrigatório
+  para o painel funcionar atrás do servidor Next.
+- **Camoufox em caminho não-ASCII** (C1) — o fallback de browser
+  que quebrava ANTES de qualquer rede na máquina de dev (venv sob
+  `Área de Trabalho`): fix de **descompressão seletiva do `values.dat`**
+  em `src/scrapers/stealth/camoufox_fpgen.py` (hash validado contra o pin
+  do camoufox; os `.zst` ficam intactos; zero dependência nova;
+  reaplicar após `uv sync`). A seção **"Caminho browser"** do
+  `findbus doctor` vigia a regressão e o smoke de browser real
+  (`tests/test_camoufox_fpgen_integration.py`, marcado `integration`)
+  executa 1 busca FlixBus de verdade como evidência.
+
 Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pages/privacidade.tsx)
 (a versão completa está em [`docs/privacy.md`](docs/privacy.md)).
 
@@ -614,7 +655,7 @@ Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pag
 
 ## Testes
 
-O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **141 testes de componente da webapp (Vitest, em 19 arquivos)**. A suíte rápida cresce com o repositório (**683** testes em 01/01/2027, depois da onda de otimizações O1–O20; antes era 638 na onda T1–T31, e 386 antes disso); as contagens exatas ficam no CI/`docs/ci.md`.
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 6 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **159 testes de componente da webapp (Vitest, em 20 arquivos)**. A suíte rápida cresce com o repositório (**689** testes em 01/01/2027, depois da onda 2027-01b — dashboard de preço + fix do Camoufox em caminho não-ASCII; antes era 683 na onda de otimizações O1–O20, 638 na onda T1–T31, e 386 antes disso); as contagens exatas ficam no CI/`docs/ci.md`.
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 
@@ -704,6 +745,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 | **Onda BFF** | ✅ Concluído | 7/7 fontes com caminho BFF: FlixBus, DeOnibus, Buson e BlaBlaCar (módulos `*_bff.py` com curl_cffi, BFF 1ª + fallback browser intacto; ClickBus/Buser já tinham BFF; QueroPassagem já era HTTP direto); suíte rápida 302 → 386 |
 | **Onda T1–T31** | ✅ Concluído | **8/8 fontes BFF** (BusBud T14 + qpx BFF T15 reativada); dados aditivos `TripSegment` (T3) + guard FlixBus (T4); sentinela de drift BFF (T1) + métricas por fonte (T2) + validador multi-alvo do pool (T13); `price_history` (T7) / `prices/calendar` (T8) / combo ida&volta (T9) / `passengers` (T10) / `watches` (T11) / `price_conflict` (T12); CLI `status`/`report`/`cities` + `prime --smart` (T5/T6/T26/T27/T28); webapp URL state/favoritos/calendário/a11y/.ics/summary/code-split/`SourcesPanel`+métricas (T18–T25); hardening de deploy público (T30); cobertura no CI diário (T29); higiene hermeticidade (T31). Suíte rápida 386 → **638**; webapp 65 → **134** |
 | **Onda O1–O20 (otimizações)** | ✅ Concluído | Otimizações 2027-01: teto comum de timeout BFF (O1) + poll napi 30s (O5) + caches de processo (O6/O8) + reuso de sessão DataDome (O7); evento SSE `start` (O2) + hubs parciais no timeout (O3) + orçamento global ida&volta (O4); webapp: Poppins enxuta −54% de woff2 (O9), SW quota-isolado (O10), `memo(ResultCard)` (O11), retry transitório SSE (O12); dados: malhas 1 load/save (O13), SQLite WAL + 1 commit/scrape + GC 365d (O14/O15), singleton de `CityRepository` nas CLIs (O16); débito técnico: booking URL de fonte única (O17), fábrica de sentinela T1 (O18), `_bff_first_search` em `base.py` (O19); split do `backend/main.py` em `pipeline.py`+`endpoints.py` (O20). Suíte rápida 638 → **683**; webapp 134 → **141** |
+| **Onda 2027-01b (dashboard + Camoufox-dev)** | ✅ Concluído | **Dashboard de preço local** (D1–D5, `PriceHistory`): min-preço/dia em SVG puro com hover/tooltip + "menor na janela"/"melhor dia p/ comprar"/tendência 7d — consome `GET /api/prices/history` (T7, dado LOCAL), fallback silencioso, a11y, i18n pt/en; rewrite do endpoint no `next.config.js`. **Camoufox em caminho não-ASCII** (C1): fix de descompressão seletiva do `values.dat` (`camoufox_fpgen.py`, hash validado pelo pin, `.zst` intactos, zero dep nova) + seção "Caminho browser" no `findbus doctor` + evidência de browser real (`test_camoufox_fpgen_integration.py`, `integration`; screenshots em `data/debug_camoufox_smoke/`). Suíte rápida 683 → **689**; webapp 141 → **159**; `integration` 4 → **6** |
 | Cache | ✅ Funcional | SQLite (WAL + busy_timeout, GC de `price_history` 365d), TTL 6h, cache-first (expiração estocada em UTC-epoch) + tabelas aditivas `price_history`/`watches` |
 | API REST / Frontend | ✅ Funcionais | FastAPI (`backend/`, extra `backend`) + Next.js 16 (`webapp/`), CORS restrito a localhost (T30: abrível por env em deploy público) |
 

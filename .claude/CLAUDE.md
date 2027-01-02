@@ -18,7 +18,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   - FlixBus: BFF direta (`global.api.flixbus.com` v4/search + autocomplete de cidades) + Camoufox fallback
   - DeOnibus: BFF direta (plataforma10 `SearchBusTickets` + stops) + Camoufox fallback
   - Buson: BFF direta (BusBud napi v3: bootstrap guest → POST `/napi/searches` → poll) + Camoufox fallback
-  - BusBud (T14, 2027-01): domínio-mae da plataforma white-label do Buson — BFF napi v3 (mesmo esquema do Buson, reexportando o parser) + Camoufox fallback (na máquina de dev o Camoufox não sobe — erro fpgen; o caminho BFF é o prático)
+  - BusBud (T14, 2027-01): domínio-mae da plataforma white-label do Buson — BFF napi v3 (mesmo esquema do Buson, reexportando o parser) + Camoufox fallback (o 1º browser validado em rede real saiu no fix de 2027-01 do fpgen — ver `camoufox_fpgen.py` abaixo; o caminho BFF segue sendo o 1º)
   - BlaBlaCar: BFF via página SSR de busca (cache `/trip/search/v9` embutida no HTML, warm-up p/ DataDome) + Camoufox fallback
   - QueroPassagem (T15, 2027-01): **reativada via BFF** — a página de rota SSR emite JWTs assinados e `GET /search/<jwt>` devolve horários+preço+empresa (o que o HTML legado nunca expôs; o POST HTML segue de fallback) + deep-link de booking real
   - Módulos BFF: `flixbus_bff.py`, `deonibus_bff.py`, `buson_bff.py`, `blablacar_bff.py`, `busbud_bff.py`, `queropassagem_bff.py` (curl_cffi — mesma lib da BFF do ClickBus, **zero dependência nova**); cada um exporta `shape_fingerprint` (núcleo em `src/scrapers/utils/fingerprint.py` — T1, **O18: fábricas `make_shape_fingerprint`/`make_bff_missing_keys`**). Estado BFF compartilhado em `src/scrapers/utils/`: `bff_limits.py` (**O1: teto comum de timeout HTTP**, lido do `settings.scraping.timeout_seconds`) e `napi_shared.py` (**O5: poll napi c/ teto wall-clock 30s** + **O8: bootstrap guest c/ TTL + `NAPI_CITY_ID_CACHE` compartilhado Buson/BusBud**)
@@ -29,7 +29,8 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   - `block_detector.py` — score EWMA de suspeita por IP de saída + detecção de challenge + **T1: atribuição correta** (evento `bff_drift` recente abolve `zero_results` de verdade na janela curta)
   - `orchestrator.py` — pares (IP, identidade), cooldown, retirada de identidade queimada, fallback IP direto, auditoria; **T2: métricas por fonte** (evento com `path=bff|browser` + `duration_s`)
   - `prewarm.py` — pré-aquece o pool (`python -m src.scrapers.stealth.prewarm [--force]`)
-  - `doctor.py` — diagnóstico do sistema (`python -m src.scrapers.stealth.doctor [--json]`; **T1: seção de drift BFF**)
+  - `doctor.py` — diagnóstico do sistema (`python -m src.scrapers.stealth.doctor [--json]`; **T1: seção de drift BFF** + seção **"Caminho browser"** (2027-01): estado real de camoufox/fpgen/binário — 100% hermetic, detecta regressão do fix abaixo após `uv sync`)
+  - `camoufox_fpgen.py` — (2027-01) fix do caminho browser do Camoufox em caminho não-ASCII (venv sob ``Área de Trabalho``): o fpgen abre ``values.dat.zst`` via ``indexed_zstd`` (extensão nativa; no Windows o caminho UTF-8 vira ANSI no C runtime → ``ValueError: Unable to create a ZSTDSeekContext`` antes de qualquer rede). Fix: **descompressão seletiva** de ``values.dat`` (hash conferido contra o pin do camoufox, ``fpgen-model.json``; os 3 ``.zst`` ficam INTACTOS — guard ``is_pinned``; o ``python -m fpgen decompress`` é proibido: apaga os .zst e o guard re-baixa o modelo). Rodar ``python -m src.scrapers.stealth.camoufox_fpgen``; **reaplicar após `uv sync`** (o doctor avisa). Evidência de browser real: ``tests/test_camoufox_fpgen_integration.py`` (marcado ``integration``, fora do gate rápido) + screenshots em ``data/debug_camoufox_smoke/`` (gitignored)
   - `audit.py` — histórico de rotações em JSONL (`data/stealth_state/rotation_events.jsonl`) + **T1: evento `bff_drift`** (`record_bff_drift`: `shape_fingerprint` + `missing_keys` quando a BFF responde mas o parser zera — antes do fallback p/ browser; `shape_fingerprint` vive em `src/scrapers/utils/fingerprint.py`, exportado pelos 6 módulos BFF)
   - `captcha.py` — resolução opcional (2captcha via `CAPTCHA_API_KEY`); sem chave, só detecta e rotaciona
   - `src/scrapers/utils/stealth.py` — pacer (ritmo humano + pausa de café; nas horas mudas: loga e **mantém as proteções** (gap mínimo, teto/hora, pausa de café), cada espera tetada em 120s e **NUNCA dorme até a janela abrir**; no CI é desligado via env `FINDBUS_PACING_DISABLED=1`) + BFF direta + comportamento (home, digitação, mouse/scroll)
@@ -197,7 +198,12 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - **Débito técnico (O17–O19):** **booking URL de fonte única** — `build_real_booking_url` delega aos builders que os próprios scrapers usam; a metade morta de `src/utils/booking_urls.py` (cópias divergentes com URLs obsoletas; o FlixBus já divergia) removida; **fábrica da sentinela T1** (`make_shape_fingerprint`/`make_bff_missing_keys`/`first_dict_sample` em `utils/fingerprint.py`, corta ~140 linhas duplicadas em 7 módulos BFF, hash do MESMO payload inalterado; `busbud_bff` segue o padrão de reexport do `buson_bff`); **helper `_bff_first_search` em `base.py`** (a orquestração BFF-em-1º/fallback-browser que 6 `_search_sync` duplicavam, ~180 linhas; os eventos de auditoria T1/T2 saem idênticos).
 - **Split (O20):** `backend/main.py` (~1.962 linhas) → **`main.py` fino (app + middlewares/security + includes) + `pipeline.py` + `endpoints.py`**, com **re-exports íntegros** (as suítes importam de `backend.main`; zero mudança de contrato — SSE incl. o `start`, watches, calendário, T2/T7–T12, hardening T30).
 
-- Contagens atuais: suíte rápida **683** testes (inclui os 19 do hermético `test_e2e.py`) + 4 `integration` + 5 e2e manuais; webapp **141** testes Vitest em 19 arquivos (`webapp/test/`)
+**Onda 2027-01b: Dashboard de Preco + Camoufox-dev (01/01/2027):**
+- **Webapp (D1–D5):** `PriceHistory` (`webapp/components/PriceHistory.tsx`) — dashboard de preço da perna IDA a partir do histórico LOCAL (`GET /api/prices/history`, T7; só leitura do SQLite, postura documentada): min/dia em barras SVG PURO + hover/tooltip + eixo BRL (D1), "menor na janela" + "melhor dia p/ comprar" + delta vs mediana (D2), tendência 7d vs 7d anteriores de COLETA (o chip some quando falta metade — D3), só monta na Home com resultados (a perna VOLTA fica fora de escopo, como a barra T20) + fallback silencioso 404/janela vazia/shape quebrado (D4), a11y `aria-busy`/`role="img"`/valores em texto visível (D5); i18n pt/en nos dois (dados BRL nunca traduzidos, regra da casa P5). Zero dependência nova. O rewrite de `/api/prices/history` no `next.config.js` é obrigatório: sem ele o fetch relativo 404a no servidor Next e o painel se escondia para sempre (o fallback silencioso mascararia o sintoma).
+- **Camoufox-dev (C1):** o fallback de browser que quebrava ANTES de qualquer rede na máquina de dev (venv sob `Área de Trabalho` — caminho não-ASCII): o fpgen abre `values.dat.zst` via a extensão nativa `indexed_zstd` (bytes de caminho UTF-8 lidos como ANSI pelo C runtime no Windows → `ValueError: Unable to create a ZSTDSeekContext`). Fix (classe A, zero dep nova) em `src/scrapers/stealth/camoufox_fpgen.py`: **descompressão seletiva do `values.dat`** (hash conferido contra o pin do camoufox `fpgen-model.json`; os 3 `.zst` ficam INTACTOS — exigência do guard `is_pinned`; `python -m fpgen decompress` é proibido: apaga os .zst e o guard re-baixa o modelo). Reaplicar após `uv sync` — a seção **"Caminho browser"** do `findbus doctor` (`collect_browser_fallback`, 100% hermetic) detecta a regressão. Evidência de browser real: `tests/test_camoufox_fpgen_integration.py` (2 testes `integration` — smoke about:blank + 1 busca real de FlixBus; screenshots em `data/debug_camoufox_smoke/`, gitignored). Executado em 01/01/2027: o browser sube e lê a página (o fix resolveu a ruptura); challenge da fonte na rota de evidência é sinal HONESTO (o BFF segue sendo o 1º caminho), não regressão do fix.
+- Contagens: suíte rápida 683 → **689** (+6 em `test_stealth_system.py`); webapp 141 → **159** (`price-history.test.tsx`, +18); `integration` 4 → **6** (+2 no smoke Camoufox).
+
+- Contagens atuais: suíte rápida **689** testes (inclui os 19 do hermético `test_e2e.py`) + 6 `integration` + 5 e2e manuais; webapp **159** testes Vitest em 20 arquivos (`webapp/test/`)
 
 ## Hooks Configurados
 - **SessionEnd**: Roda testes core ao final de cada sessão
@@ -206,7 +212,8 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 
 ## Qualidade
 - Testes core: `test_graph.py`, `test_cache.py`, `test_scraper_cache_integration.py`
-- Testes anti-detecção: `test_stealth_system.py` (pool, identidades, pacer diário, prewarm, auditoria, doctor, captcha)
+- Testes anti-detecção: `test_stealth_system.py` (pool, identidades, pacer diário, prewarm, auditoria, doctor, captcha, **seção "Caminho browser" do doctor + fix fpgen não-ASCII**)
+- Evidência do caminho browser (Camoufox): `test_camoufox_fpgen_integration.py` (marcado `integration` — smoke about:blank + 1 busca de browser real; fora da suíte rápida, roda no CI diário/manual; screenshots em `data/debug_camoufox_smoke/`, gitignored)
 - Testes de scrapers: `test_clickbus_scraper.py`, `test_buser_scraper.py`, `test_flixbus_scraper.py`,
   `test_queropassagem_scraper.py`, `test_deonibus_scraper.py`, `test_buson_scraper.py`,
   `test_blaBLaCar_scraper.py`, `test_booking_urls.py` + testes BFF: `test_flixbus_bff.py`,
@@ -218,11 +225,12 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   `test_cli_cities.py`/`test_cli_watch.py` (T5/T6/T26/T27 + T11-CLI fechamento), `tests/conftest.py` (T31: singleton de
   auditoria hermetizado p/ tmp)
 - Testes da onda de Otimizações (O1–O20): `test_cache.py` (O14/O15: pragma WAL, `record_scrape`, GC, índice, concorrência em db tmp), `test_wipe.py` (O14: sidecars `.db-wal`/`.db-shm` no `wipe_targets`), `test_fetch_cities_malhas.py` (O13: 1 load/1 save, hermetic), `test_cli_watch.py` (O16: singleton reisolado), `test_e2e.py` (O2/O3/O4: evento SSE `start`, hubs-parcial, combo orçamento global + re-exports do split O20), `test_streaming.py` (O2) e no webapp `result-card-memo.test.tsx` (O11) + `sw-rules.test.ts` (O10) + `progressive-search.test.tsx` (O12/O2)
+- Testes da onda 2027-01b: `test_stealth_system.py` (seção "Caminho browser" do doctor + fix seletivo fpgen — +6 testes, hermetic em `tmp_path`) e `test_camoufox_fpgen_integration.py` (2 testes `integration` — browser real); no webapp `price-history.test.tsx` (dashboard D1–D5 — 18 testes, fetch mockado)
 - E2E: `test_e2e.py` (pipeline via TestClient — hermético, **entra** no gate rápido) +
   `test_e2e_browser.py` (fluxo completo no browser, manual por padrão); o CI diário roda o
   fluxo offline com cache semeada (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
   + a checagem de fluxo do Next 16 (`tests/e2e_next16_flow_check.py`)
-- **Total: suíte rápida (683 testes, inclui os 19 do `test_e2e.py`) + 4 marcados `integration` (rede real) + 5 testes no e2e de browser manual + 141 de componente da webapp (Vitest, 19 arquivos em `webapp/test/`)**
+- **Total: suíte rápida (689 testes, inclui os 19 do `test_e2e.py`) + 6 marcados `integration` (rede real / browser real — incl. os 2 do smoke Camoufox) + 5 testes no e2e de browser manual + 159 de componente da webapp (Vitest, 20 arquivos em `webapp/test/`)**
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`; `test_e2e.py` é hermético e **entra** no gate)
   - Componentes (webapp): `cd webapp && npm run test` (Vitest)
@@ -234,7 +242,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 ## CI
 - `.github/workflows/ci.yml` — jobs `fast` (ubuntu; suíte rápida + ruff), `fast-windows`
   (windows) e `webapp` (npm ci + next build + eslint + **Vitest** `npm run test` —
-  141 testes em 19 arquivos), a cada push/PR em `main`
+  159 testes em 20 arquivos), a cada push/PR em `main`
 - `.github/workflows/integration-daily.yml` — jobs `integration` (suíte de rede real;
   **T29 (2027-01): 2º passe instrumentado de cobertura CV-1 (`--cov=src` + artifact
   `coverage-report`) AGORA roda aqui**, ANTES da suíte de rede — uma falha de rede
