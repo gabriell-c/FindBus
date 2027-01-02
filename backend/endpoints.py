@@ -29,6 +29,7 @@ from fastapi.responses import StreamingResponse
 import src.cache.sqlite_cache as cache_module
 from src import utc
 from src.config import settings
+from src.scrapers.stealth.audit import RotationAudit
 
 from backend.pipeline import (
     PROVIDER_NAMES,
@@ -237,6 +238,73 @@ def sources() -> dict[str, Any]:
             "p50_latency_s": metrics.get("p50_latency_s"),
         })
     return {"summary": _api_sources_summary(), "sources": sources_out}
+
+
+@main.app.get("/api/searches")
+def recent_searches(limit: int = Query(50)) -> list[dict[str, Any]]:
+    """M1/M2: histórico EFÊMERO das buscas finalizadas — o ring buffer em
+    memória do pipeline (o MESMO _build_search_response do POST /api/search
+    e do GET /api/search/stream), MAIS NOVO para o mais antigo.
+
+    Devolve a LISTA nua (o parser do webapp exige array — a lição D1:
+    wrapper de object faria o ``Array.isArray`` falhar e o painel se
+    esconderia para sempre no fallback silencioso T20).
+
+    Cada entrada carrega o status por FONTE da fase de diretas
+    (ok/zero/erro/timeout/pulada + n_rotas + duracao_s) — a resposta à
+    dúvida "achei 1 resultado: os outros falharam ou de fato não tinha?".
+    ``cache_hit=true`` ⇒ atendida do cache local (nenhuma operadora
+    chamada; por_fonte []). ``erro`` ⇒ msg de validação ou falha interna
+    (as MESMAS que o POST/stream devolvem). Hubs contam no ``n_total``,
+    não no por_fonte.
+
+    Postura LOCAL (mesma filosofia T7 — documentada, o painel do webapp
+    mostra a linha "vazio"): o buffer é EFÊMERO por design — some no
+    restart/reload da API (zero dados em disco; findbus wipe e .gitignore
+    intactos; nenhuma busca da CLI entra aqui — processo próprio).
+    Sempre 200; buffer vazio → [] honesto. ``limit`` é
+    clampado a [1, SEARCH_LOG_MAXLEN] no handler (o teto atual do buffer,
+    lido da facade — a suíte patcheia; 200 para qualquer int, não-int
+    vira 422 do FastAPI, inescapável e documentado).
+
+    Auth: MESMAS regras dos demais /api — o caminho NÃO está em OPEN_PATHS
+    (com FINDBUS_API_KEY ativa, X-API-Key obrigatório: ferramenta local de
+    monitoramento, não rota aberta).
+    """
+    limit = max(1, min(limit, main.SEARCH_LOG_MAXLEN))
+    return list(main.search_log())[:limit]
+
+
+@main.app.get("/api/events")
+def audit_events(limit: int = Query(50)) -> list[dict[str, Any]]:
+    """M1/M3: cauda do JSONL de auditoria do stealth
+    (``data/stealth_state/rotation_events.jsonl``) — eventos de rotação
+    (pair_selected/success/failure/direct_retry/identity_retired/refresh/
+    bff_drift), MAIS NOVO primeiro, devolvidos VERBATIM (pass-through do
+    json por linha: campo opcional ausente segue ausente, honesto).
+    Lista nua (o parser do webapp exige array — mesma lição D1 do M2).
+
+    REUSA o leitor EXISTENTE da casa — ``RotationAudit.tail`` (a MESMA
+    cauda que ``findbus doctor``/``/api/sources`` consomem): so-leitura,
+    SEM lock de escrita; arquivo ausente → [] honesto; linha ilegível é
+    pulada (nunca 500). O ``findbus report`` usa outro leitor (re-lê +
+    sorteia main e .old) — custoso e com o .old fora da janela; para uma
+    cauda AO VIVO o certo é o tail do próprio audit. Só o arquivo
+    principal entra: o rolamento p/ .old (GC de 5000 linhas) fica FORA da
+    cauda (mesma janela da success_rate de /api/sources). O caminho vem da
+    facade (``main._AUDIT_EVENTS_PATH`` — a suíte monkeypatcha p/
+    tmp_path, padrão T31); o singleton ``audit`` de caminho fixo NÂO entra
+    aqui.
+
+    Postura LOCAL (T7): leitura de arquivo local — nenhum rede, pacer,
+    proxy ou identidade. Sempre 200; arquivo ausente → [] honesto.
+    ``limit`` clampado a [1, 200] no handler (teto do contrato).
+
+    Auth: MESMAS regras dos demais /api (o caminho NÃO está em OPEN_PATHS).
+    """
+    limit = max(1, min(limit, 200))
+    audit = RotationAudit(path=main._AUDIT_EVENTS_PATH)
+    return list(reversed(audit.tail(limit)))
 
 
 @main.app.get("/api/prices/history")

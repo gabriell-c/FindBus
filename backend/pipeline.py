@@ -33,6 +33,8 @@ import json
 import logging
 import sqlite3
 import statistics
+from collections import deque
+from contextvars import ContextVar
 from datetime import date, datetime, UTC
 from pathlib import Path
 from time import time as _time
@@ -110,6 +112,65 @@ PROVIDER_NAMES: tuple[str, ...] = tuple(PROVIDER_CLASSES)
 # paralelismo total no cache-miss e não empilham na fila dos browsers.
 BROWSER_SOURCES: frozenset[str] = frozenset(
     {"clickbus", "buser", "flixbus", "deonibus", "buson", "blablacar", "busbud"}
+)
+
+# ======================================================================
+# M1 (onda de monitor — "dashboard ao vivo"): ring buffer EM MEMÓRIA das
+# buscas FINALIZADAS. POST /api/search e GET /api/search/stream passam
+# ambos por _build_search_response, que registra a entrada — o status por
+# FONTE sai da MESMA colheita da fase de diretas que emite os partials
+# (as linhas de código que já decidem ok/zero/erro/timeout).
+#
+# Postura LOCAL (mesma filosofia T7): EFÊMERO por design — some no
+# restart/reload da API; nada vai a disco (findbus wipe e .gitignore
+# intactos; dados de origem/destino/data, nenhum pessoal). O registro é
+# 100% ADITIVO: falha no monitor NUNCA quebra a busca (record_search é
+# try/except + log, mesmo guarda-chuva da auditoria do stealth).
+# ======================================================================
+SEARCH_LOG_MAXLEN = 50  # teto do buffer; monkeypatchável via facade (main.py)
+_SEARCH_LOG: deque[dict[str, Any]] = deque(maxlen=SEARCH_LOG_MAXLEN)
+
+
+def record_search(entry: dict[str, Any]) -> None:
+    """M1: registra UMA busca finalizada no ring buffer (a mais nova entra;
+    a mais antiga some ao passar de SEARCH_LOG_MAXLEN).
+
+    Nunca levanta: o monitor é observacional (mesma postura de
+    ``RotationAudit.record`` — falha vira log, não exceção); a busca segue
+    mesmo se o registro falhar.
+    """
+    try:
+        _SEARCH_LOG.append(entry)
+        logger.debug(
+            "[SearchLog] registrada busca %s -> %s em %s (n_total=%d, erro=%s, cache_hit=%s)",
+            entry.get("origin"), entry.get("destination"),
+            entry.get("date"), entry.get("n_total", 0),
+            bool(entry.get("erro")), bool(entry.get("cache_hit")),
+        )
+    except Exception:
+        # Guarda-chuva do monitor (não é except vazio — LOGA e para por aí):
+        # a falha NUNCA propaga para a busca (contrato M1).
+        logger.warning("[SearchLog] falha ao registrar a busca — buffer preservado", exc_info=True)
+
+
+def search_log() -> list[dict[str, Any]]:
+    """M1: cópia do buffer, MAIS NOVO para o mais antigo (a ordem que
+    GET /api/searches devolve). Vazio (efêmero — some no restart, ou zero
+    buscas desde o reload) → [] honesto."""
+    return list(reversed(_SEARCH_LOG))
+
+
+# M1: sink por-TASK da busca em curso. _build_search_response cria o dict
+# da perna de ida e SETA o ContextVar ANTES da chamada ao _execute_search;
+# o _execute_search REAL lê na entrada e preenche por_fonte/cache_hit.
+# None = sem monitor: a perna de VOLTA, o fan-out de calendário
+# (_fanout_day_searches, que nunca seta sink) e a suíte que troca
+# main._execute_search por um fake rodam sem custo — a entrada sai honesta
+# com por_fonte [] (degradação, não erro). ContextVar (per-task): buscas
+# concorrentes não se contaminam; uvicorn roda 1 event loop e o registro
+# acontece só em contexto async.
+_ACTIVE_SINK: ContextVar[dict[str, Any] | None] = ContextVar(
+    "findbus_active_search_sink", default=None
 )
 
 
@@ -635,6 +696,9 @@ async def _execute_search(
     (busca de perna única / combo sem caller, comportamento inalterado).
     """
     cache_key = _cache_key(origin_city.name, dest_city.name, date_str, providers_filter, passengers)
+    # M1: sink do monitor (ler ANTES do branch de HIT — o HIT marca
+    # cache_hit=true e devolve com por_fonte [] — nenhuma operadora chamada).
+    sink = _ACTIVE_SINK.get()
     cached = _get_cached(cache_key)
     if cached and (cached.get("raw_routes") or cached.get("combined_routes_raw")):
         # BE-4: CÓPIA projetada no shape contratual — o raw carrega chaves
@@ -657,6 +721,10 @@ async def _execute_search(
             ]
         routes = _finalize_routes(all_cached_routes, filter_company, sort)
         logger.info("[Cache HIT] %d routes re-sorted from cache (no scraping)", len(routes))
+        if sink is not None:
+            # M1: o HIT não chama NENHUMA operadora — a entrada do monitor
+            # sai honesta (cache_hit=true, por_fonte []).
+            sink["cache_hit"] = True
         return routes
 
     logger.info("[Cache MISS] No cached routes for %s, starting scrape...", cache_key)
@@ -671,6 +739,33 @@ async def _execute_search(
     # (BaseScraper._cache_key, sufixo _p{N} só com >1).
     for _name, scraper in enabled_scrapers:
         scraper.passengers = passengers
+
+    # M1: estado por FONTE p/ a entrada do monitor (o sink vem do
+    # _build_search_response via o ContextVar; sem sink → source_status vazio
+    # e os _note_* viram no-ops — a busca nunca paga pelo monitor ausente).
+    # Default "timeout" é só placeholder: TODO caminho da colheita marca
+    # explicitamente (ok/zero/erro/timeout/pulada) antes de fechar a entrada.
+    source_status: dict[str, dict[str, Any]] = {}
+    if sink is not None:
+        for _n, _s in enabled_scrapers:
+            source_status[_n] = {"nome": _n, "status": "timeout", "n_rotas": 0, "duracao_s": None}
+
+    def _note_source(name: str, status: str, n_rotas: int = 0,
+                     duracao_s: float | None = None) -> None:
+        """M1: atualiza o status de UMA fonte na entrada do monitor (no-op
+        sem sink)."""
+        _e = source_status.get(name)
+        if _e is not None:
+            _e["status"] = status
+            _e["n_rotas"] = n_rotas
+            if duracao_s is not None:
+                _e["duracao_s"] = duracao_s
+
+    def _note_sources_pulada(from_index: int) -> None:
+        """M1 (modo sequencial): fontes que NUNCA rodaram saem "pulada"
+        (estouro do deadline deixa o resto da fila de fora)."""
+        for _n, _s in enabled_scrapers[from_index:]:
+            _note_source(_n, "pulada")
 
     # 1. Search direct routes
     all_direct_trips: list[TripSegment] = []
@@ -705,11 +800,11 @@ async def _execute_search(
         # Q6/PF-1: cache-miss roda as fontes em paralelo. asyncio.wait (e não
         # gather) para que o prazo global devolva o que JÁ voltou.
         direct_tasks = [asyncio.create_task(run_direct(n, s)) for n, s in enabled_scrapers]
+        task_names = {id(t): n for t, (n, _scr) in zip(direct_tasks, enabled_scrapers, strict=True)}
         if on_direct_source_done is not None:
             # ST-1 (streaming): a cada fonte que completa (FIRST_COMPLETED sob
             # o prazo global), emite o lote dela; no estouro, o que já voltou
             # segue no resultado — mesmas semânticas do caminho do POST.
-            task_names = {id(t): n for t, (n, _scr) in zip(direct_tasks, enabled_scrapers, strict=True)}
             collected: dict[asyncio.Task, list[TripSegment]] = {}
             pending = set(direct_tasks)
             deadline_ts = _time() + deadline_s
@@ -721,21 +816,31 @@ async def _execute_search(
                     pending, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
                 )
                 for t in finished:
+                    _dur_s = round(_time() - leg_start, 2)
                     try:
                         res = t.result()
                     except Exception:
                         logger.exception("[Search] source task failed (streaming mode); skipping it")
+                        # M1: a fonte LANÇOU na colheita — pulada do resultado
+                        # (como antes) e marcada "erro" no monitor.
+                        _note_source(task_names[id(t)], "erro", duracao_s=_dur_s)
                         continue
                     collected[t] = res if isinstance(res, list) else []
                     # lote parcial: só os trechos válidos, no shape contratual
-                    await on_direct_source_done(
-                        task_names[id(t)],
-                        _format_direct_trips(filter_valid_trips(collected[t]), date_str),
-                    )
+                    _lot = _format_direct_trips(filter_valid_trips(collected[t]), date_str)
+                    # M1: o MESMO n que o partial emite — "ok" só com >=1
+                    # trecho válido (o MESMO zero do partial "routes": []).
+                    _note_source(task_names[id(t)], "ok" if _lot else "zero", len(_lot), _dur_s)
+                    await on_direct_source_done(task_names[id(t)], _lot)
             if pending:
                 for t in pending:
                     t.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
+                # M1: estourou o deadline global — cada fonte CANCELADA sai
+                # "timeout" (rodou, mas não completou no orçamento).
+                _timeout_s = round(_time() - leg_start, 2)
+                for t in pending:
+                    _note_source(task_names[id(t)], "timeout", duracao_s=_timeout_s)
                 logger.warning(
                     "[Search] direct phase hit the %ss global deadline; using %d/%d source(s) that completed",
                     deadline_s, len(direct_tasks) - len(pending), len(direct_tasks),
@@ -757,6 +862,9 @@ async def _execute_search(
                     # log falso de "source task failed" (a fonte só estourou o
                     # prazo; não falhou).
                     await asyncio.gather(*pending, return_exceptions=True)
+                    _timeout_s = round(_time() - leg_start, 2)
+                    for t in pending:
+                        _note_source(task_names[id(t)], "timeout", duracao_s=_timeout_s)
                     logger.warning(
                         "[Search] direct phase hit the %ss global deadline; using %d/%d source(s) that completed",
                         deadline_s, len(direct_tasks) - len(pending), len(direct_tasks),
@@ -764,35 +872,57 @@ async def _execute_search(
             for t in direct_tasks:
                 if t.cancelled():
                     continue
+                _dur_s = round(_time() - leg_start, 2)
                 try:
                     res = t.result()
                 except Exception:
                     logger.exception("[Search] source task failed (deadline mode); skipping it")
+                    _note_source(task_names[id(t)], "erro", duracao_s=_dur_s)
                     continue
+                if source_status:
+                    # M1 (só com monitor — a fase paralela SEM streaming não
+                    # emite partial, então o lote sai daqui): mesmo n do
+                    # formatter da fase de diretas.
+                    _lot = _format_direct_trips(filter_valid_trips(res if isinstance(res, list) else []), date_str)
+                    _note_source(task_names[id(t)], "ok" if _lot else "zero", len(_lot), _dur_s)
                 all_direct_trips.extend(res if isinstance(res, list) else [])
     else:
         # Q6/PF-1: rollback flag — sequencial, como era antes (evita
         # concorrência de Playwright no Windows). O prazo global vale aqui.
         deadline_ts = _time() + deadline_s
-        for name, scraper in enabled_scrapers:
+        for _idx, (name, scraper) in enumerate(enabled_scrapers):
             remaining = deadline_ts - _time()
             if remaining <= 0:
                 logger.warning("[Search] direct phase exhausted the %ss global deadline; remaining source(s) skipped", deadline_s)
+                _note_sources_pulada(_idx)
                 break
             try:
                 res = await asyncio.wait_for(run_direct(name, scraper), timeout=remaining)
             except TimeoutError:
                 logger.warning("[Search] direct phase exhausted the %ss global deadline mid-source; remaining source(s) skipped", deadline_s)
+                # M1: a fonte ATUAL estourou o deadline ("timeout"); as
+                # seguintes NUNCA rodaram ("pulada").
+                _note_source(name, "timeout", duracao_s=round(_time() - leg_start, 2))
+                _note_sources_pulada(_idx + 1)
                 break
-            all_direct_trips.extend(res if isinstance(res, list) else [])
-            if on_direct_source_done is not None:
+            _res_list = res if isinstance(res, list) else []
+            all_direct_trips.extend(_res_list)
+            if on_direct_source_done is not None or source_status:
                 # ST-1: no modo sequencial a fonte completa uma a uma — o
                 # partial sai no mesmo instante em que a resposta final usa o
                 # lote (mesmo filtro/formatter da fase paralela).
-                await on_direct_source_done(
-                    name,
-                    _format_direct_trips(filter_valid_trips(res if isinstance(res, list) else []), date_str),
-                )
+                _lot = _format_direct_trips(filter_valid_trips(_res_list), date_str)
+                # M1: status da fonte no monitor (no-op sem sink/partial).
+                _note_source(name, "ok" if _lot else "zero", len(_lot), round(_time() - leg_start, 2))
+                if on_direct_source_done is not None:
+                    await on_direct_source_done(name, _lot)
+    # M1: fim da fase de diretas — fecha a entrada do monitor na ordem
+    # determinística de get_enabled_scrapers. Hubs contam no n_total (pós-
+    # dedupe, no _build_search_response), NÂO no por_fonte — a entrada só
+    # cobre a fase de diretas (contrato do painel "achei 1, os outros
+    # falharam?").
+    if sink is not None:
+        sink["por_fonte"] = [source_status[name] for name, _s in enabled_scrapers]
 
     # Filter invalid trips
     all_direct_trips = filter_valid_trips(all_direct_trips)
@@ -1184,14 +1314,20 @@ async def _build_search_response(
     dest_city = main.city_repo.resolve(destination_name)
 
     if not origin_city:
-        return {"error": f"Cidade de origem não encontrada: {origin_name}. Tente: São Paulo, Rio de Janeiro, Curitiba"}
+        erro_msg = f"Cidade de origem não encontrada: {origin_name}. Tente: São Paulo, Rio de Janeiro, Curitiba"
+        record_search(_search_log_entry(origin_name, destination_name, date_param, erro=erro_msg))
+        return {"error": erro_msg}
     if not dest_city:
-        return {"error": f"Cidade de destino não encontrada: {destination_name}. Tente: São Paulo, Rio de Janeiro, Curitiba"}
+        erro_msg = f"Cidade de destino não encontrada: {destination_name}. Tente: São Paulo, Rio de Janeiro, Curitiba"
+        record_search(_search_log_entry(origin_name, destination_name, date_param, erro=erro_msg))
+        return {"error": erro_msg}
 
     try:
         travel_date = datetime.strptime(date_param, "%Y-%m-%d").date()
     except ValueError:
-        return {"error": f"Formato de data inválido. Use YYYY-MM-DD: {date_param}"}
+        erro_msg = f"Formato de data inválido. Use YYYY-MM-DD: {date_param}"
+        record_search(_search_log_entry(origin_name, destination_name, date_param, erro=erro_msg))
+        return {"error": erro_msg}
     # Q3/CR-2: chave canônica da busca — "2026-9-20" e "2026-09-20"
     # caem na MESMA entrada de cache em vez de linha dupla + re-scrape.
     date_str = travel_date.isoformat()
@@ -1204,12 +1340,16 @@ async def _build_search_response(
         providers_filter = [p.strip().lower() for p in providers]
         unknown = sorted({p for p in providers_filter if p not in PROVIDER_NAMES})
         if unknown:
-            return {"error": f"Provedor(es) não suportado(s): {', '.join(unknown)}. "
-                             f"Suportados: {', '.join(PROVIDER_NAMES)}."}
+            erro_msg = (f"Provedor(es) não suportado(s): {', '.join(unknown)}. "
+                        f"Suportados: {', '.join(PROVIDER_NAMES)}.")
+            record_search(_search_log_entry(origin_name, destination_name, date_str, erro=erro_msg))
+            return {"error": erro_msg}
         if not main.get_enabled_scrapers(providers_filter):
             requested = ", ".join(sorted(set(providers_filter)))
-            return {"error": f"Nenhum dos provedores solicitados está habilitado ({requested}). "
-                             "Verifique sources.<nome>.enabled em config/default_settings.yaml."}
+            erro_msg = (f"Nenhum dos provedores solicitados está habilitado ({requested}). "
+                        "Verifique sources.<nome>.enabled em config/default_settings.yaml.")
+            record_search(_search_log_entry(origin_name, destination_name, date_str, erro=erro_msg))
+            return {"error": erro_msg}
 
     # Item 4: orçamento GLOBAL ÚNICO do combo ida&volta (não orçamentos
     # separados por perna) — o mesmo teto próprio clamped pelo global cobre
@@ -1221,14 +1361,33 @@ async def _build_search_response(
         combo_budget = None
     combo_start = _time()
 
+    # M1: sink da perna de ida — o _execute_search REAL lê o ContextVar e
+    # preenche por_fonte/cache_hit na colheita da fase de diretas. O token
+    # é resetado logo APÓS a ida: a perna de VOLTA (abaixo) roda SEM sink —
+    # a entrada do buffer carrega SOMENTE a ida (ver _search_log_entry).
+    sink: dict[str, Any] = {"por_fonte": [], "cache_hit": False}
+    sink_token = _ACTIVE_SINK.set(sink)
     # Perna da IDA: lista completa (dedupe + sort) — paginação aqui no endpoint
-    routes = await main._execute_search(
-        origin_city, dest_city, date_str, travel_date, sort, providers_filter, filter_company,
-        on_direct_source_done=on_direct_source_done,
-        passengers=passengers,
-        # no combo a ida toma o orçamento COMPLETO do combo; perna única, None
-        deadline_s=combo_budget,
-    )
+    try:
+        routes = await main._execute_search(
+            origin_city, dest_city, date_str, travel_date, sort, providers_filter, filter_company,
+            on_direct_source_done=on_direct_source_done,
+            passengers=passengers,
+            # no combo a ida toma o orçamento COMPLETO do combo; perna única, None
+            deadline_s=combo_budget,
+        )
+    except Exception:
+        # M1: busca FINALIZADA em falha interna — registra com a MESMA
+        # mensagem genérica que o catch-all do endpoint devolve e RE-RAISE
+        # (o catch-all do POST/stream segue idêntico — Q2/BE-1). O registro
+        # nunca quebra a busca (try/except interno do record_search).
+        record_search(_search_log_entry(
+            origin_name, destination_name, date_str,
+            erro="Falha interna na busca. Tente novamente.",
+        ))
+        raise
+    finally:
+        _ACTIVE_SINK.reset(sink_token)
 
     total = len(routes)
     start_idx = (page - 1) * page_size
@@ -1260,6 +1419,16 @@ async def _build_search_response(
     if total == 0:
         response["message"] = "Nenhuma viagem encontrada. Tente uma data diferente ou uma rota mais popular."
 
+    # M1: busca FINALIZADA com sucesso — registra a entrada (a perna de ida;
+    # a volta só contribui com return_date/return_total) e devolve.
+    record_search(_search_log_entry(
+        origin_name, destination_name, date_str,
+        n_total=total,
+        por_fonte=sink["por_fonte"],
+        cache_hit=sink["cache_hit"],
+        return_date=return_date,
+        return_total=return_total,
+    ))
     return response
 
 
@@ -1279,6 +1448,56 @@ def _sse_start_payload() -> dict[str, int]:
     consumidores antigos (webapp P5) ignoram o tipo de evento desconhecido.
     """
     return {"deadline_s": int(settings.scraping.search_deadline_seconds)}
+
+
+def _search_log_entry(
+    origin_name: str,
+    destination_name: str,
+    date_value: str,
+    *,
+    n_total: int = 0,
+    por_fonte: list[dict[str, Any]] | None = None,
+    cache_hit: bool = False,
+    erro: str | None = None,
+    return_date: str | None = None,
+    return_total: int = 0,
+) -> dict[str, Any]:
+    """M1: entrada canônica do buffer de buscas (shape de GET /api/searches).
+
+    - ``ts``: UTC-epoch (relógio central da casa; o front converte p/
+      tempo relativo);
+    - ``origin``/``destination``: como o usuário DIGITOU (crú do request);
+    - ``date``: canônica YYYY-MM-DD (Q3/CR-2); nos erros de validação de
+      cidade/data só existe o crú do request;
+    - ``por_fonte``: status por fonte da fase de DIRETAS — ok (>=1 trecho
+      válido; n_rotas = MESMO n que o partial emite) / zero (completou sem
+      trechos válidos) / erro (tarefa lançou na colheita) / timeout
+      (estourou o deadline global e foi cancelada) / pulada (nunca rodou);
+      [] em cache HIT (nenhuma operadora foi chamada) ou erro de
+      validação. Hubs contam no n_total, NÂO no por_fonte;
+    - ``n_total``: total da perna de ida pós-dedupe (= ``total`` do
+      /api/search, pré-paginação);
+    - ``erro``: null em sucesso; a msg de validação (a MESMA do POST) ou a
+      genérica de falha interna;
+    - ``cache_hit`` (aditivo): true ⇒ por_fonte [] e nada foi chamado —
+      evita o falso sinal "todas as fontes falharam" num HIT;
+    - ``return_date``/``return_total`` (aditivos): perna de VOLTA —
+      crú do request, null em perna única; return_total 0 em falha da
+      volta (contrato P06). A entrada carrega SOMENTE a ida (a perna de
+      volta roda sem sink — ver _ACTIVE_SINK).
+    """
+    return {
+        "ts": round(_time(), 3),
+        "origin": origin_name,
+        "destination": destination_name,
+        "date": date_value,
+        "por_fonte": list(por_fonte or []),
+        "n_total": n_total,
+        "erro": erro,
+        "cache_hit": cache_hit,
+        "return_date": return_date,
+        "return_total": return_total,
+    }
 
 
 # ST-3: resumo estático das fontes para /api/sources — zero I/O (só a
