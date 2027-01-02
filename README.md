@@ -116,6 +116,7 @@ findbus/
 │   │   ├── busbud.py / busbud_bff.py             # BFF direta (napi v3 do domínio-mae, reexporta o parser do Buson) + Camoufox fallback (2027-01, T14)
 │   │   ├── blablacar.py / blablacar_bff.py     # BFF via página SSR (v9 cache embutida) + Camoufox fallback
 │   │   ├── queropassagem.py / queropassagem_bff.py # BFF reativada (GET /search/<jwt> — 2027-01, T15) + POST HTML legado de fallback
+│   │   ├── operadora.py / operadora_bff.py        # R1 (2027-01): BFF genérica p/ operadoras regionais por config (jcatlm JCA/Wemobi, ClickBus white-label, Strapi catalog) — ainda FORA do fan-out do /api/search
 │   │   ├── stealth/          # ★ Sistema anti-detecção
 │   │   │   ├── exit_pool.py       # pool de saídas IP grátis (colhe/valida/pune/GC)
 │   │   │   ├── identity.py        # identidades sintéticas coerentes
@@ -138,9 +139,10 @@ findbus/
 ├── webapp/                   # Frontend Next.js (PWA offline, i18n pt/en, CSP em produção; env em webapp/.env.example)
 ├── docs/
 │   ├── ci.md                 # como o CI roda + equivalentes locais
+│   ├── recon_*.md            # R1 (2027-01): vereditos de BFF por operadora (Expresso do Sul / Viação 1001 / Cometa / Guairá / Águia Branca / Costa Verde)
 │   └── archive/              # obsoletos (expansion-plan.md arquivado em 2026-12-28; demo.py em 2026-12-30)
 ├── config/
-│   ├── default_settings.yaml # seções app:, scraping:, stealth:, rules:, sources:
+│   ├── default_settings.yaml # seções app:, scraping:, stealth:, rules:, sources:, operadoras: (R1)
 │   └── hubs_coordenadas.json # hubs de escala e coordenadas
 ├── data/
 │   ├── cidades_brazil.json   # base de cidades com slugs (5.555)
@@ -712,6 +714,38 @@ servidor do Next faz o proxy para o backend — sem CORS e sem variável
   a11y T21 (status por texto, tabela semântica, `aria-live` só no
   contador). Zero dependência nova.
 
+**Recursos da onda R1 — cobertura de operadoras (02/01/2027):**
+
+- **Módulo genérico de operadoras** (`src/scrapers/operadora.py` +
+  `operadora_bff.py`) — responde à "cobertura gigantesca": as OTAs (as 8
+  fontes acima) NÃO carregam as rotas regionais curtas de interior; a
+  onda traz 1 código, N operadoras por config (seção `operadoras:` no
+  `config/default_settings.yaml`), zero dependência nova:
+  - **Expresso do Sul / Viação 1001 / Cometa** — plataforma white-label
+    JCA Holding/Wemobi (`api.jcatlm.com.br`, 1 API por `company_id`;
+    auth em 2 passos `client_credentials` público com cache de token;
+    e-commerce completo no site);
+  - **Guairá** (Viação Danúbio Azul, Grupo Vida) — portal white-label da
+    ClickBus (`clientId` 10810, slugs ClickBus);
+  - **Águia Branca** — catálogo JSON unauth (Strapi): min-preço/duração/
+    distância por rota SEM horários — entra como cobertura de rota
+    (`segments: false`, critério CR-1 da casa; trechos completos só do
+    motor HTML, pendente p/ R2);
+  - **Costa Verde** — veredito `sem_venda_online` documentado
+    (`docs/recon_costa_verde.md`): domínio registrado mas nunca no ar —
+    fora do escopo de propósito.
+  - Cada operadora sai BFF em 1º, Camoufox intacto de fallback e
+    sentinela `bff_drift` T1; os 6 recons (descoberta offline do bundle
+    + probes) estão em `docs/recon_*.md`.
+  - **Estado honesto:** o módulo ainda está FORA do fan-out do
+    `/api/search` (as 8 OTAs seguem inalteradas, `PROVIDER_CLASSES`
+    intacto) — a incorporação das operadoras na busca da casa fica
+    pendente para a próxima onda.
+- **Suíte**: rápida 711 → **753** (752 passing + 1 skip; +42 em
+  `test_operadora.py`/`test_operadora_bff.py`) e `integration` 6 → **8**
+  (2 fumaças de rede real: handshake jcatlm ao vivo + autocomplete
+  Guairá).
+
 Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pages/privacidade.tsx)
 (a versão completa está em [`docs/privacy.md`](docs/privacy.md)).
 
@@ -719,7 +753,7 @@ Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pag
 
 ## Testes
 
-O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 6 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **179 testes de componente da webapp (Vitest, em 22 arquivos)**. A suíte rápida cresce com o repositório (**711** testes em 02/01/2027, depois da onda M1 — monitor ao vivo; antes era 690 na onda 2027-01b, 683 na onda de otimizações O1–O20, 638 na onda T1–T31, e 386 antes disso); as contagens exatas ficam no CI/`docs/ci.md`.
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 8 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **179 testes de componente da webapp (Vitest, em 22 arquivos)**. A suíte rápida cresce com o repositório (**753** testes em 02/01/2027, depois da onda R1 — cobertura de operadoras; antes era 711 na onda M1 — monitor ao vivo, 690 na onda 2027-01b, 683 na onda de otimizações O1–O20, 638 na onda T1–T31, e 386 antes disso); as contagens exatas ficam no CI/`docs/ci.md`.
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 
@@ -812,6 +846,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 | **Onda 2027-01b (dashboard + Camoufox-dev)** | ✅ Concluído | **Dashboard de preço local** (D1–D5, `PriceHistory`): min-preço/dia em SVG puro com hover/tooltip + "menor na janela"/"viagem mais barata registrada"/tendência 7d — consome `GET /api/prices/history` (T7, dado LOCAL), fallback silencioso, a11y, i18n pt/en; rewrite do endpoint no `next.config.js`. **Camoufox em caminho não-ASCII** (C1): fix de descompressão seletiva do `values.dat` (`camoufox_fpgen.py`, hash validado pelo pin, `.zst` intactos, zero dep nova) + seção "Caminho browser" no `findbus doctor` + evidência de browser real (`test_camoufox_fpgen_integration.py`, `integration`; screenshots em `data/debug_camoufox_smoke/`). Suíte rápida 683 → **690**; webapp 141 → **162**; `integration` 4 → **6** |
 | **L1 — logo da casa (2027-01)** | ✅ Concluído | Branding: logo do usuário em 3 variantes (preto/dourado/branco, fundo transparente) em `webapp/public/logo/` — header troca preto/branco por tema (CSS-puro `[data-theme]`, padrão W-2); a dourada (accent `--gold`) gera favicon 64, apple-touch 180 e ícones PWA 192/512 (`public/icons/`, resampler stdlib, zero dep nova) + banner do README. Anteriores: favicon SVG genérico + ícones de `generate_icons.py` (script fica só de referência). Webapp 162 → **163** |
 | **Onda M1 — monitor ao vivo (2027-01)** | ✅ Concluído | Dashboard ao vivo "achei 1 resultado, os outros provedores falharam?": **M1/M2** `GET /api/searches` (ring buffer em memória das buscas finalizadas, POST+SSE pelo mesmo registro; status por fonte ok/zero/erro/timeout/pulada + `cache_hit`/`return_total`/`erro`; efêmero por design, zero disco, 200 sempre); **M3** `GET /api/events` (cauda do JSONL da auditoria via `RotationAudit.tail`, verbatim, `[]` honesto se ausente); **M4** página `/monitor` com 3 painéis (Provedores ao vivo ~15s / Buscas recentes ~10s + manual / Eventos ao vivo ~30s), fallback silencioso por painel, rewrites novos (`/api/searches` + `/api/events`), link "Monitor" no header, `lib/relative-time.ts`, i18n pt/en, a11y T21. Ambos os endpoints fora de `OPEN_PATHS` (X-API-Key quando ativa). Suíte rápida 690 → **711**; webapp 163 → **179** |
+| **Onda R1 — cobertura de operadoras (2027-01)** | ✅ Concluído | **Cobertura "gigantesca" de rotas regionais**: 6 recons de dica em `docs/recon_*.md` (Expresso do Sul / Viação 1001 / Cometa — JCA/Wemobi `jcatlm` `bff_viavel`; Guairá — ClickBus white-label; Águia Branca — Strapi catalog sem horários, `segments: false`; Costa Verde — `sem_venda_online`) + **módulo genérico orientado a config** (`src/scrapers/operadora.py` + `operadora_bff.py`, seção `operadoras:` do yaml — 5 operadoras, 1 código N marcas, zero dep nova, BFF 1º + Camoufox + sentinela T1). **Ainda FORA do fan-out do `/api/search`** (as 8 OTAs inalteradas — incorporação pendente). Suíte rápida 711 → **753**; `integration` 6 → **8** |
 | Cache | ✅ Funcional | SQLite (WAL + busy_timeout, GC de `price_history` 365d), TTL 6h, cache-first (expiração estocada em UTC-epoch) + tabelas aditivas `price_history`/`watches` |
 | API REST / Frontend | ✅ Funcionais | FastAPI (`backend/`, extra `backend`) + Next.js 16 (`webapp/`), CORS restrito a localhost (T30: abrível por env em deploy público) |
 

@@ -13,7 +13,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 
 ## Arquitetura Atual
 - **Core**: `src/core/graph.py` (cálculo de rotas), `src/core/distance.py` (distâncias + BBOX + desvio de rota)
-- **Scrapers**: `src/scrapers/` (8 fontes: ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBlaCar, **BusBud**) — **8/8 com caminho BFF** (HTTP direto 1º, browser intacto como fallback):
+- **Scrapers**: `src/scrapers/` (8 fontes: ClickBus, Buser, FlixBus, QueroPassagem, DeOnibus, Buson, BlaBlaCar, **BusBud**) — **8/8 com caminho BFF** (HTTP direto 1º, browser intacto como fallback) + **R1 (2027-01): operadoras regionais por módulo genérico** (`operadora.py` + `operadora_bff.py`, seção `operadoras:` do yaml — 5 configuradas; **ainda FORA do fan-out do pipeline**, as 8 fontes acima seguem inalteradas — ver seção "Onda R1"):
   - ClickBus/Buser: BFF direta + browser stealth + **formulário humano** (digitação) com fallback deep-link
   - FlixBus: BFF direta (`global.api.flixbus.com` v4/search + autocomplete de cidades) + Camoufox fallback
   - DeOnibus: BFF direta (plataforma10 `SearchBusTickets` + stops) + Camoufox fallback
@@ -292,7 +292,43 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   +16; suíte Python 690 → **711** (`test_search_log_events.py`, +19 —
   M1/M2/M3: ring buffer, `GET /api/searches`, `GET /api/events`).
 
-- Contagens atuais: suíte rápida **711** testes (710 passing + 1 skip; inclui os 20 do hermético `test_e2e.py`) + 6 `integration` + 5 e2e manuais; webapp **179** testes Vitest em 22 arquivos (`webapp/test/`)
+- **Onda R1 — cobertura de operadoras (2027-01)** — resposta à cobertura
+  "gigantesca": as OTAs NÃO carregam as rotas regionais curtas de
+  interior (busca de 1h em 1h entre cidades pequenas); a cobertura nasce
+  de **recon de dica + módulo genérico orientado a config**:
+- **Recons (6 em `docs/recon_*.md`, 02/01/2027):** Expresso do Sul,
+  Viação 1001 e Cometa — plataforma white-label **JCA Holding/Wemobi**
+  (`api.jcatlm.com.br` — 1 API, 1 marca por `company_id` 4/2/7; auth em
+  2 passos `client_credentials` PÚBLICO, TTL 3600s; e-commerce completo no
+  site — veredito `bff_viavel`); **Guairá** — Viação Danúbio Azul
+  (Grupo Vida) no portal white-label da ClickBus (`clientId` 10810, slugs
+  ClickBus); **Águia Branca** — catálogo JSON unauth (Strapi):
+  min-preço/duração/distância por rota SEM data/horários — critério CR-1
+  da casa: `segments: false` (só cobertura de rota/min-preço; trecho
+  completo só do motor HTML/farefinder — fica p/ R2); **Costa Verde** —
+  `sem_venda_online` (domínio registrado em 2025 mas NUNCA no ar; o
+  grupo Voetur é agência B2B de viagens — veredito documentado).
+- **Módulo (zero dep nova):** `src/scrapers/operadora_bff.py` (fetch/parse
+  por plataforma `jcatlm`/`clickbus_whitelabel`/`strapi_catalog`; auth
+  jcatlm em 2 requests com cache de token por marca; devolve `None`
+  honesta quando falta campo de config) + `src/scrapers/operadora.py`
+  (`OperadoraScraper` por slug — BFF em 1º, Camoufox fallback intacto,
+  sentinela T1 `bff_drift`; `get_operadora_scrapers()` só lista as de
+  `segments: true`).
+- **Config (aditiva):** seção `operadoras:` em `config/default_settings.yaml`
+  (5 entradas) + `OperadoraConfig` em `src/config.py` — default vazio
+  preserva o comportamento exato das 8 fontes; `PROVIDER_CLASSES`
+  (fan-out do `/api/search`) **INALTERADO** — a incorporação das
+  operadoras na busca da casa fica pendente (próxima onda).
+- **Testes:** +42 rápidos (`test_operadora.py` +8 orquestração/registry;
+  `test_operadora_bff.py` +34 fetch/parse por plataforma — hermetic) e
+  +2 `integration` (`test_operadora_integration.py` — handshake jcatlm
+  ao vivo + autocomplete Guairá).
+- Contagens: suíte rápida 711 → **753** (752 passing + 1 skip);
+  `integration` 6 → **8**; webapp inalterado (**179** testes em 22
+  arquivos — a onda não tocou no front).
+
+- Contagens atuais: suíte rápida **753** testes (752 passing + 1 skip; inclui os 20 do hermético `test_e2e.py`) + 8 `integration` + 5 e2e manuais; webapp **179** testes Vitest em 22 arquivos (`webapp/test/`)
 
 ## Hooks Configurados
 - **SessionEnd**: Roda testes core ao final de cada sessão
@@ -316,11 +352,12 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - Testes da onda de Otimizações (O1–O20): `test_cache.py` (O14/O15: pragma WAL, `record_scrape`, GC, índice, concorrência em db tmp), `test_wipe.py` (O14: sidecars `.db-wal`/`.db-shm` no `wipe_targets`), `test_fetch_cities_malhas.py` (O13: 1 load/1 save, hermetic), `test_cli_watch.py` (O16: singleton reisolado), `test_e2e.py` (O2/O3/O4: evento SSE `start`, hubs-parcial, combo orçamento global + re-exports do split O20), `test_streaming.py` (O2) e no webapp `result-card-memo.test.tsx` (O11) + `sw-rules.test.ts` (O10) + `progressive-search.test.tsx` (O12/O2)
 - Testes da onda 2027-01b: `test_stealth_system.py` (seção "Caminho browser" do doctor + fix seletivo fpgen — +6 testes, hermetic em `tmp_path`) e `test_camoufox_fpgen_integration.py` (2 testes `integration` — browser real); no webapp `price-history.test.tsx` (dashboard D1–D5 — 18 testes, fetch mockado)
 - Testes da onda M1 (monitor): `test_search_log_events.py` (M1/M2/M3 — 19 testes: ring buffer do `_SEARCH_LOG`, sink via `ContextVar` no `_execute_search`, `GET /api/searches` (shape/clamp/lista nua) e `GET /api/events` (cauda `RotationAudit.tail`, tmp_path padrão T31); TestClient + `safe_search` mockado, hermetic) e no webapp `monitor.test.tsx` (+16, fetch mockado + fake timers)
+- Testes da onda R1 (operadoras): `test_operadora.py` (+8 — orquestração BFF/browser/sentinela T1 + registry `get_operadora_scrapers`), `test_operadora_bff.py` (+34 — fetch/parse por plataforma `jcatlm`/`clickbus_whitelabel`/`strapi_catalog`, hermetic) e `test_operadora_integration.py` (+2 `integration` — handshake jcatlm ao vivo + autocomplete Guairá)
 - E2E: `test_e2e.py` (pipeline via TestClient — hermético, **entra** no gate rápido) +
   `test_e2e_browser.py` (fluxo completo no browser, manual por padrão); o CI diário roda o
   fluxo offline com cache semeada (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
   + a checagem de fluxo do Next 16 (`tests/e2e_next16_flow_check.py`)
-- **Total: suíte rápida (711 testes — 710 passing + 1 skip; inclui os 20 do `test_e2e.py`) + 6 marcados `integration` (rede real / browser real — incl. os 2 do smoke Camoufox) + 5 testes no e2e de browser manual + 179 de componente da webapp (Vitest, 22 arquivos em `webapp/test/`)**
+- **Total: suíte rápida (753 testes — 752 passing + 1 skip; inclui os 20 do `test_e2e.py`) + 8 marcados `integration` (rede real / browser real — incl. os 2 do smoke Camoufox + 2 da BFF de operadoras, R1) + 5 testes no e2e de browser manual + 179 de componente da webapp (Vitest, 22 arquivos em `webapp/test/`)**
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`; `test_e2e.py` é hermético e **entra** no gate)
   - Componentes (webapp): `cd webapp && npm run test` (Vitest)
@@ -332,7 +369,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 ## CI
 - `.github/workflows/ci.yml` — jobs `fast` (ubuntu; suíte rápida + ruff), `fast-windows`
   (windows) e `webapp` (npm ci + next build + eslint + **Vitest** `npm run test` —
-  163 testes em 21 arquivos), a cada push/PR em `main`
+  179 testes em 22 arquivos), a cada push/PR em `main`
 - `.github/workflows/integration-daily.yml` — jobs `integration` (suíte de rede real;
   **T29 (2027-01): 2º passe instrumentado de cobertura CV-1 (`--cov=src` + artifact
   `coverage-report`) AGORA roda aqui**, ANTES da suíte de rede — uma falha de rede
