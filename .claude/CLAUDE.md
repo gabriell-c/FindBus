@@ -325,8 +325,9 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   +2 `integration` (`test_operadora_integration.py` — handshake jcatlm
   ao vivo + autocomplete Guairá).
 - Contagens: suíte rápida 711 → **753** (752 passing + 1 skip);
-  `integration` 6 → **8**; webapp inalterado (**179** testes em 22
-  arquivos — a onda não tocou no front).
+  `integration` 6 → **8**; webapp: 1 ajuste colateral da onda (37560a2 —
+  remoção de 2 linhas de diretiva eslint morta no `PriceHistory.tsx`,
+  zero mudança de feature) + **179** testes em 22 arquivos intactos.
 
 - Contagens atuais: suíte rápida **753** testes (752 passing + 1 skip; inclui os 20 do hermético `test_e2e.py`) + 8 `integration` + 5 e2e manuais; webapp **179** testes Vitest em 22 arquivos (`webapp/test/`)
 

@@ -586,7 +586,7 @@ def parse_jcatlm_bff(data: dict, origin: City, destination: City,
             booking_url = (
                 f"{cfg.site_base}{cfg.results_path}"
                 f"?origem_id={origin_id}&destino_id={dest_id}"
-                f"&data_ida={day.strftime('%d%m%Y')}&num_psgr={max(1, int(passengers))}"
+                f"&data_ida={day.strftime('%d%m%Y')}&num_psgr=1"  # a BFF JCA busca 1 pax (param explicitamente descartado — low adversarial R1)
             )
 
         trips.append(TripSegment(
