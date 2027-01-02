@@ -30,6 +30,7 @@ from src.scrapers.busbud_bff import (
     shape_fingerprint,
 )
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
+from src.scrapers.utils import napi_shared
 from tests.camoufox_mocks import FakeSession, mock_camoufox
 
 
@@ -324,6 +325,7 @@ class TestFetchBusBudBff(unittest.TestCase):
         import src.scrapers.busbud_bff as mod
 
         mod._CITY_ID_CACHE.clear()
+        mod._GUEST_SESSION = napi_shared.GuestSessionCache()
         self.origin = make_city("São Paulo", "SP")
         self.destination = make_city("Rio de Janeiro", "RJ")
         self.travel_date = date(2027, 1, 8)
@@ -415,6 +417,118 @@ class TestFetchBusBudBff(unittest.TestCase):
         with patch("src.scrapers.busbud_bff._http", mock):
             self.assertIsNone(fetch_busbud_bff(self.origin, self.destination, self.travel_date))
         self.assertFalse(any("napi.busbud.com/searches" in c for c in calls))
+
+
+class _FakeTime:
+    """Relógio fake (time.time/time.sleep) p/ testar teto wall-clock e TTL
+    hermeticamente (mesmo padrão do test_buson_bff)."""
+
+    def __init__(self, start: float = 1_000.0) -> None:
+        self.now = start
+        self.start = start
+        self.sleeps: list[float] = []
+
+    def time(self) -> float:
+        return self.now
+
+    def sleep(self, s: float) -> None:
+        self.sleeps.append(s)
+        self.now += s
+
+
+def _incomplete_busbud_poll() -> dict:
+    """poll do domínio-mae que NUNCA termina — força o loop até o teto."""
+    return {
+        "trips": [],
+        "metadata": {"complete": False, "interval": 10_000,
+                     "links": {"poll": "/searches/x/poll"}},
+    }
+
+
+class TestPollWallClockCap(unittest.TestCase):
+    """Teto wall-clock do loop de poll do napi no domínio-mae (~30s)."""
+
+    def setUp(self):
+        import src.scrapers.busbud_bff as mod
+
+        mod._CITY_ID_CACHE.clear()
+        mod._GUEST_SESSION = napi_shared.GuestSessionCache()
+        self.origin = make_city("São Paulo", "SP")
+        self.destination = make_city("Rio de Janeiro", "RJ")
+        self.travel_date = date(2027, 1, 8)
+
+    def _incomplete_http(self, calls: list) -> MagicMock:
+        def _http(method, url, **kw):
+            calls.append(url)
+            if url.startswith("https://www.busbud.com"):
+                return _napi_resp(404, None, cookies=BOOTSTRAP_COOKIES)
+            if "/flex/suggestions" in url:
+                q = (kw.get("params") or {}).get("q", "")
+                return _napi_resp(200, SUGGESTIONS_SP if "paulo" in q.lower() else SUGGESTIONS_RJ)
+            if url.endswith("/searches"):
+                return _napi_resp(201, SEARCH_CREATED)
+            if "/poll" in url:
+                return _napi_resp(200, _incomplete_busbud_poll())
+            return _napi_resp(404)
+
+        return MagicMock(side_effect=_http)
+
+    def test_poll_loop_stops_at_wall_clock_cap(self):
+        clock = _FakeTime()
+        calls: list[str] = []
+        mock = self._incomplete_http(calls)
+        with patch("src.scrapers.busbud_bff._http", mock), \
+             patch("src.scrapers.busbud_bff.time", clock), \
+             patch("src.scrapers.utils.napi_shared.time", clock):
+            data = fetch_busbud_bff(self.origin, self.destination, self.travel_date)
+        self.assertIsNone(data, "poll incompleto até o teto -> None (browser)")
+        poll_calls = [c for c in calls if "/poll" in c]
+        self.assertLessEqual(len(poll_calls), 4)
+        self.assertGreater(len(poll_calls), 1)
+        self.assertLess(clock.now - clock.start, 40)  # ~30s, não ~200s
+
+
+class TestGuestSessionTtl(unittest.TestCase):
+    """Bootstrap guest c/ TTL no domínio-mae: re-bootstrap só quando vencido
+    ou 401/404 (reusa o cookie N dentro da janela)."""
+
+    def setUp(self):
+        import src.scrapers.busbud_bff as mod
+
+        mod._CITY_ID_CACHE.clear()
+        mod._GUEST_SESSION = napi_shared.GuestSessionCache()
+        self.origin = make_city("São Paulo", "SP")
+        self.destination = make_city("Rio de Janeiro", "RJ")
+        self.travel_date = date(2027, 1, 8)
+
+    def _ok_http(self, calls: list) -> MagicMock:
+        def _http(method, url, **kw):
+            calls.append(url)
+            if url.startswith("https://www.busbud.com"):
+                return _napi_resp(404, None, cookies=BOOTSTRAP_COOKIES)
+            if "/flex/suggestions" in url:
+                q = (kw.get("params") or {}).get("q", "")
+                return _napi_resp(200, SUGGESTIONS_SP if "paulo" in q.lower() else SUGGESTIONS_RJ)
+            if url.endswith("/searches"):
+                return _napi_resp(201, SEARCH_CREATED)
+            if "/poll" in url:
+                return _napi_resp(200,
+                                  {**BUSBU_NAPI_SAMPLE, "metadata": {"complete": True, "links": {"poll": None}}})
+            return _napi_resp(404)
+
+        return MagicMock(side_effect=_http)
+
+    def test_bootstrap_reused_within_ttl(self):
+        clock = _FakeTime()
+        calls: list[str] = []
+        mock = self._ok_http(calls)
+        with patch("src.scrapers.busbud_bff._http", mock), \
+             patch("src.scrapers.busbud_bff.time", clock), \
+             patch("src.scrapers.utils.napi_shared.time", clock):
+            fetch_busbud_bff(self.origin, self.destination, self.travel_date)
+            fetch_busbud_bff(self.origin, self.destination, self.travel_date)
+        bootstraps = [c for c in calls if c.startswith("https://www.busbud.com")]
+        self.assertEqual(len(bootstraps), 1, "2ª busca reusa a sessão em cache")
 
 
 class TestBusBudOrchestration(unittest.TestCase):

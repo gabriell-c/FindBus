@@ -26,6 +26,8 @@ from src.scrapers.buson_bff import (
     shape_fingerprint,
 )
 from src.scrapers.stealth.orchestrator import orchestrator as _stealth_orch
+from src.scrapers.utils import napi_shared
+from src.scrapers.utils.bff_limits import BFF_HTTP_TIMEOUT_S
 from tests.camoufox_mocks import FakeSession, mock_camoufox
 
 
@@ -372,6 +374,7 @@ class TestFetchBusonBff(unittest.TestCase):
         import src.scrapers.buson_bff as mod
 
         mod._CITY_ID_CACHE.clear()
+        mod._GUEST_SESSION = napi_shared.GuestSessionCache()
         self.origin = make_city("São Paulo", "SP")
         self.destination = make_city("Rio de Janeiro", "RJ")
         self.travel_date = date(2027, 1, 8)
@@ -447,6 +450,284 @@ class TestFetchBusonBff(unittest.TestCase):
         with patch("src.scrapers.buson_bff._http", mock):
             self.assertIsNone(fetch_buson_bff(self.origin, self.destination, self.travel_date))
         self.assertFalse(any("napi/searches" in c for c in calls))
+
+
+class _FakeTime:
+    """Relógio fake (time.time/time.sleep) p/ testar tetos wall-clock e TTL
+    hermeticamente — o mesmo padrão dos testes das BFFs (mockável)."""
+
+    def __init__(self, start: float = 1_000.0) -> None:
+        self.now = start
+        self.start = start
+        self.sleeps: list[float] = []
+
+    def time(self) -> float:
+        return self.now
+
+    def sleep(self, s: float) -> None:
+        self.sleeps.append(s)
+        self.now += s
+
+
+class TestPollWallClockCap(unittest.TestCase):
+    """Teto wall-clock do loop de poll do napi (~30s) — o pior caso antes
+    chegava a ~200s; com o teto, estourou devolve None (mesmo resultado de
+    timeout de sempre: o caller cai no browser)."""
+
+    def setUp(self):
+        import src.scrapers.buson_bff as mod
+
+        mod._CITY_ID_CACHE.clear()
+        mod._GUEST_SESSION = napi_shared.GuestSessionCache()
+        self.origin = make_city("São Paulo", "SP")
+        self.destination = make_city("Rio de Janeiro", "RJ")
+        self.travel_date = date(2027, 1, 8)
+
+    def _incomplete_poll(self) -> dict:
+        """poll que NUNCA termina (sem trechos, incompleto, com elo p/
+        continuar) — força o loop a rodar até o teto wall-clock."""
+        return {
+            "trips": [],
+            "metadata": {
+                "complete": False,
+                "interval": 10_000,  # 10s p/ iteração (clampa em 10)
+                "links": {"poll": "/searches/x/poll"},
+            },
+        }
+
+    def test_poll_loop_stops_at_wall_clock_cap(self):
+        clock = _FakeTime()
+        calls: list[str] = []
+
+        def _http(method, url, **kw):
+            calls.append(url)
+            if url.endswith("/termos"):
+                return _napi_resp(200, None, cookies=COOKIES)
+            if "/points-of-interest" in url:
+                q = (kw.get("params") or {}).get("q", "")
+                return _napi_resp(200, SUGGESTIONS_SP if "paulo" in q.lower() else SUGGESTIONS_RJ)
+            if url.endswith("/napi/searches"):
+                return _napi_resp(201, SEARCH_CREATED)
+            if "/poll" in url:
+                return _napi_resp(200, self._incomplete_poll())
+            return _napi_resp(404)
+
+        mock = MagicMock(side_effect=_http)
+        with patch("src.scrapers.buson_bff._http", mock), \
+             patch("src.scrapers.buson_bff.time", clock), \
+             patch("src.scrapers.utils.napi_shared.time", clock):
+            data = fetch_buson_bff(self.origin, self.destination, self.travel_date)
+        self.assertIsNone(data, "poll incompleto até o teto -> None (browser)")
+        poll_calls = [c for c in calls if "/poll" in c]
+        # ~30s de teto / 10s de intervalo = ~3 polls (NUNCA as 20 tentativas
+        # antigas ~200s)
+        self.assertLessEqual(len(poll_calls), 4)
+        self.assertGreater(len(poll_calls), 1)
+        # o relógio andou ~30s, não ~200s
+        self.assertLess(clock.now - clock.start, 40)
+
+    def test_poll_returns_trips_before_cap(self):
+        """Se os trechos chegam ANTES do teto, o poll devolve o payload (não
+        estoura à toa)."""
+        clock = _FakeTime()
+        done = {**BUSON_NAPI_SAMPLE, "metadata": {"complete": True, "links": {"poll": None}}}
+        calls: list[str] = []
+
+        def _http(method, url, **kw):
+            calls.append(url)
+            if url.endswith("/termos"):
+                return _napi_resp(200, None, cookies=COOKIES)
+            if "/points-of-interest" in url:
+                q = (kw.get("params") or {}).get("q", "")
+                return _napi_resp(200, SUGGESTIONS_SP if "paulo" in q.lower() else SUGGESTIONS_RJ)
+            if url.endswith("/napi/searches"):
+                return _napi_resp(201, SEARCH_CREATED)
+            if "/poll" in url:
+                return _napi_resp(200, done)
+            return _napi_resp(404)
+
+        mock = MagicMock(side_effect=_http)
+        with patch("src.scrapers.buson_bff._http", mock), \
+             patch("src.scrapers.buson_bff.time", clock), \
+             patch("src.scrapers.utils.napi_shared.time", clock):
+            data = fetch_buson_bff(self.origin, self.destination, self.travel_date)
+        self.assertIsNotNone(data)
+        self.assertEqual(len([c for c in calls if "/poll" in c]), 1)
+
+
+class TestGuestSessionTtl(unittest.TestCase):
+    """Bootstrap guest c/ TTL (UTC-epoch): re-bootstrap só quando vencido ou
+    401/404 — o cookie N (caro) não é re-emitido a cada busca."""
+
+    def setUp(self):
+        import src.scrapers.buson_bff as mod
+
+        mod._CITY_ID_CACHE.clear()
+        mod._GUEST_SESSION = napi_shared.GuestSessionCache()
+        self.mod = mod
+        self.origin = make_city("São Paulo", "SP")
+        self.destination = make_city("Rio de Janeiro", "RJ")
+        self.travel_date = date(2027, 1, 8)
+
+    def _route(self, *, search_status: int = 201) -> tuple:
+        calls: list[str] = []
+
+        def _http(method, url, **kw):
+            calls.append(url)
+            if url.endswith("/termos"):
+                return _napi_resp(200, None, cookies=COOKIES)
+            if "/points-of-interest" in url:
+                q = (kw.get("params") or {}).get("q", "")
+                return _napi_resp(200, SUGGESTIONS_SP if "paulo" in q.lower() else SUGGESTIONS_RJ)
+            if url.endswith("/napi/searches"):
+                return _napi_resp(search_status, SEARCH_CREATED if search_status in (200, 201) else None)
+            if "/poll" in url:
+                return _napi_resp(200, {**BUSON_NAPI_SAMPLE, "metadata": {"complete": True, "links": {"poll": None}}})
+            return _napi_resp(404)
+
+        mock = MagicMock(side_effect=_http)
+        return mock, calls
+
+    def test_bootstrap_reused_within_ttl(self):
+        """2 buscas no mesmo host dentro do TTL -> 1 único bootstrap."""
+        clock = _FakeTime()
+        mock, calls = self._route()
+        with patch("src.scrapers.buson_bff._http", mock), \
+             patch("src.scrapers.buson_bff.time", clock), \
+             patch("src.scrapers.utils.napi_shared.time", clock):
+            fetch_buson_bff(self.origin, self.destination, self.travel_date)
+            fetch_buson_bff(self.origin, self.destination, self.travel_date)
+        bootstraps = [c for c in calls if c.endswith("/termos")]
+        self.assertEqual(len(bootstraps), 1, "2ª busca reusa a sessão em cache")
+
+    def test_bootstrap_refetched_after_ttl(self):
+        clock = _FakeTime()
+        mock, calls = self._route()
+        with patch("src.scrapers.buson_bff._http", mock), \
+             patch("src.scrapers.buson_bff.time", clock), \
+             patch("src.scrapers.utils.napi_shared.time", clock):
+            fetch_buson_bff(self.origin, self.destination, self.travel_date)
+        # avança o relógio past o TTL (900s) -> re-bootstrap
+        clock.now += napi_shared.NAPI_GUEST_TTL_S + 1
+        with patch("src.scrapers.buson_bff._http", mock), \
+             patch("src.scrapers.buson_bff.time", clock), \
+             patch("src.scrapers.utils.napi_shared.time", clock):
+            fetch_buson_bff(self.origin, self.destination, self.travel_date)
+        bootstraps = [c for c in calls if c.endswith("/termos")]
+        self.assertEqual(len(bootstraps), 2, "vencido o TTL, re-bootstrap")
+
+    def test_401_invalidates_and_rebootstraps(self):
+        """401 no /searches => token inválido: invalidate + re-bootstrap
+        (forçado) + re-tenta UMA vez — mesma busca resolve com o token novo."""
+        clock = _FakeTime()
+        search_calls = {"n": 0}
+
+        def _http(method, url, **kw):
+            if url.endswith("/termos"):
+                return _napi_resp(200, None, cookies=COOKIES)
+            if "/points-of-interest" in url:
+                q = (kw.get("params") or {}).get("q", "")
+                return _napi_resp(200, SUGGESTIONS_SP if "paulo" in q.lower() else SUGGESTIONS_RJ)
+            if url.endswith("/napi/searches"):
+                search_calls["n"] += 1
+                # 1º POST dá 401 (token "vencido"), o 2º (pós re-bootstrap) 201
+                status = 401 if search_calls["n"] == 1 else 201
+                return _napi_resp(status, SEARCH_CREATED if status == 201 else None)
+            if "/poll" in url:
+                return _napi_resp(200, {**BUSON_NAPI_SAMPLE, "metadata": {"complete": True, "links": {"poll": None}}})
+            return _napi_resp(404)
+
+        mock = MagicMock(side_effect=_http)
+        with patch("src.scrapers.buson_bff._http", mock), \
+             patch("src.scrapers.buson_bff.time", clock), \
+             patch("src.scrapers.utils.napi_shared.time", clock):
+            data = fetch_buson_bff(self.origin, self.destination, self.travel_date)
+        self.assertIsNotNone(data, "401 resolve com re-bootstrap + 1 retry")
+        self.assertEqual(search_calls["n"], 2, "1 POST 401 + 1 POST 201 (re-bootstrap)")
+        # o re-bootstrap forçado bate de novo no /termos
+        self.assertEqual(len([c for c in mock.call_args_list if c.args[1].endswith("/termos")]), 2)
+
+
+class TestNapiSharedCityCache(unittest.TestCase):
+    """Cache de cidade COMPARTILHADA Buson<->BusBud (mesma plataforma
+    white-label, MESMOS UUIDs nos dois hosts)."""
+
+    def setUp(self):
+        import src.scrapers.busbud_bff as bud
+        import src.scrapers.buson_bff as buson
+
+        self.bud = bud
+        self.buson = buson
+        buson._CITY_ID_CACHE.clear()
+
+    def test_both_modules_reference_the_same_dict(self):
+        self.assertIs(self.buson._CITY_ID_CACHE, self.bud._CITY_ID_CACHE)
+
+    def test_buson_resolution_visible_to_busbud_without_network(self):
+        def buson_http(method, url, **kw):
+            if url.endswith("/termos"):
+                return _napi_resp(200, None, cookies=COOKIES)
+            if "/points-of-interest" in url:
+                q = (kw.get("params") or {}).get("q", "")
+                return _napi_resp(200, SUGGESTIONS_SP if "paulo" in q.lower() else SUGGESTIONS_RJ)
+            return _napi_resp(404)
+
+        sp = make_city("São Paulo", "SP")
+        with patch("src.scrapers.buson_bff._http", MagicMock(side_effect=buson_http)):
+            self.assertEqual(self.buson.resolve_buson_city_id(sp), _SP_UUID)
+        # o BusBud, com o MESMO dict, casa sem tocar a rede
+        with patch("src.scrapers.busbud_bff._http") as bud_http:
+            self.assertEqual(self.bud.resolve_busbud_city_id(sp), _SP_UUID)
+        bud_http.assert_not_called()
+
+
+class TestBffHttpTimeoutCeiling(unittest.TestCase):
+    """Item 1: o teto COMUM de timeout HTTP das BFFs (``bff_limits``) — a
+    BFF nunca estoura o orçamento do ``safe_search``."""
+
+    def test_ceiling_derived_from_safe_search_budget(self):
+        import src.config as config
+
+        budget = int(config.settings.scraping.timeout_seconds)
+        # teto = orçamento - margem do pacer, clampado a [10, 45]
+        expected = int(min(45, max(10, budget - 15)))
+        self.assertEqual(BFF_HTTP_TIMEOUT_S, expected)
+        self.assertLessEqual(BFF_HTTP_TIMEOUT_S, budget, "teto nunca acima do orçamento")
+
+    def test_modules_default_to_the_shared_ceiling(self):
+        import inspect
+
+        import src.scrapers.blablacar_bff as blab
+        import src.scrapers.buson_bff as buson
+        import src.scrapers.busbud_bff as bud
+        import src.scrapers.deonibus_bff as deon
+        import src.scrapers.flixbus_bff as flix
+        import src.scrapers.queropassagem_bff as qpx
+
+        # assinatura default de timeout aponta pro teto comum
+        self.assertEqual(
+            inspect.signature(blab.fetch_blablacar_bff).parameters["timeout"].default,
+            BFF_HTTP_TIMEOUT_S,
+        )
+        self.assertEqual(
+            inspect.signature(buson._http).parameters["timeout"].default,
+            BFF_HTTP_TIMEOUT_S,
+        )
+        self.assertEqual(
+            inspect.signature(bud._http).parameters["timeout"].default,
+            BFF_HTTP_TIMEOUT_S,
+        )
+        self.assertEqual(
+            inspect.signature(flix._http_get).parameters["timeout"].default,
+            BFF_HTTP_TIMEOUT_S,
+        )
+        self.assertEqual(
+            inspect.signature(qpx._http).parameters["timeout"].default,
+            BFF_HTTP_TIMEOUT_S,
+        )
+        # deonibus não tem parâmetro de timeout na assinatura — o valor vem
+        # do teto comum dentro de _http_kwargs
+        self.assertEqual(deon._http_kwargs(None)["timeout"], BFF_HTTP_TIMEOUT_S)
 
 
 class TestBusonBffOrchestration(unittest.TestCase):

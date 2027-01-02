@@ -31,7 +31,8 @@ import unicodedata
 from datetime import date, datetime, timedelta, timezone
 
 from src.core.models import City, TripSegment
-from src.scrapers.utils.fingerprint import shape_fingerprint as _fp_core
+from src.scrapers.utils.bff_limits import BFF_HTTP_TIMEOUT_S
+from src.scrapers.utils.fingerprint import make_bff_missing_keys, make_shape_fingerprint
 
 log = logging.getLogger(__name__)
 
@@ -54,8 +55,13 @@ _CITY_ID_CACHE: dict[tuple[str, str], str | None] = {}
 
 
 def _http_get(url: str, params: dict | None = None,
-              proxies: dict[str, str] | None = None, timeout: int = 30):
-    """GET com fingerprint TLS do Chrome (curl_cffi) — mesma lib da BFF ClickBus."""
+              proxies: dict[str, str] | None = None, timeout: int = BFF_HTTP_TIMEOUT_S):
+    """GET com fingerprint TLS do Chrome (curl_cffi) — mesma lib da BFF ClickBus.
+
+    O default de ``timeout`` é o teto COMUM das BFFs (``bff_limits``),
+    lido do orçamento do ``safe_search`` — nunca estoura a janela da
+    tentativa.
+    """
     from curl_cffi import requests
 
     kwargs: dict = {"impersonate": "chrome", "headers": _HEADERS, "timeout": timeout}
@@ -307,7 +313,11 @@ def parse_flixbus_bff(
 
 
 def _first_result_sample(data: dict) -> dict | None:
-    """1 amostra de resultado do shape (1º dia, 1º uid de ``results``)."""
+    """1 amostra de resultado do shape (1º dia, 1º uid de ``results``).
+
+    Amostra específica do shape do FlixBus (2 níveis de aninhamento) — o
+    extrator fica local; o hash/missing_keys saem da fábrica (item 18).
+    """
     for day in (data or {}).get("trips") or []:
         results = (day or {}).get("results") or {}
         for value in results.values():
@@ -316,22 +326,14 @@ def _first_result_sample(data: dict) -> dict | None:
     return None
 
 
-def shape_fingerprint(payload: dict) -> str:
-    """Hash estável do shape do v4/search (sentinela de drift T1).
-
-    Mesmo payload -> mesmo hash; chave de topo nova/ausente -> hash muda.
-    """
-    return _fp_core(payload, _first_result_sample(payload))
-
+# Item 18 (fábrica): o boilerplate de hash + missing_keys é compartilhado em
+# ``src/scrapers/utils/fingerprint.py`` — o hash emitido p/ o MESMO payload
+# NÃO muda (mesmo extrator de amostra -> mesmo hash).
 
 # T1: chaves de topo que o v4/search deve trazer. A BFF respondeu mas o
 # parser zerou e a chave está ausente => entra em missing_keys do
 # bff_drift (o shape_hash captura a mudança interna dos resultados).
 _EXPECTED_TOP_KEYS: tuple[str, ...] = ("trips",)
 
-
-def bff_missing_keys(payload: dict) -> list[str]:
-    """T1: chaves de topo esperadas ausentes no payload do v4/search."""
-    if not isinstance(payload, dict):
-        return list(_EXPECTED_TOP_KEYS)
-    return [k for k in _EXPECTED_TOP_KEYS if k not in payload]
+shape_fingerprint = make_shape_fingerprint(_first_result_sample)
+bff_missing_keys = make_bff_missing_keys(_EXPECTED_TOP_KEYS)

@@ -37,6 +37,11 @@ Descoberta (2027-01, offline + 2 probes; amostra em ``data/debug_busbud_sample.j
 Reuso: ``parse_buson_trip``/``shape_fingerprint``/``bff_missing_keys`` vêm
 do módulo do Buson (mesma plataforma, shape idêntico). Zero dependência
 nova: curl_cffi (mesma lib das BFFs).
+
+Estado compartilhado c/ o Buson via ``src/scrapers/utils/napi_shared.py``:
+cache de cidade ÚNICA (``NAPI_CITY_ID_CACHE`` — mesma plataforma
+white-label, MESMOS UUIDs nos dois hosts), bootstrap guest com TTL
+(``GuestSessionCache``) e o loop de poll c/ teto wall-clock (``poll_napi``).
 """
 from __future__ import annotations
 
@@ -55,6 +60,12 @@ from src.scrapers.buson_bff import (
     bff_missing_keys,
     parse_buson_trip,
     shape_fingerprint,
+)
+from src.scrapers.utils.bff_limits import BFF_HTTP_TIMEOUT_S
+from src.scrapers.utils.napi_shared import (
+    GuestSessionCache,
+    NAPI_CITY_ID_CACHE,
+    poll_napi,
 )
 
 log = logging.getLogger(__name__)
@@ -90,12 +101,14 @@ _UF_NAMES = {
     "TO": "Tocantins",
 }
 
-# cache de processo (nome, UF) -> geo_entity_id; "não existe" também é memoizado
-_CITY_ID_CACHE: dict[tuple[str, str], str | None] = {}
+# cache de processo (nome, UF) -> geo_entity_id; COMPARTILHADA com o Buson
+# (mesma plataforma white-label, MESMOS UUIDs — ver `napi_shared`). O alias
+# aponta pro dict único; quem resolve enche p/ os dois módulos.
+_CITY_ID_CACHE = NAPI_CITY_ID_CACHE
 
-# teto do loop de poll — mesmo padrão do Buson (o napi devolve intervalo de
-# 2s; no probe real do domínio-mae a 1ª tentativa já trouxe 284 trechos).
-_POLL_MAX_ATTEMPTS = 20
+# Bootstrap guest (cookie N) caro: 1 cache c/ TTL por host — re-bootstrap
+# só quando vencido ou 401/404 (ver `napi_shared.GuestSessionCache`).
+_GUEST_SESSION = GuestSessionCache()
 
 # xid composto da plataforma: COMPANY:CLASS:YYYY-MM-DDTHH:MM:SS:YYYY-MM-DDTHH:MM:SS
 _COMPOUND_XID_RE = re.compile(
@@ -112,9 +125,14 @@ def _normalize(text: str) -> str:
 def _http(method: str, url: str, *, params: dict | None = None,
           json_body: dict | None = None, headers: dict | None = None,
           cookies: dict | None = None, proxies: dict[str, str] | None = None,
-          timeout: int = 45):
+          timeout: int = BFF_HTTP_TIMEOUT_S):
     """Wrapper fino sobre o curl_cffi (fingerprint TLS do Chrome) — mesmo
-    padrão das BFFs do Buson/ClickBus. Ponto único de rede p/ os testes."""
+    padrão das BFFs do Buson/ClickBus. Ponto único de rede p/ os testes.
+
+    O default de ``timeout`` é o teto COMUM das BFFs (``bff_limits``),
+    lido do orçamento do ``safe_search`` — nunca estoura a janela da
+    tentativa.
+    """
     kwargs: dict = {"impersonate": "chrome", "timeout": timeout}
     hdrs = {**_BROWSER_HEADERS, **(headers or {})}
     if json_body is not None:
@@ -138,6 +156,10 @@ def _bootstrap_guest_session(proxies: dict[str, str] | None = None) -> dict | No
     shell de fallback (``/pt/privacy`` → 404 + ``Set-Cookie: N=GUEST_...``)
     — por isso a validação é pela PRESENÇA do token, não pelo status.
     Devolve ``{"cookies": {"S","N","H"}, "token": <GUEST>}`` ou None.
+
+    É o ``bootstrap`` baixo do ``_GUEST_SESSION`` (``GuestSessionCache``):
+    ``fetch_busbud_bff`` o chama via a cache c/ TTL, então essa função só
+    roda de novo quando a sessão vence ou é invalidada (401/404).
     """
     try:
         resp = _http("GET", f"{_BASE_WWW}{_BOOTSTRAP_PATH}",
@@ -157,7 +179,8 @@ def resolve_busbud_city_id(city: City, proxies: dict[str, str] | None = None) ->
     """Resolve o geo_entity_id (UUID) do napi do domínio-mae para uma cidade.
 
     Mesmo algoritmo do ``resolve_buson_city_id`` (mesma plataforma, mesmos
-    UUIDs — só o host do endpoint muda); cache de processo próprio.
+    UUIDs — só o host do endpoint muda); cache de processo COMPARTILHADA
+    com o Buson (``NAPI_CITY_ID_CACHE``).
     """
     cache_key = (_normalize(city.name), city.state.upper())
     if cache_key in _CITY_ID_CACHE:
@@ -223,13 +246,16 @@ def fetch_busbud_bff(
 ) -> dict | None:
     """Busca direta no napi v3 do domínio-mae (sem browser).
 
-    Bootstrap no www (shell guest) → resolve as cidades no host dedicado →
-    ``POST /searches`` → poll em ``https://napi.busbud.com`` (o poll no
-    proxy www cai em 403 ``missing_validation`` — ver docstring do módulo).
-    Retorna o JSON do poll final (``{"trips": [...], "related": {...}}``)
-    ou None em qualquer falha — o caller cai no browser (``busbud.py``).
+    Bootstrap no www (shell guest; cache c/ TTL — re-bootstrap só quando
+    vencido ou 401/404) → resolve as cidades no host dedicado (cache
+    COMPARTILHADA c/ o Buson) → ``POST /searches`` → poll em
+    ``https://napi.busbud.com`` (o poll no proxy www cai em 403
+    ``missing_validation`` — ver docstring do módulo), c/ teto
+    wall-clock (``napi_shared.poll_napi``). Retorna o JSON do poll final
+    (``{"trips": [...], "related": {...}}``) ou None em qualquer falha —
+    o caller cai no browser (``busbud.py``).
     """
-    session = _bootstrap_guest_session(proxies)
+    session = _GUEST_SESSION.get(_bootstrap_guest_session, proxies)
     if session is None:
         return None
     cookies, token = session["cookies"], session["token"]
@@ -261,18 +287,25 @@ def fetch_busbud_bff(
         },
     }
     try:
-        resp = _http(
-            "POST",
-            f"{_BASE_NAPI}{_SEARCH_PATH}",
-            params={"lang": "pt", "locale": "pt-br", "currency": "BRL"},
-            json_body=body,
-            headers={"Accept": _ACCEPT_V3, **napi_headers},
-            cookies=cookies,
-            proxies=proxies,
-        )
+        resp = _post_searches(body, napi_headers, cookies, proxies)
     except Exception as e:
         log.warning(f"BusBud BFF: /searches falhou ({type(e).__name__}: {e}) — usando browser")
         return None
+    # 401/404 = token guest inválido/vencido: re-bootstrap (forçado) e
+    # re-tenta UMA vez — o restante do fluxo segue com a sessão nova.
+    if resp.status_code in (401, 404):
+        log.info(f"BusBud BFF: /searches HTTP {resp.status_code} (token guest inválido) — re-bootstrap")
+        _GUEST_SESSION.invalidate()
+        session = _GUEST_SESSION.get(_bootstrap_guest_session, proxies, force=True)
+        if session is None:
+            return None
+        cookies, token = session["cookies"], session["token"]
+        napi_headers = {"x-busbud-token": token, "x-request-id": str(int(time.time() * 1000))}
+        try:
+            resp = _post_searches(body, napi_headers, cookies, proxies)
+        except Exception as e:
+            log.warning(f"BusBud BFF: /searches (retry pós re-bootstrap) falhou ({type(e).__name__}: {e}) — usando browser")
+            return None
     if resp.status_code not in (200, 201):
         log.warning(f"BusBud BFF: /searches HTTP {resp.status_code} — usando browser")
         return None
@@ -286,33 +319,28 @@ def fetch_busbud_bff(
         log.info("BusBud BFF: /searches não devolveu links.poll — usando browser")
         return None
 
+    # poll c/ teto wall-clock no host dedicado (mesmo resultado de timeout
+    # de sempre: None -> browser); o loop inteiro vive em napi_shared.
+    poll_url = f"{_BASE_NAPI}{poll_path}&format=related"
     poll_headers = {"Accept": _ACCEPT_V3, **napi_headers}
-    for _ in range(_POLL_MAX_ATTEMPTS):
-        try:
-            pr = _http("GET", f"{_BASE_NAPI}{poll_path}&format=related",
-                       headers=poll_headers, cookies=cookies, proxies=proxies, timeout=30)
-        except Exception as e:
-            log.warning(f"BusBud BFF: poll falhou ({type(e).__name__}: {e}) — usando browser")
-            return None
-        if pr.status_code == 409 or pr.status_code >= 400:
-            log.info(f"BusBud BFF: poll HTTP {pr.status_code} (sessão de busca expirada) — usando browser")
-            return None
-        try:
-            data = json.loads(pr.content)
-        except ValueError:
-            log.warning("BusBud BFF: poll não-JSON — usando browser")
-            return None
-        trips = data.get("trips") or []
-        metadata = data.get("metadata") or {}
-        if trips:
-            return data
-        if metadata.get("complete") or not (metadata.get("links") or {}).get("poll"):
-            log.info("BusBud BFF: busca completa sem trechos — usando browser")
-            return None
-        interval_s = max(1, min(10, int(metadata.get("interval") or 2000) // 1000))
-        time.sleep(interval_s)
-    log.info("BusBud BFF: poll esgotou o teto de tentativas — usando browser")
-    return None
+    return poll_napi(
+        _http, "GET", poll_url, poll_headers, cookies, proxies,
+        timeout_s=BFF_HTTP_TIMEOUT_S, label="BusBud BFF",
+    )
+
+
+def _post_searches(body: dict, napi_headers: dict, cookies: dict,
+                   proxies: dict[str, str] | None):
+    """``POST /searches`` no host dedicado (o 401/404 do re-bootstrap chama 2x)."""
+    return _http(
+        "POST",
+        f"{_BASE_NAPI}{_SEARCH_PATH}",
+        params={"lang": "pt", "locale": "pt-br", "currency": "BRL"},
+        json_body=body,
+        headers={"Accept": _ACCEPT_V3, **napi_headers},
+        cookies=cookies,
+        proxies=proxies,
+    )
 
 
 def _related_index(data: dict) -> tuple[dict, dict]:

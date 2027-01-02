@@ -26,6 +26,12 @@ preço em centavos) — a diferença do v3 é o ``total`` aninhado em
 ``prices[].prices.total``. Os trechos saem via ``parse_buson_trip``
 (reuso do parser já testado do fluxo browser).
 
+Estado compartilhado p/ o BusBud (mesma plataforma white-label, ver
+``src/scrapers/utils/napi_shared.py``): cache de cidade única
+(``NAPI_CITY_ID_CACHE`` — MESMOS UUIDs nos dois hosts), bootstrap guest
+com TTL (``GuestSessionCache`` — re-bootstrap só quando vencido ou
+401/404) e o loop de poll c/ teto wall-clock (``poll_napi``).
+
 Zero dependência nova: curl_cffi (mesma lib da BFF do ClickBus).
 """
 from __future__ import annotations
@@ -40,7 +46,17 @@ from datetime import date, datetime, timedelta
 from curl_cffi import requests
 
 from src.core.models import City, TripSegment
-from src.scrapers.utils.fingerprint import shape_fingerprint as _fp_core
+from src.scrapers.utils.bff_limits import BFF_HTTP_TIMEOUT_S
+from src.scrapers.utils.fingerprint import (
+    first_dict_sample,
+    make_bff_missing_keys,
+    make_shape_fingerprint,
+)
+from src.scrapers.utils.napi_shared import (
+    GuestSessionCache,
+    NAPI_CITY_ID_CACHE,
+    poll_napi,
+)
 
 log = logging.getLogger(__name__)
 
@@ -74,14 +90,15 @@ _UF_NAMES = {
     "TO": "Tocantins",
 }
 
-# cache de processo (nome, UF) -> geo_entity_id; "não existe" também é memoizado
-_CITY_ID_CACHE: dict[tuple[str, str], str | None] = {}
+# cache de processo (nome, UF) -> geo_entity_id; "não existe" também é
+# memoizado. COMPARTILHADA com o BusBud (mesma plataforma white-label,
+# MESMOS UUIDs de cidade nos dois hosts — ver `napi_shared`): o alias aponta
+# pro dict único de lá, então quem resolve enche p/ os dois módulos.
+_CITY_ID_CACHE = NAPI_CITY_ID_CACHE
 
-# teto do loop de poll (20 tentativas): ≈ 40–60s no caso típico (o napi
-# devolve intervalo de 2s); no pior caso o intervalo vem clampado a 10s
-# (~200s + tempo das requisições) — o fetch roda em thread dedicada, então
-# só ocupa um worker do executor sem travar a busca como um todo.
-_POLL_MAX_ATTEMPTS = 20
+# O bootstrap guest (cookie N) é caro: 1 cache com TTL por host (re-bootstrap
+# só quando vencido ou 401/404 — ver `napi_shared.GuestSessionCache`).
+_GUEST_SESSION = GuestSessionCache()
 
 
 def _normalize(text: str) -> str:
@@ -94,9 +111,13 @@ def _normalize(text: str) -> str:
 def _http(method: str, url: str, *, params: dict | None = None,
           json_body: dict | None = None, headers: dict | None = None,
           cookies: dict | None = None, proxies: dict[str, str] | None = None,
-          timeout: int = 45):
+          timeout: int = BFF_HTTP_TIMEOUT_S):
     """Wrapper fino sobre o curl_cffi (fingerprint TLS do Chrome) — mesmo padrão
-    da BFF do ClickBus. Ponto único de rede p/ os testes mockarem."""
+    da BFF do ClickBus. Ponto único de rede p/ os testes mockarem.
+
+    O default de ``timeout`` é o teto COMUM das BFFs (``bff_limits``), lido
+    do orçamento do ``safe_search`` — nunca estoura a janela da tentativa.
+    """
     kwargs: dict = {"impersonate": "chrome", "timeout": timeout}
     hdrs = {**_BROWSER_HEADERS, **(headers or {})}
     if json_body is not None:
@@ -118,6 +139,10 @@ def _bootstrap_guest_session(proxies: dict[str, str] | None = None) -> dict | No
 
     Devolve ``{"cookies": {"S","N","H"}, "token": <GUEST>}`` ou None se a
     página não responder 200 sem challenge — o caller cai no browser.
+
+    É o ``bootstrap`` baixo do ``_GUEST_SESSION`` (``GuestSessionCache``):
+    ``fetch_buson_bff`` o chama via a cache c/ TTL, então essa função só
+    roda de novo quando a sessão vence ou é invalidada (401/404).
     """
     try:
         resp = _http("GET", f"{_BASE}{_BOOTSTRAP_PATH}",
@@ -207,12 +232,15 @@ def fetch_buson_bff(
 ) -> dict | None:
     """Busca direta na napi do Buson (sem browser).
 
-    Bootstrap da sessão guest → resolve as cidades → ``POST /napi/searches``
-    → poll de ``metadata.links.poll`` até os ``trips`` chegarem. Retorna o
-    JSON do poll final (``{"trips": [...], "related": {...}}``) ou None em
-    qualquer falha/vazio — o caller cai no caminho browser do ``buson.py``.
+    Bootstrap da sessão guest (cache com TTL — re-bootstrap só quando
+    vencido ou 401/404) → resolve as cidades (cache COMPARTILHADA c/ o
+    BusBud) → ``POST /napi/searches`` → poll de ``metadata.links.poll``
+    (teto wall-clock, ver ``napi_shared.poll_napi``) até os ``trips``
+    chegarem. Retorna o JSON do poll final
+    (``{"trips": [...], "related": {...}}``) ou None em qualquer
+    falha/vazio — o caller cai no caminho browser do ``buson.py``.
     """
-    session = _bootstrap_guest_session(proxies)
+    session = _GUEST_SESSION.get(_bootstrap_guest_session, proxies)
     if session is None:
         return None
     cookies, token = session["cookies"], session["token"]
@@ -244,18 +272,25 @@ def fetch_buson_bff(
         },
     }
     try:
-        resp = _http(
-            "POST",
-            f"{_BASE}{_SEARCH_PATH}",
-            params={"lang": "pt", "locale": "pt-br", "currency": "BRL"},
-            json_body=body,
-            headers={"Accept": _ACCEPT_V3, **napi_headers},
-            cookies=cookies,
-            proxies=proxies,
-        )
+        resp = _post_searches(body, napi_headers, cookies, proxies)
     except Exception as e:
         log.warning(f"Buson BFF: /searches falhou ({type(e).__name__}: {e}) — usando browser")
         return None
+    # 401/404 = token guest inválido/vencido: re-bootstrap (forçado) e
+    # re-tenta UMA vez — o restante do fluxo segue com a sessão nova.
+    if resp.status_code in (401, 404):
+        log.info(f"Buson BFF: /searches HTTP {resp.status_code} (token guest inválido) — re-bootstrap")
+        _GUEST_SESSION.invalidate()
+        session = _GUEST_SESSION.get(_bootstrap_guest_session, proxies, force=True)
+        if session is None:
+            return None
+        cookies, token = session["cookies"], session["token"]
+        napi_headers = {"x-busbud-token": token, "x-request-id": str(int(time.time() * 1000))}
+        try:
+            resp = _post_searches(body, napi_headers, cookies, proxies)
+        except Exception as e:
+            log.warning(f"Buson BFF: /searches (retry pós re-bootstrap) falhou ({type(e).__name__}: {e}) — usando browser")
+            return None
     if resp.status_code not in (200, 201):
         log.warning(f"Buson BFF: /searches HTTP {resp.status_code} — usando browser")
         return None
@@ -269,33 +304,28 @@ def fetch_buson_bff(
         log.info("Buson BFF: /searches não devolveu links.poll — usando browser")
         return None
 
+    # poll c/ teto wall-clock (mesmo resultado de timeout de sempre: None ->
+    # browser). O loop inteiro vive em napi_shared (compartilhado c/ BusBud).
+    poll_url = f"{_BASE}/napi{poll_path}&format=related"
     poll_headers = {"Accept": _ACCEPT_V3, **napi_headers}
-    for _ in range(_POLL_MAX_ATTEMPTS):
-        try:
-            pr = _http("GET", f"{_BASE}/napi{poll_path}&format=related",
-                       headers=poll_headers, cookies=cookies, proxies=proxies, timeout=30)
-        except Exception as e:
-            log.warning(f"Buson BFF: poll falhou ({type(e).__name__}: {e}) — usando browser")
-            return None
-        if pr.status_code == 409 or pr.status_code >= 400:
-            log.info(f"Buson BFF: poll HTTP {pr.status_code} (sessão de busca expirada) — usando browser")
-            return None
-        try:
-            data = json.loads(pr.content)
-        except ValueError:
-            log.warning("Buson BFF: poll não-JSON — usando browser")
-            return None
-        trips = data.get("trips") or []
-        metadata = data.get("metadata") or {}
-        if trips:
-            return data
-        if metadata.get("complete") or not (metadata.get("links") or {}).get("poll"):
-            log.info("Buson BFF: busca completa sem trechos — usando browser")
-            return None
-        interval_s = max(1, min(10, int(metadata.get("interval") or 2000) // 1000))
-        time.sleep(interval_s)
-    log.info("Buson BFF: poll esgotou o teto de tentativas — usando browser")
-    return None
+    return poll_napi(
+        _http, "GET", poll_url, poll_headers, cookies, proxies,
+        timeout_s=BFF_HTTP_TIMEOUT_S, label="Buson BFF",
+    )
+
+
+def _post_searches(body: dict, napi_headers: dict, cookies: dict,
+                   proxies: dict[str, str] | None):
+    """``POST /napi/searches`` (o 401/404 do re-bootstrap chama 2x)."""
+    return _http(
+        "POST",
+        f"{_BASE}{_SEARCH_PATH}",
+        params={"lang": "pt", "locale": "pt-br", "currency": "BRL"},
+        json_body=body,
+        headers={"Accept": _ACCEPT_V3, **napi_headers},
+        cookies=cookies,
+        proxies=proxies,
+    )
 
 
 def parse_buson_trip(
@@ -469,31 +499,21 @@ def parse_buson_bff(
 
 def _first_buson_trip_sample(data: dict) -> dict | None:
     """1 amostra de trip do shape (``trips[0]`` com as entradas de preço)."""
-    for trip in (data or {}).get("trips") or []:
-        if isinstance(trip, dict):
-            return trip
-    return None
+    return first_dict_sample(data, "trips")
 
 
-def shape_fingerprint(payload: dict) -> str:
-    """Hash estável do shape do poll napi (sentinela de drift T1).
-
-    Mesmo payload -> mesmo hash; chave de topo nova/ausente -> hash muda.
-    """
-    return _fp_core(payload, _first_buson_trip_sample(payload))
-
+# Item 18 (fábrica): o boilerplate de hash + missing_keys é compartilhado em
+# ``src/scrapers/utils/fingerprint.py`` — o hash emitido p/ o MESMO payload
+# NÃO muda (mesmo extrator de amostra -> mesmo hash). ``busbud_bff``
+# segue reexportando esses exports (mesma plataforma, shape idêntico).
 
 # T1: chave de topo que o poll final do napi deve trazer. O BFF respondeu
 # mas o parser zerou e ela está ausente => entra em missing_keys do
 # bff_drift (o shape_hash captura a mudança interna das viagens).
 _EXPECTED_TOP_KEYS: tuple[str, ...] = ("trips",)
 
-
-def bff_missing_keys(payload: dict) -> list[str]:
-    """T1: chaves de topo esperadas ausentes no payload do napi v3."""
-    if not isinstance(payload, dict):
-        return list(_EXPECTED_TOP_KEYS)
-    return [k for k in _EXPECTED_TOP_KEYS if k not in payload]
+shape_fingerprint = make_shape_fingerprint(_first_buson_trip_sample)
+bff_missing_keys = make_bff_missing_keys(_EXPECTED_TOP_KEYS)
 
 
 __all__ = [

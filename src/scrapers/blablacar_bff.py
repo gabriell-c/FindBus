@@ -29,7 +29,8 @@ from urllib.parse import quote
 from curl_cffi import requests
 
 from src.core.models import City, TripSegment
-from src.scrapers.utils.fingerprint import shape_fingerprint as _fp_core
+from src.scrapers.utils.bff_limits import BFF_HTTP_TIMEOUT_S
+from src.scrapers.utils.fingerprint import make_bff_missing_keys, make_shape_fingerprint
 
 log = logging.getLogger(__name__)
 
@@ -121,16 +122,21 @@ def fetch_blablacar_bff(
     destination: City,
     travel_date: date,
     proxies: dict[str, str] | None = None,
-    timeout: int = 60,
+    timeout: int = BFF_HTTP_TIMEOUT_S,
 ) -> dict | None:
     """Busca direta na BFF SSR do BlaBlaCar BR (sem browser).
 
-    1. Warm-up na home (estabelece a sessão p/ o anti-bot DataDome);
+    1. Warm-up na home (estabelece a sessão p/ o anti-bot DataDome) —
+       **1 único warm-up por busca**: a sessão (cookies DataDome) persiste
+       e é REUTILIZADA na 2ª tentativa, em vez de re-abrir a home;
     2. ``GET`` na URL de busca; 200 → extrai a resposta do
        ``/trip/search/v9`` embutida no HTML e devolve o payload;
-    3. 403/timeout/falha de JSON → tenta UMA vez só (o anti-bot é
-       probabilístico) e, se ainda assim não passou, devolve ``None`` —
-       o caller usa o browser como fonte confiável.
+    3. 403/falha → tenta UMA vez só (o anti-bot é probabilístico) e, se
+       ainda assim não passou, devolve ``None`` — o caller usa o browser
+       como fonte confiável.
+
+    ``timeout`` é o teto COMUM das BFFs (``bff_limits``): lido do
+    orçamento do ``safe_search``, nunca estoura a janela da tentativa.
 
     O URL é o mesmo do caminho browser (``/search?fn=...&supply=BUS``);
     o server roda a busca no BFF global e embute a resposta na página —
@@ -138,13 +144,17 @@ def fetch_blablacar_bff(
     """
     day = travel_date.date() if isinstance(travel_date, datetime) else travel_date
     url = _build_bff_search_url(origin, destination, day)
+    session = requests.Session(impersonate="chrome")
+    kwargs: dict = {"headers": _HEADERS, "timeout": timeout, "allow_redirects": True}
+    if proxies:
+        kwargs["proxies"] = proxies
+    try:
+        warmup = session.get(_BASE + "/", **kwargs)
+    except Exception as e:
+        log.warning(f"BlaBlaCar BFF: falha de rede no warm-up: {type(e).__name__}: {e}")
+        return None
     for attempt in (1, 2):
-        session = requests.Session(impersonate="chrome")
-        kwargs: dict = {"headers": _HEADERS, "timeout": timeout, "allow_redirects": True}
-        if proxies:
-            kwargs["proxies"] = proxies
         try:
-            warmup = session.get(_BASE + "/", **kwargs)
             resp = session.get(url, **kwargs)
         except Exception as e:
             log.warning(
@@ -368,7 +378,11 @@ def parse_blablacar_bff(
 
 
 def _first_trip_sample(payload: dict) -> dict | None:
-    """1 amostra de viagem do shape (1ª HIGHLIGHTED com trip ou 1º TRIP)."""
+    """1 amostra de viagem do shape (1ª HIGHLIGHTED com trip ou 1º TRIP).
+
+    Amostra específica do shape do /trip/search/v9 (searchItems) — o
+    extrator fica local; o hash/missing_keys saem da fábrica (item 18).
+    """
     items = ((payload or {}).get("resultsContent") or {}).get("searchItems") or []
     for item in items:
         if not isinstance(item, dict):
@@ -380,22 +394,14 @@ def _first_trip_sample(payload: dict) -> dict | None:
     return None
 
 
-def shape_fingerprint(payload: dict) -> str:
-    """Hash estável do shape do payload /trip/search/v9 (sentinela de drift T1).
-
-    Mesmo payload -> mesmo hash; chave de topo nova/ausente -> hash muda.
-    """
-    return _fp_core(payload, _first_trip_sample(payload))
-
+# Item 18 (fábrica): o boilerplate de hash + missing_keys é compartilhado em
+# ``src/scrapers/utils/fingerprint.py`` — o hash emitido p/ o MESMO payload
+# NÃO muda (mesmo extrator de amostra -> mesmo hash).
 
 # T1: chave de topo que o payload /trip/search/v9 deve trazer. A BFF
 # respondeu mas o parser zerou e ela está ausente => entra em missing_keys
 # do bff_drift (o shape_hash captura a mudança interna dos items).
 _EXPECTED_TOP_KEYS: tuple[str, ...] = ("resultsContent",)
 
-
-def bff_missing_keys(payload: dict) -> list[str]:
-    """T1: chaves de topo esperadas ausentes no payload do /trip/search/v9."""
-    if not isinstance(payload, dict):
-        return list(_EXPECTED_TOP_KEYS)
-    return [k for k in _EXPECTED_TOP_KEYS if k not in payload]
+shape_fingerprint = make_shape_fingerprint(_first_trip_sample)
+bff_missing_keys = make_bff_missing_keys(_EXPECTED_TOP_KEYS)

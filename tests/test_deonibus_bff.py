@@ -363,6 +363,9 @@ class TestFetchDeOnibusBff(unittest.TestCase):
     """Fetch com HTTP mockado — zero rede, zero browser."""
 
     def setUp(self):
+        # cache de processo dos stops p10 (item: padrão _CITY_ID_CACHE do
+        # FlixBus) — limpa p/ hermeticidade entre testes
+        deonibus_bff._STOP_ID_CACHE.clear()
         self.origin = make_city("São Paulo", "SP")
         self.destination = make_city("Rio de Janeiro", "RJ")
         self.travel_date = date(2027, 1, 8)
@@ -441,6 +444,37 @@ class TestFetchDeOnibusBff(unittest.TestCase):
         with patch.object(deonibus_bff, "requests",
                           MagicMock(get=MagicMock(side_effect=ConnectionError("sem rede")))):
             self.assertIsNone(resolve_deonibus_stop_id(self.origin))
+
+    def test_resolve_stop_id_second_call_hits_process_cache(self):
+        """Item 6: cache de processo dos stops p10 (padrão _CITY_ID_CACHE do
+        FlixBus) — a 2ª chamada da MESMA cidade não sai p/ a rede."""
+        fake = FakeRequests(stops={"São Paulo": SAMPLE_STOPS_SP}, search=SAMPLE_BFF)
+        with patch.object(deonibus_bff, "requests", fake):
+            first = resolve_deonibus_stop_id(self.origin)
+            second = resolve_deonibus_stop_id(self.origin)
+        self.assertEqual(first, second)
+        self.assertEqual(len(fake.get_urls), 1, "2ª chamada só no cache")
+
+    def test_stop_id_not_found_is_memoized(self):
+        """'não existe' é memoizado (idêntico ao padrão do FlixBus): a 2ª
+        chamada também não sai p/ a rede."""
+        fake = FakeRequests(stops={"Cidade Fantasma": {"items": []}}, search=SAMPLE_BFF)
+        fantasma = make_city("Cidade Fantasma", "SP")
+        with patch.object(deonibus_bff, "requests", fake):
+            self.assertIsNone(resolve_deonibus_stop_id(fantasma))
+            self.assertIsNone(resolve_deonibus_stop_id(fantasma))
+        self.assertEqual(len(fake.get_urls), 1)
+
+    def test_stop_id_network_failure_not_memoized(self):
+        """Falha de rede NUNCA envenena o cache — a próxima chamada tenta de
+        novo na rede (só 'achou' e 'não existe' ficam memoizados)."""
+        failing = MagicMock(get=MagicMock(side_effect=ConnectionError("sem rede")))
+        with patch.object(deonibus_bff, "requests", failing):
+            self.assertIsNone(resolve_deonibus_stop_id(self.origin))
+        fake = FakeRequests(stops={"São Paulo": SAMPLE_STOPS_SP}, search=SAMPLE_BFF)
+        with patch.object(deonibus_bff, "requests", fake):
+            self.assertEqual(resolve_deonibus_stop_id(self.origin), (100245, 1))
+        self.assertEqual(len(fake.get_urls), 1, "re-tentou na rede")
 
 
 class TestDeOnibusBffOrchestration(unittest.TestCase):

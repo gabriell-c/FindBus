@@ -299,6 +299,39 @@ class TestFetchBlablacarBff(unittest.TestCase):
             data = fetch_blablacar_bff(self.origin, self.destination, self.travel_date)
         self.assertIsNone(data)
 
+    def test_403_reuses_session_and_warmups_once(self):
+        """Item 7: 1 único warm-up por busca — a sessão (cookies DataDome)
+        persiste e as 2 tentativas de busca reutilizam o MESMO session; a
+        home NÃO é re-aberta na 2ª tentativa."""
+        resp403 = MagicMock(status_code=403, text="<challenge>")
+        with patch("src.scrapers.blablacar_bff.requests.Session") as mock_session:
+            sess = mock_session.return_value
+            sess.get.return_value = resp403
+            data = fetch_blablacar_bff(self.origin, self.destination, self.travel_date)
+        self.assertIsNone(data)
+        # 1 sessão única (antes era 1 por tentativa)
+        mock_session.assert_called_once()
+        urls = [c.args[0] for c in sess.get.call_args_list]
+        warmups = [u for u in urls if u == "https://www.blablacar.com.br/"]
+        self.assertEqual(len(warmups), 1, "1 único warm-up p/ as 2 tentativas")
+        # 1 warm-up + 2 buscas = 3 GETs (antes 4)
+        self.assertEqual(len(urls), 3)
+
+    def test_success_reuses_warmup_cookies_in_same_session(self):
+        """Item 7: na 2ª tentativa a sessão quente (cookies da 1ª) é
+        reutilizada — mesmo objeto de sessão nas duas buscas."""
+        warmup = MagicMock(status_code=200, text="<home>")
+        first = MagicMock(status_code=403, text="<challenge>")
+        second = MagicMock(status_code=200, text=_wrap_html(_FIXTURE))
+        with patch("src.scrapers.blablacar_bff.requests.Session") as mock_session:
+            sess = mock_session.return_value
+            sess.get.side_effect = [warmup, first, second]  # warmup + busca1 403 + busca2 200
+            data = fetch_blablacar_bff(self.origin, self.destination, self.travel_date)
+        self.assertIsNotNone(data)
+        mock_session.assert_called_once()  # 1 sessão p/ as 2 tentativas
+        self.assertEqual(sess.get.call_count, 3)  # 1 warm-up + 2 buscas
+
+
     def test_200_without_cache_returns_none(self):
         resp = MagicMock(status_code=200, text="<html>sem cache</html>")
         with patch("src.scrapers.blablacar_bff.requests.Session") as mock_session:

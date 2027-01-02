@@ -38,7 +38,12 @@ from pathlib import Path
 from curl_cffi import requests
 
 from src.core.models import City, TripSegment
-from src.scrapers.utils.fingerprint import shape_fingerprint as _fp_core
+from src.scrapers.utils.bff_limits import BFF_HTTP_TIMEOUT_S
+from src.scrapers.utils.fingerprint import (
+    first_dict_sample,
+    make_bff_missing_keys,
+    make_shape_fingerprint,
+)
 
 log = logging.getLogger(__name__)
 
@@ -79,9 +84,13 @@ def _city_query(city: City) -> str:
 
 def _http(method: str, url: str, *, params: dict | None = None,
           headers: dict | None = None, proxies: dict[str, str] | None = None,
-          timeout: int = 45):
+          timeout: int = BFF_HTTP_TIMEOUT_S):
     """Wrapper fino sobre o curl_cffi (fingerprint TLS do Chrome) — mesmo
-    padrão das BFFs do ClickBus/Buson. Ponto único de rede p/ os testes."""
+    padrão das BFFs do ClickBus/Buson. Ponto único de rede p/ os testes.
+
+    O default de ``timeout`` é o teto COMUM das BFFs (``bff_limits``),
+    lido do orçamento do ``safe_search`` — nunca estoura a janela da
+    tentativa."""
     kwargs: dict = {"impersonate": "chrome", "timeout": timeout}
     hdrs = {**_BROWSER_HEADERS, **(headers or {})}
     if params:
@@ -287,7 +296,7 @@ def fetch_qpx_bff(
     try:
         search = _http("GET", f"{_BASE}/search/{jwt}",
                        headers={"Accept": "application/json"},
-                       proxies=proxies, timeout=45)
+                       proxies=proxies)
     except Exception as e:
         log.warning(f"QueroPassagem BFF: /search falhou ({type(e).__name__}: {e})")
         return None
@@ -385,31 +394,20 @@ def parse_qpx_bff(
 
 def _first_item_sample(data: dict) -> dict | None:
     """1 amostra de item do shape (``itens[0]``) p/ a sentinela de drift."""
-    for item in (data or {}).get("itens") or []:
-        if isinstance(item, dict):
-            return item
-    return None
+    return first_dict_sample(data, "itens")
 
 
-def shape_fingerprint(payload: dict) -> str:
-    """Hash estável do shape do /search (sentinela de drift T1).
-
-    Mesmo payload -> mesmo hash; chave de topo nova/ausente -> hash muda.
-    """
-    return _fp_core(payload, _first_item_sample(payload))
-
+# Item 18 (fábrica): o boilerplate de hash + missing_keys é compartilhado em
+# ``src/scrapers/utils/fingerprint.py`` — o hash emitido p/ o MESMO payload
+# NÃO muda (mesmo extrator de amostra -> mesmo hash).
 
 # T1: chave de topo que a BFF /search deve trazer. O BFF respondeu mas o
 # parser zerou e ela está ausente => entra em missing_keys do bff_drift
 # (o shape_hash captura a mudança interna dos itens).
 _EXPECTED_TOP_KEYS: tuple[str, ...] = ("itens",)
 
-
-def bff_missing_keys(payload: dict) -> list[str]:
-    """T1: chaves de topo esperadas ausentes no payload do /search."""
-    if not isinstance(payload, dict):
-        return list(_EXPECTED_TOP_KEYS)
-    return [k for k in _EXPECTED_TOP_KEYS if k not in payload]
+shape_fingerprint = make_shape_fingerprint(_first_item_sample)
+bff_missing_keys = make_bff_missing_keys(_EXPECTED_TOP_KEYS)
 
 
 __all__ = [
