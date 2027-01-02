@@ -30,6 +30,15 @@ const SourcesPanel = dynamic(
   { loading: () => null },
 );
 
+/* DASHBOARD — histórico de preço local da perna IDA (GET /api/prices/history,
+   T7; SVG puro, zero dependência nova). Mesmo padrão T24: sai do 1º paint;
+   o fallback nulo mantém o comportamento de "oculto" idêntico (o painel tem
+   fallback silencioso próprio — janela vazia/404/build antigo → nada). */
+const PriceHistory = dynamic(
+  () => import('../components/PriceHistory').then((m) => m.PriceHistory),
+  { loading: () => null },
+);
+
 /* P04/Q27 — a busca sai por URL RELATIVA '/api/search': os rewrites do
    next.config.js a fazem proxy para o backend (API_BASE_INTERNAL) no server
    do Next, sem CORS. Funciona em qualquer deploy. (O achado FE-3 era o
@@ -1123,6 +1132,14 @@ export default function Home() {
 
               {/* T23 — faixa de headline com o mínimo da busca (oculta sem resultados). */}
               <ResultsSummary trips={results} total={total} />
+
+              {/* D1–D5 — dashboard de preço (histórico local T7) da perna
+                  IDA O→D, na mesma faixa de headline dos resultados. O
+                  componente só monta aqui (hasResults); janela vazia/404/
+                  endpoint ausente → ele devolve null (fallback silencioso
+                  T20) e nunca quebra a busca. A perna VOLTA fica fora de
+                  escopo (mesmo escopo da barra T20 da grade). */}
+              <PriceHistory origin={origin} destination={destination} />
 
               <div className="space-y-3">
                 {results.map((route, idx) => (

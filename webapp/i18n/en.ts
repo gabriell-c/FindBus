@@ -86,6 +86,19 @@ export const en: Messages = {
   'results.summaryConnections': '{n} with layover',
   'results.summaryCheapestVia': 'cheapest via {source}',
   'results.summaryAria': 'Search summary',
+  /* DASHBOARD — price-history panel (GET /api/prices/history, T7).
+     Only the sentences change: data (BRL "R$ X,XX" prices and dd/mm dates)
+     is never translated — interpolated identically in both languages. */
+  'pricehist.title': 'Route prices (last {days} days)',
+  'pricehist.aria': 'Lowest price per day for the last {days} days; lowest in window R$ {min} on {day}',
+  'pricehist.loading': 'Loading price history…',
+  'pricehist.minWindow': 'Lowest in window: R$ {price} ({day})',
+  'pricehist.vsMedian': 'vs median: {delta}%',
+  'pricehist.bestDay': 'Best day to buy: {day}',
+  'pricehist.trend.up': 'rising',
+  'pricehist.trend.down': 'falling',
+  'pricehist.trend.flat': 'stable',
+  'pricehist.posture': 'local data from your searches',
 
   /* ── progressive search (SSE) ── */
   'loading.title': 'Searching in real time',

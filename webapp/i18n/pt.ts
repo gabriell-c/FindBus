@@ -86,6 +86,19 @@ export const pt = {
   'results.summaryConnections': '{n} com escala',
   'results.summaryCheapestVia': 'mais barato via {source}',
   'results.summaryAria': 'Resumo da busca',
+  /* DASHBOARD — painel de histórico de preço (GET /api/prices/history, T7).
+     Só as frases mudam: dados (preço BRL "R$ X,XX" e data dd/mm) nunca são
+     traduzidos — interpolados iguais nos dois idiomas. */
+  'pricehist.title': 'Preços da rota (últimos {days} dias)',
+  'pricehist.aria': 'Menor preço por dia da rota nos últimos {days} dias; menor da janela R$ {min} em {day}',
+  'pricehist.loading': 'Carregando histórico de preços…',
+  'pricehist.minWindow': 'Menor na janela: R$ {price} ({day})',
+  'pricehist.vsMedian': 'vs mediana: {delta}%',
+  'pricehist.bestDay': 'Melhor dia p/ comprar: {day}',
+  'pricehist.trend.up': 'subindo',
+  'pricehist.trend.down': 'caindo',
+  'pricehist.trend.flat': 'estável',
+  'pricehist.posture': 'dados locais das suas buscas',
 
   /* ── busca progressiva (SSE) ── */
   'loading.title': 'Buscando em tempo real',

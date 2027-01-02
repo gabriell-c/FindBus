@@ -78,6 +78,15 @@ const nextConfig = {
         source: '/api/prices/calendar',
         destination: `${apiBase}/api/prices/calendar`,
       },
+      // DASHBOARD — histórico de preço local (GET /api/prices/history, T7):
+      // SO leitura do SQLite do cache (dado de observação, postura
+      // documentada). Sem este rewrite o fetch relativo do painel 404 no
+      // servidor Next e o dashboard ficaria oculto para sempre mesmo com o
+      // backend no ar (o fallback silencioso esconde o sintoma).
+      {
+        source: '/api/prices/history',
+        destination: `${apiBase}/api/prices/history`,
+      },
     ];
   },
 }
