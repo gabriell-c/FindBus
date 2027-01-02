@@ -218,6 +218,10 @@ backend/scripts/probe_*.py
 
 # Data files (runtime generated)
 data/*.db
+# Sidecars de journal_mode=WAL do cache (O14) — um crash pode deixar -wal/-shm
+# com linhas não checkpointed; o `findbus wipe` já cobre esses glibs.
+data/*.db-wal
+data/*.db-shm
 data/*.json
 data/malhas_cache.json
 # Evidências offline da onda BFF: dumps JS de debug (data/debug_*/) e listas

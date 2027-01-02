@@ -13,6 +13,12 @@ from src import utc
 
 log = logging.getLogger(__name__)
 
+# 15: idade máxima das linhas de ``price_history`` (tabela append-only, mas
+# com GC de idade — o wipe segue cobrindo a eliminação total). O hook roda
+# no init do cache (``_ensure_table``) e na varredura global
+# (``purge_expired``).
+PRICE_HISTORY_MAX_AGE_DAYS = 365
+
 
 class WatchConflict(RuntimeError):
     """T11 (QA C1): mover um watch (``upsert_watch`` com ``watch_id``) para um
@@ -77,6 +83,16 @@ class ScraperCache:
             db_path = Path(__file__).resolve().parent.parent.parent / "data" / "scraper_cache.db"
         self.db_path = Path(db_path)
         self.conn = sqlite3.connect(self.db_path, detect_types=sqlite3.PARSE_DECLTYPES, check_same_thread=False)
+        # 14: WAL + busy_timeout(5000). O projeto roda em pasta sincronizada
+        # (OneDrive): no journal_mode legacy, CADA commit fsyncava o
+        # rollback journal e os fsyncs serializavam as 32 threads de busca
+        # (baseline: 2 commits por scrape — set() + record_price_history()).
+        # Em WAL o escritor não trava o leitor, e o busy_timeout dá até
+        # 5s para dois escritores reais se serializarem em vez de
+        # levantar "database is locked". journal_mode persiste no arquivo;
+        # busy_timeout é por conexão.
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA busy_timeout=5000")
         self._lock = threading.Lock()
         with self._lock:
             self._ensure_table()
@@ -126,6 +142,18 @@ class ScraperCache:
             ON price_history (origin, destination, ts)
             """
         )
+        # 15: has_fresh_entries consulta (origin, destination, travel_date)
+        # SEM o prefixo source — o PK (source, origin, destination,
+        # travel_date) não consegue liderar por essas colunas e cada perna
+        # do fan-out de hubs pagava full-scan da tabela cache. O índice
+        # dedicado acelera a checagem quente (fan-out + prime + watch
+        # check --refresh).
+        self.conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_cache_has_fresh
+            ON cache (origin, destination, travel_date)
+            """
+        )
         # T11: watches de preço (alertas locais). 1 linha por
         # (origem, destino, data) — a UNIQUE garante o teto lógico de
         # "1 alerta por rota+data" (o teto GLOBAL de 10 vive no endpoint,
@@ -144,7 +172,24 @@ class ScraperCache:
             )
             """
         )
+        # 15: GC de idade da price_history já no INIT — banco herdado
+        # (processo anterior, CI, e2e seed) não carrega histórico morto
+        # por mais de 365 dias.
+        self._gc_price_history()
         self.conn.commit()
+
+    def _gc_price_history(self) -> None:
+        """15: remove linhas de ``price_history`` com mais de
+        ``PRICE_HISTORY_MAX_AGE_DAYS`` (365) — idade a partir do relógio
+        central (UTC-epoch). Append-only continua (novas linhas seguem
+        entrando via ``record_scrape``/``record_price_history``); este GC
+        só encolhe a cauda. O canal de eliminação total continua sendo o
+        ``findbus wipe``.
+
+        Chamar SEMPRE sob ``self._lock`` (o init e a varredura global já
+        estão — as duas entradas)."""
+        cutoff = utc.agora_utc() - PRICE_HISTORY_MAX_AGE_DAYS * 86400
+        self.conn.execute("DELETE FROM price_history WHERE ts < ?", (cutoff,))
 
     @staticmethod
     def _ts_to_float(ts) -> float | None:
@@ -274,6 +319,59 @@ class ScraperCache:
                 (source, origin, destination, travel_date, data_json, ts),
             )
             self.conn.commit()
+
+    def record_scrape(self, source: str, origin: str, destination: str,
+                      travel_date: str, trips: list[TripSegment]) -> None:
+        """14: 1 SCRAPE = 1 COMMIT — a linha de ``cache`` e a linha de
+        ``price_history`` na MESMA transação (antes o pipeline fazia
+        ``set()`` + ``record_price_history()`` separado = 2 commits por
+        scrape, cada um com fsync próprio sob o lock global — no OneDrive
+        os fsyncs serializavam as 32 threads de busca).
+
+        Semântica:
+        - ``trips`` vazio → nada é gravado (mesmo guard dos dois métodos
+          separados — scrape sem oferta não envenena cache nem histórico);
+        - falha de disco/DB degrada para warning (mesma postura de
+          ``record_price_history`` — nunca quebra a busca; o resultado da
+          busca segue de volta ao usuário, só perde a persistência local).
+
+        ``set``/``record_price_history`` mantêm a semântica standalone
+        (cada um com seu commit) p/ uso individual — só o caminho do
+        pipeline do scraper (``BaseScraper._search_with_cache``) troca
+        p/ este método.
+        """
+        if not trips:
+            return
+        prices = [t.price_brl for t in trips]
+        try:
+            with self._lock:
+                ts = utc.agora_utc()
+                data_json = json.dumps([t.model_dump() for t in trips], default=str)
+                self.conn.execute(
+                    """
+                    INSERT OR REPLACE INTO cache (source, origin, destination, travel_date, data, timestamp)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (source, origin, destination, travel_date, data_json, ts),
+                )
+                self.conn.execute(
+                    """
+                    INSERT INTO price_history
+                        (source, origin, destination, travel_date, ts,
+                         min_price_brl, avg_price_brl, n_segments)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        source, origin, destination, travel_date, ts,
+                        min(prices), round(sum(prices) / len(prices), 2), len(prices),
+                    ),
+                )
+                self.conn.commit()
+        except sqlite3.Error as exc:
+            log.warning(
+                "record_scrape: falha ao gravar %s/%s/%s/%s (%s) — busca segue normalmente",
+                source, origin, destination, travel_date, exc,
+            )
 
     def record_price_history(self, source: str, origin: str, destination: str,
                             travel_date: str, trips: list[TripSegment]) -> None:
@@ -494,7 +592,9 @@ class ScraperCache:
         """Remove all entries whose TTL has passed (chamada opcional — o
         caminho de ``get()`` já faz o DELETE lazy por chave; esta é a
         varredura global para o tamanho do db).
-        """
+
+        15: a varredura global também encolhe a cauda de ``price_history``
+        (GC de 365 dias, :meth:`_gc_price_history`) — um único commit."""
         with self._lock:
             cutoff = utc.agora_utc() - self.ttl_seconds
             # CAST defensivo: linha com timestamp ilegível (adulteração) →
@@ -503,6 +603,7 @@ class ScraperCache:
                 "DELETE FROM cache WHERE CAST(timestamp AS REAL) <= ?",
                 (cutoff,),
             )
+            self._gc_price_history()
             self.conn.commit()
 
     def close(self):
