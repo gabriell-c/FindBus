@@ -107,6 +107,23 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   `GET/POST/DELETE /api/watches` (**T11**: alertas de preço locais em SQLite,
   teto de 10; o "check" ativo sai pela CLI `findbus watch check` — metade CLI
   completada na onda de fechamento, `src/cli_watch.py`),
+  `GET /api/searches` (**M2, onda M**: ring buffer EM MEMÓRIA das buscas
+  finalizadas (POST e SSE passam por `_build_search_response`) — as últimas
+  50; **postura efêmera documentada: some no restart/reload da API**;
+  cada entrada: origem/destino (crú do usuário) + data canônica +
+  `n_total` (ida) + `por_fonte` por fonte da fase de diretas — o MESMO
+  vocabulário dos partials: `ok`/`zero`/`erro`/`timeout`/`pulada` +
+  `n_rotas` + `duracao_s` (+ `null` quando não rodou) — aditivos:
+  `cache_hit` (HIT ⇒ `por_fonte=[]` e nada foi chamado), `return_date`/
+  `return_total` (combo) e `erro` (validação/falha interna); **200
+  sempre, `[]` honesto** quando vazio),
+  `GET /api/events` (**M3, onda M**: cauda do
+  `data/stealth_state/rotation_events.jsonl` via o leitor EXISTENTE
+  `RotationAudit.tail` (o mesmo que o doctor/status usam — `findbus
+  report` usa outro, `cli_report.load_events`, que re-lê main+.old a cada
+  polling: não é leitor de cauda); `?limit` clampado [1,200], mais novo
+  primeiro, linhas verbatim (campos opcionais ausentes seguem ausentes);
+  arquivo ausente → `[]` honesto; **200 sempre**),
   combo ida&volta ±3 dias (**T9**, bloco aditivo na resposta do
   `/api/search` — reusa o cache), `SearchRequest.passengers` (**T10**,
   default 1; BFFs já aceitam) e marca de **`price_conflict`** (**T12**,
@@ -151,6 +168,40 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   (`next/dynamic`; bundle medido antes/depois em
   `data/debug_bundle_*.txt` — gitignored); (13) `SourcesPanel` estendido
   com `path_bff_ratio` + `p50_latency_s` (oculto quando ausentes).
+  Onda M (2027-01, M4 — monitor ao vivo; responde à dúvida "achei 1
+  resultado, os outros provedores falharam ou só existia isso?"):
+  página **`/monitor`** (`webapp/pages/monitor.tsx`, chrome do padrão da
+  2ª página — Head pt-BR + `applySavedTheme` pós-mount + card
+  `rounded-2xl` com tokens de tema + link "voltar para a busca") com 3
+  painéis code-split (`next/dynamic`, T24), CADA UM com fallback
+  SILENCIOSO próprio (T20: 404/endpoint ausente/shape quebrado → o painel
+  some, a página nunca quebra; chrome renderiza mesmo com os 3 ocultos):
+  **(a)** `MonitorProviderBoard` — PROVEDORES ao vivo via `GET /api/sources`
+  (endpoint EXISTENTE; auto-refresh ~15s c/ AbortController por tick +
+  cleanup em unmount; TABELA SEMÂNTICA: nome + status por TEXTO
+  (colorblind-safe) + última coleta em tempo relativo + success_rate +
+  p50 + bff_ratio — '—' quando o campo vem null, postura honesta);
+  **(b)** `MonitorRecentSearches` — BUSCAS RECENTES via `GET /api/searches`
+  (M2; auto-refresh ~10s + botão de refresh manual; linha
+  ORIGEM → DESTINO + data + tempo relativo + `n_total`, EXPANDÍVEL
+  `<button aria-expanded>` por fonte → chips de status ok/zero/erro/
+  timeout/pulada + n_rotas + duracao_s; `cache_hit` → selo "atendida do
+  cache local — nenhuma operadora chamada"; `erro` → mensagem da linha;
+  `[]` → linha vazia honesta (histórico em memória, some no restart));
+  **(c)** `MonitorLiveEvents` — EVENTOS AO VIVO via `GET /api/events` (M3;
+  auto-refresh ~30s; tipo + fonte + tempo relativo + resumo curto
+  (exit · path · duração · challenge · chaves faltantes/drift); `[]` →
+  vazio honesto). REWRITES novos de `/api/searches` e `/api/events` no
+  `next.config.js` (sem eles o fetch relativo 404a no servidor Next e o
+  fallback esconderia os painéis para sempre — lição D1). Link "Monitor"
+  no header da home (pill discreta, padrão do nav do footer; i18n
+  `home.monitor`/`home.monitorAria`). Temporal relativo compartilhado em
+  `webapp/lib/relative-time.ts` (`relativeBucket` puro + hook
+  `useRelativeTime` c/ tick 1s, padrão ElapsedClock Q18; estado inicial
+  neutro p/ hidratação). `parseSourcesPayload` ganhou `success_rate`
+  (aditivo, zero mudança de comportamento dos demais consumidores).
+  Zero dependência nova (fetch + `setInterval` da casa; SVG/texto puro,
+  sem lib de chart/timer).
 
 ## Plano de Expansão (Fases)
 1. ✅ Fase 1: Expandir DB de cidades — **concluído** (`data/cidades_brazil.json` tem 5.555 cidades)
@@ -205,7 +256,43 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - **Fechamento pós-QA (revisão adversarial da onda):** (1) doctor "Caminho browser" — false-positive `needs_repair` em caminho ASCII (probe do indexed_zstd ok ⇒ reclassifica p/ `ok`; o quirk só quebra em não-ASCII no Windows); (2) chip renomeado de "Melhor dia p/ comprar" p/ **"Viagem mais barata registrada"** (travel_date do min global — dado histórico local, não recomendação de "quando comprar", i18n pt/en); (3) `PriceHistory` com **`memo()`** (não re-renderiza a cada lote SSE — mesma ref. de cidades salta a execução).
 - **L1 — logo da casa (2027-01, arte do usuário):** 3 variantes (preto/dourado/branco, fundo transparente; as de UI já croppadas p/ o bbox do conteúdo) em `webapp/public/logo/` — **header** de `pages/index.tsx` troca preto (tema claro) ↔ branco (tema escuro) por CSS-puro `[data-theme]` (padrão W-2; as `<img>` são decorativas, o nome vai no wordmark); a **dourada** (accent `--gold`) gera **favicon 64 + apple-touch 180 + ícones PWA 192/512** (`public/icons/`) por resampler de box em stdlib (zero dep nova) + banner do README. O favicon SVG genérico antigo saiu de `public/`; `scripts/generate_icons.py` fica só de referência. Teste hermetico: `webapp/test/logo-branding.test.tsx`.
 
-- Contagens atuais: suíte rápida **690** testes (inclui os 19 do hermético `test_e2e.py`) + 6 `integration` + 5 e2e manuais; webapp **163** testes Vitest em 21 arquivos (`webapp/test/`)
+**Onda M1 — Monitor ao vivo (2027-01, M1–M4)** — o dashboard que responde a
+"achei 1 resultado, os outros provedores falharam?":
+- **M2 (backend):** `GET /api/searches` — ring buffer em memória
+  (`_SEARCH_LOG`, maxlen 50, patchável via facade O20) registrado em
+  `_build_search_response` (POST e SSE passam por ele): origem/destino
+  crú + data + `n_total` + `por_fonte` (ok/zero/erro/timeout/pulada +
+  n_rotas + duracao_s — a MESMA colheita dos partials; `pulada` = nunca
+  rodou no modo sequencial) + aditivos `cache_hit`/`return_date`/
+  `return_total` + `erro`; **efêmero: some no restart** (postura
+  documentada no endpoint + na linha vazia do painel); 200 sempre, `[]`
+  honesto; sink por busca via `ContextVar` (buscas concorrentes não se
+  contaminam; fan-out de calendário/prime não setam sink → não poluem).
+- **M3 (backend):** `GET /api/events` — cauda do
+  `data/stealth_state/rotation_events.jsonl` via `RotationAudit.tail`
+  (leitor existente, só-leitura, sem lock de escrita; arquivo ausente →
+  `[]`); `limit` clampado [1,200]; linhas verbatim (campos opcionais por
+  tipo de evento — `signals`/`path`/`duration_s`/`shape_hash`/
+  `missing_keys`). Ambos fora de `OPEN_PATHS` (com `FINDBUS_API_KEY`
+  ativa, exigem `X-API-Key` — é ferramenta local de monitoramento) e
+  LEITURA (memória/arquivo): nenhum tick dispara busca de operadora nem
+  consome slot do pacer; rate-limit de 120/min cobre os ~24 req/min
+  piores do monitor.
+- **M4 (webapp):** página `/monitor` + 3 painéis (ProviderBoard ~15s /
+  RecentSearches ~10s + botão manual / LiveEvents ~30s), rewrites novos
+  de `/api/searches` e `/api/events` no `next.config.js` (lição D1),
+  link "Monitor" no header da home, `lib/relative-time.ts` (tempo
+  relativo 1s), i18n pt/en completo (paridade validada pelo tipo
+  `Messages`/tsc), fallback silencioso POR PAINEL (404/shape quebrado →
+  some; `[]` → vazio honesto), a11y T21 (status por TEXTO, tabela
+  semântica, `aria-expanded` no expand, `aria-live` só no contador).
+  Teste: `webapp/test/monitor.test.tsx` (+16, fetch mockado + fake
+  timers p/ os auto-refreshes).
+- **Suíte webapp: 163 → 179 testes (22 arquivos)** — `monitor.test.tsx`
+  +16; suíte Python 690 → **711** (`test_search_log_events.py`, +19 —
+  M1/M2/M3: ring buffer, `GET /api/searches`, `GET /api/events`).
+
+- Contagens atuais: suíte rápida **711** testes (710 passing + 1 skip; inclui os 20 do hermético `test_e2e.py`) + 6 `integration` + 5 e2e manuais; webapp **179** testes Vitest em 22 arquivos (`webapp/test/`)
 
 ## Hooks Configurados
 - **SessionEnd**: Roda testes core ao final de cada sessão
@@ -228,11 +315,12 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   auditoria hermetizado p/ tmp)
 - Testes da onda de Otimizações (O1–O20): `test_cache.py` (O14/O15: pragma WAL, `record_scrape`, GC, índice, concorrência em db tmp), `test_wipe.py` (O14: sidecars `.db-wal`/`.db-shm` no `wipe_targets`), `test_fetch_cities_malhas.py` (O13: 1 load/1 save, hermetic), `test_cli_watch.py` (O16: singleton reisolado), `test_e2e.py` (O2/O3/O4: evento SSE `start`, hubs-parcial, combo orçamento global + re-exports do split O20), `test_streaming.py` (O2) e no webapp `result-card-memo.test.tsx` (O11) + `sw-rules.test.ts` (O10) + `progressive-search.test.tsx` (O12/O2)
 - Testes da onda 2027-01b: `test_stealth_system.py` (seção "Caminho browser" do doctor + fix seletivo fpgen — +6 testes, hermetic em `tmp_path`) e `test_camoufox_fpgen_integration.py` (2 testes `integration` — browser real); no webapp `price-history.test.tsx` (dashboard D1–D5 — 18 testes, fetch mockado)
+- Testes da onda M1 (monitor): `test_search_log_events.py` (M1/M2/M3 — 19 testes: ring buffer do `_SEARCH_LOG`, sink via `ContextVar` no `_execute_search`, `GET /api/searches` (shape/clamp/lista nua) e `GET /api/events` (cauda `RotationAudit.tail`, tmp_path padrão T31); TestClient + `safe_search` mockado, hermetic) e no webapp `monitor.test.tsx` (+16, fetch mockado + fake timers)
 - E2E: `test_e2e.py` (pipeline via TestClient — hermético, **entra** no gate rápido) +
   `test_e2e_browser.py` (fluxo completo no browser, manual por padrão); o CI diário roda o
   fluxo offline com cache semeada (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
   + a checagem de fluxo do Next 16 (`tests/e2e_next16_flow_check.py`)
-- **Total: suíte rápida (690 testes, inclui os 19 do `test_e2e.py`) + 6 marcados `integration` (rede real / browser real — incl. os 2 do smoke Camoufox) + 5 testes no e2e de browser manual + 163 de componente da webapp (Vitest, 21 arquivos em `webapp/test/`)**
+- **Total: suíte rápida (711 testes — 710 passing + 1 skip; inclui os 20 do `test_e2e.py`) + 6 marcados `integration` (rede real / browser real — incl. os 2 do smoke Camoufox) + 5 testes no e2e de browser manual + 179 de componente da webapp (Vitest, 22 arquivos em `webapp/test/`)**
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`; `test_e2e.py` é hermético e **entra** no gate)
   - Componentes (webapp): `cd webapp && npm run test` (Vitest)

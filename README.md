@@ -92,7 +92,7 @@ findbus/
 ├── backend/                  # API FastAPI (rotas da API)
 │   ├── main.py               # fino (O20, split 2027-01): app + middlewares/security + includes; RE-EXPORTA pipeline+endpoints (as suítes importam de backend.main)
 │   ├── pipeline.py           # O20: safe_search/_execute_search/fan-out/_results_cache/get_enabled_scrapers — o pipeline de busca (+ O2 evento SSE 'start', O3 hubs-parcial, O4 orçamento global ida&volta)
-│   ├── endpoints.py          # O20: as rotas FastAPI (/api/search, /api/search/stream SSE, /api/sources, /api/prices/history+calendar, /api/watches, /api/cities/search, /api/health; roda em 127.0.0.1:8000)
+│   ├── endpoints.py          # O20: as rotas FastAPI (/api/search, /api/search/stream SSE, /api/sources, /api/searches (M1), /api/events (M1), /api/prices/history+calendar, /api/watches, /api/cities/search, /api/health; roda em 127.0.0.1:8000)
 │   ├── security.py           # DE-2 + T30: middleware opcional 100% stdlib (rate-limit por IP, auth X-API-Key, security headers; deploy público via env: CORS/limite de corpo/HSTS/proxy confiável)
 │   ├── run_server.bat        # atalho Windows (PYTHONPATH + python backend/main.py)
 │   ├── run_server.sh         # atalho Linux/Mac
@@ -491,6 +491,32 @@ pelo autocomplete do front), `GET /api/health` (sonda de liveness: sempre 200 +
   marca aditiva `price_conflict` (preco_min/max + por_fornecedor) no
   contrato.
 
+**Novos endpoints da onda M1 — monitor ao vivo (02/01/2027):**
+- `GET /api/searches?limit=N` (M2) — histórico **efêmero** das buscas
+  finalizadas (POST e SSE passam pelo mesmo registro): ring buffer **em
+  memória** da API (últimas 50; `limit` clampado a [1, 50]) — **some no
+  restart/reload** (postura local documentada, mesma filosofia do T7;
+  zero dado em disco; `findbus wipe` intacto). Cada entrada carrega a
+  origem/destino **crú do usuário** + data canônica + `n_total` (ida,
+  pós-dedupe) + `por_fonte` — status por fonte da fase de diretas no
+  vocabulário dos partials (`ok`/`zero`/`erro`/`timeout`/`pulada` +
+  `n_rotas` + `duracao_s`) — a resposta à dúvida "achei 1 resultado: os
+  outros provedores falharam ou de fato não tinha?". Aditivos:
+  `cache_hit` (HIT ⇒ `por_fonte=[]`, nenhuma operadora chamada),
+  `return_date`/`return_total` (combo ida&volta) e `erro` (validação ou
+  falha interna — as MESMAS mensagens do POST). 200 sempre; `[]` honesto
+  quando vazio. Fora de `OPEN_PATHS` (com `FINDBUS_API_KEY` ativa, exige
+  `X-API-Key` — é ferramenta local de monitoramento).
+- `GET /api/events?limit=N` (M3) — cauda do JSONL de auditoria do stealth
+  (`data/stealth_state/rotation_events.jsonl`): eventos de rotação
+  (`pair_selected`/`success`/`failure`/`direct_retry`/`identity_retired`/
+  `refresh`/`bff_drift`), mais novo primeiro, linhas **verbatim**
+  (campo opcional ausente segue ausente). Reusa o leitor existente
+  (`RotationAudit.tail`, o mesmo do `findbus doctor`/`/api/sources`) —
+  so-leitura, sem lock de escrita; arquivo ausente → `[]`. `limit`
+  clampado a [1, 200]. 200 sempre; postura local de leitura (nenhum tick
+  dispara busca de operadora nem consome slot do pacer).
+
 **`GET /api/sources` — saúde das 8 fontes:** por fonte devolve `name`,
 `enabled`/`priority` (da config), `last_success` (ISO-UTC da última linha do
 cache SQLite por fonte) e `success_rate` (janela recente da auditoria do
@@ -652,6 +678,40 @@ servidor do Next faz o proxy para o backend — sem CORS e sem variável
   (`tests/test_camoufox_fpgen_integration.py`, marcado `integration`)
   executa 1 busca FlixBus de verdade como evidência.
 
+**Recursos da onda M1 — monitor ao vivo (02/01/2027):**
+
+- **Página `/monitor`** (`webapp/pages/monitor.tsx`) — responde à dúvida
+  "achei 1 resultado: os outros provedores falharam, ou de fato não
+  tinha?". Chrome no padrão da 2ª página (Head pt-BR + `applySavedTheme`
+  pós-mount + card `rounded-2xl` com tokens de tema + link de voltar),
+  com link **"Monitor"** no header da home (pill discreta) e 3 painéis
+  code-split (`next/dynamic`, padrão T24), CADA UM com fallback
+  silencioso próprio (T20: 404/endpoint ausente/shape quebrado → o
+  painel se oculta; a página nunca quebra):
+  - **Provedores ao vivo** (`MonitorProviderBoard`) — `GET /api/sources`
+    com auto-refresh ~15s (AbortController por tick + cleanup em
+    unmount): tabela semântica com status por **texto** (colorblind-
+    safe), última coleta em tempo relativo, success rate, p50 e BFF
+    ratio ('—' quando o campo vem `null` — postura honesta).
+  - **Buscas recentes** (`MonitorRecentSearches`) — `GET /api/searches`
+    (M2, ring buffer em memória) com auto-refresh ~10s + botão de
+    refresh manual: ORIGEM → DESTINO + data + tempo relativo + total,
+    EXPANDÍVEL por fonte (`<button aria-expanded>`) com chips de status
+    ok/zero/erro/timeout/pulada + n_rotas + duração; `cache_hit` →
+    selo "atendida do cache local — nenhuma operadora chamada"; `erro`
+    → mensagem da linha; `[]` → linha vazia honesta (histórico em
+    memória, some no restart da API).
+  - **Eventos ao vivo** (`MonitorLiveEvents`) — `GET /api/events` (M3,
+    cauda do JSONL da auditoria do stealth) com auto-refresh ~30s:
+    tipo + fonte + tempo relativo + resumo curto (saída, caminho
+    bff/browser, duração, challenge, chaves faltantes/drift).
+- **Regressão zero**: rewrites novos de `/api/searches` e `/api/events`
+  no `next.config.js` (lição D1 — sem rewrite o fetch relativo 404a no
+  servidor Next e o painel se esconderia para sempre), tempo relativo
+  compartilhado em `webapp/lib/relative-time.ts`, i18n pt/en completo e
+  a11y T21 (status por texto, tabela semântica, `aria-live` só no
+  contador). Zero dependência nova.
+
 Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pages/privacidade.tsx)
 (a versão completa está em [`docs/privacy.md`](docs/privacy.md)).
 
@@ -659,7 +719,7 @@ Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pag
 
 ## Testes
 
-O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 6 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **163 testes de componente da webapp (Vitest, em 21 arquivos)**. A suíte rápida cresce com o repositório (**690** testes em 01/01/2027, depois da onda 2027-01b — dashboard de preço + fix do Camoufox em caminho não-ASCII; antes era 683 na onda de otimizações O1–O20, 638 na onda T1–T31, e 386 antes disso); as contagens exatas ficam no CI/`docs/ci.md`.
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 6 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **179 testes de componente da webapp (Vitest, em 22 arquivos)**. A suíte rápida cresce com o repositório (**711** testes em 02/01/2027, depois da onda M1 — monitor ao vivo; antes era 690 na onda 2027-01b, 683 na onda de otimizações O1–O20, 638 na onda T1–T31, e 386 antes disso); as contagens exatas ficam no CI/`docs/ci.md`.
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 
@@ -751,6 +811,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 | **Onda O1–O20 (otimizações)** | ✅ Concluído | Otimizações 2027-01: teto comum de timeout BFF (O1) + poll napi 30s (O5) + caches de processo (O6/O8) + reuso de sessão DataDome (O7); evento SSE `start` (O2) + hubs parciais no timeout (O3) + orçamento global ida&volta (O4); webapp: Poppins enxuta −54% de woff2 (O9), SW quota-isolado (O10), `memo(ResultCard)` (O11), retry transitório SSE (O12); dados: malhas 1 load/save (O13), SQLite WAL + 1 commit/scrape + GC 365d (O14/O15), singleton de `CityRepository` nas CLIs (O16); débito técnico: booking URL de fonte única (O17), fábrica de sentinela T1 (O18), `_bff_first_search` em `base.py` (O19); split do `backend/main.py` em `pipeline.py`+`endpoints.py` (O20). Suíte rápida 638 → **683**; webapp 134 → **141** |
 | **Onda 2027-01b (dashboard + Camoufox-dev)** | ✅ Concluído | **Dashboard de preço local** (D1–D5, `PriceHistory`): min-preço/dia em SVG puro com hover/tooltip + "menor na janela"/"viagem mais barata registrada"/tendência 7d — consome `GET /api/prices/history` (T7, dado LOCAL), fallback silencioso, a11y, i18n pt/en; rewrite do endpoint no `next.config.js`. **Camoufox em caminho não-ASCII** (C1): fix de descompressão seletiva do `values.dat` (`camoufox_fpgen.py`, hash validado pelo pin, `.zst` intactos, zero dep nova) + seção "Caminho browser" no `findbus doctor` + evidência de browser real (`test_camoufox_fpgen_integration.py`, `integration`; screenshots em `data/debug_camoufox_smoke/`). Suíte rápida 683 → **690**; webapp 141 → **162**; `integration` 4 → **6** |
 | **L1 — logo da casa (2027-01)** | ✅ Concluído | Branding: logo do usuário em 3 variantes (preto/dourado/branco, fundo transparente) em `webapp/public/logo/` — header troca preto/branco por tema (CSS-puro `[data-theme]`, padrão W-2); a dourada (accent `--gold`) gera favicon 64, apple-touch 180 e ícones PWA 192/512 (`public/icons/`, resampler stdlib, zero dep nova) + banner do README. Anteriores: favicon SVG genérico + ícones de `generate_icons.py` (script fica só de referência). Webapp 162 → **163** |
+| **Onda M1 — monitor ao vivo (2027-01)** | ✅ Concluído | Dashboard ao vivo "achei 1 resultado, os outros provedores falharam?": **M1/M2** `GET /api/searches` (ring buffer em memória das buscas finalizadas, POST+SSE pelo mesmo registro; status por fonte ok/zero/erro/timeout/pulada + `cache_hit`/`return_total`/`erro`; efêmero por design, zero disco, 200 sempre); **M3** `GET /api/events` (cauda do JSONL da auditoria via `RotationAudit.tail`, verbatim, `[]` honesto se ausente); **M4** página `/monitor` com 3 painéis (Provedores ao vivo ~15s / Buscas recentes ~10s + manual / Eventos ao vivo ~30s), fallback silencioso por painel, rewrites novos (`/api/searches` + `/api/events`), link "Monitor" no header, `lib/relative-time.ts`, i18n pt/en, a11y T21. Ambos os endpoints fora de `OPEN_PATHS` (X-API-Key quando ativa). Suíte rápida 690 → **711**; webapp 163 → **179** |
 | Cache | ✅ Funcional | SQLite (WAL + busy_timeout, GC de `price_history` 365d), TTL 6h, cache-first (expiração estocada em UTC-epoch) + tabelas aditivas `price_history`/`watches` |
 | API REST / Frontend | ✅ Funcionais | FastAPI (`backend/`, extra `backend`) + Next.js 16 (`webapp/`), CORS restrito a localhost (T30: abrível por env em deploy público) |
 
