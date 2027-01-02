@@ -86,7 +86,9 @@ Usuário digita: Ribeirão Preto → Curitiba, 25/12/2026
 ```
 findbus/
 ├── backend/                  # API FastAPI (rotas da API)
-│   ├── main.py               # Endpoints /api/search, /api/search/stream (SSE), /api/sources, /api/prices/history, /api/prices/calendar, /api/watches, /api/cities/search, /api/health (roda em 127.0.0.1:8000)
+│   ├── main.py               # fino (O20, split 2027-01): app + middlewares/security + includes; RE-EXPORTA pipeline+endpoints (as suítes importam de backend.main)
+│   ├── pipeline.py           # O20: safe_search/_execute_search/fan-out/_results_cache/get_enabled_scrapers — o pipeline de busca (+ O2 evento SSE 'start', O3 hubs-parcial, O4 orçamento global ida&volta)
+│   ├── endpoints.py          # O20: as rotas FastAPI (/api/search, /api/search/stream SSE, /api/sources, /api/prices/history+calendar, /api/watches, /api/cities/search, /api/health; roda em 127.0.0.1:8000)
 │   ├── security.py           # DE-2 + T30: middleware opcional 100% stdlib (rate-limit por IP, auth X-API-Key, security headers; deploy público via env: CORS/limite de corpo/HSTS/proxy confiável)
 │   ├── run_server.bat        # atalho Windows (PYTHONPATH + python backend/main.py)
 │   ├── run_server.sh         # atalho Linux/Mac
@@ -121,10 +123,12 @@ findbus/
 │   │   │   └── captcha.py         # resolução opcional (2captcha via env)
 │   │   └── utils/
 │   │       ├── stealth.py            # pacer (ritmo/ciclo) + BFF + comportamento humano
-│   │       ├── fingerprint.py        # shape_fingerprint (núcleo T1 — exportado pelos módulos BFF)
+│   │       ├── fingerprint.py        # shape_fingerprint (núcleo T1) + fábricas O18 (make_shape_fingerprint/make_bff_missing_keys) — exportado pelos módulos BFF
+│   │       ├── bff_limits.py         # O1: teto COMUM de timeout HTTP das BFFs (lido do settings.scraping.timeout_seconds, clamp [10,45])
+│   │       ├── napi_shared.py        # O5/O8: poll napi c/ teto wall-clock 30s + bootstrap guest c/ TTL + NAPI_CITY_ID_CACHE compartilhado (Buson+BusBud)
 │   │       └── slugify.py
 │   └── cache/
-│       └── sqlite_cache.py   # cache SQLite com TTL (expiração em UTC-epoch) + tabelas aditivas price_history (T7) e watches (T11), ambas cobertas pelo findbus wipe
+│       └── sqlite_cache.py   # cache SQLite c/ TTL (expiração UTC-epoch) + WAL + busy_timeout (O14, 1 commit/scrape via record_scrape) + GC 365d/índice (O15) + tabelas price_history (T7) e watches (T11), cobertas pelo findbus wipe
 ├── .github/
 │   └── workflows/            # CI: fast, fast-windows e webapp (PR) + integration e e2e offline (diário)
 ├── webapp/                   # Frontend Next.js (PWA offline, i18n pt/en, CSP em produção; env em webapp/.env.example)
@@ -136,12 +140,12 @@ findbus/
 │   └── hubs_coordenadas.json # hubs de escala e coordenadas
 ├── data/
 │   ├── cidades_brazil.json   # base de cidades com slugs (5.555)
-│   ├── scraper_cache.db      # cache SQLite de resultados (gerado; semeado no e2e offline)
+│   ├── scraper_cache.db      # cache SQLite de resultados (gerado; WAL + sidecars .db-wal/.db-shm — O14; semeado no e2e offline)
 │   ├── stealth_state/        # estado do stealth (gerado, não versionado)
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
 ├── scripts/                  # one-shots versionados (dedup_cities.py, probes _probe_*.py, qa_manual_simulation.py, run_browser_test.py)
-└── tests/                    # suíte rápida (638, inclui o test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 134 testes próprios em 18 arquivos em `webapp/test/` (Vitest)
+└── tests/                    # suíte rápida (683, inclui os 19 do test_e2e.py hermético) + 4 `integration` (rede) + 5 e2e manuais de browser; a webapp tem 141 testes próprios em 19 arquivos em `webapp/test/` (Vitest)
 ```
 
 **Relógio e fusos (UT-1/UT-2, `src/utc.py`):** as expirações de cache,
@@ -212,7 +216,7 @@ tail data/stealth_state/rotation_events.jsonl
 
 # 4. Apagar o estado local (LGPD: canal de eliminação) — pede confirmação
 #    (ou --yes): remove data/stealth_state/, data/browser_profile/,
-#    data/*.db (caches), data/*.html + data/*.log (artefatos de debug)
+#    data/*.db (+ sidecars .db-wal/.db-shm do WAL), data/*.html + data/*.log (artefatos de debug)
 #    e data/malhas_cache.json (cache de malhas IBGE dos scripts de coleta)
 findbus wipe
 ```
@@ -398,7 +402,7 @@ findbus cities          # diff do catálogo local vs municípios IBGE (T27): --c
 findbus watch           # alertas de preço locais (T11, fechamento): add ORIGEM DESTINO DATA --below R$X /
                         #   list [--json] / check [ID...] [--refresh] [--json] (exit 1 = disparou) / remove ID;
                         #   check --refresh re-rode a busca cache-first (mesmo pipeline do prime; extra backend)
-findbus wipe            # apaga o estado local (data/stealth_state/, data/browser_profile/, data/*.db, data/*.html, data/*.log, data/malhas_cache.json); --yes pular a confirmação
+findbus wipe            # apaga o estado local (data/stealth_state/, data/browser_profile/, data/*.db + sidecars .db-wal/.db-shm, data/*.html, data/*.log, data/malhas_cache.json); --yes pular a confirmação
 
 # equivalentes via módulo (sem instalar o projeto):
 python -m src.scrapers.stealth.doctor [--json]
