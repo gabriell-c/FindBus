@@ -84,6 +84,17 @@ class ExitPool:
                          last_refresh=raw.get("last_refresh", 0.0))
 
     def _save(self) -> None:
+        """Persiste o estado — BEST-EFFORT por design.
+
+        O estado continua válido em memória; a falha de persistir (ex.:
+        Windows + OneDrive com `pool.json`/`pool.tmp` travado por sync/AV —
+        WinError 32 / Errno 13) NÃO pode contaminar a busca: antes o
+        OSError escapava p/ o safe_search e fazia a fonte "errar" por causa
+        de disco, não de rede (2027-01, reportado no dev: busca 500 em
+        quiet hours com o pool todo em cooldown). A próxima gravação
+        reescreve o arquivo inteiro (payload derivado do estado em
+        memória), então perder um save é tolerável.
+        """
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(
             {"exits": {k: self._dump_exit(v) for k, v in self.state.exits.items()},
@@ -92,8 +103,16 @@ class ExitPool:
             ensure_ascii=False, indent=2,
         )
         tmp = self.state_file.with_suffix(".tmp")
-        tmp.write_text(payload, encoding="utf-8")
-        os.replace(tmp, self.state_file)
+        try:
+            tmp.write_text(payload, encoding="utf-8")
+            os.replace(tmp, self.state_file)
+        except OSError as exc:
+            # OneDrive/sync/AV segurou o arquivo (WinError 32 / Errno 13):
+            # loga e segue — a busca não pode morrer por causa de disco.
+            # Tenta limpar o .tmp órfão; falha no cleanup é irrelevante.
+            log.warning("ExitPool: falha ao persistir %s: %s — estado segue em memória",
+                        self.state_file.name, exc)
+            tmp.unlink(missing_ok=True)
 
     @staticmethod
     def _dump_exit(rec: ExitRecord) -> dict:

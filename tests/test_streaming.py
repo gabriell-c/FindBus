@@ -291,3 +291,39 @@ def test_stream_with_return_leg_matches_post(client, mocked_search, monkeypatch)
                        json={"origin": ORIGIN, "destination": DESTINATION, "date": DATE,
                              "return_date": "2026-09-27"})
     assert post.json() == done
+
+
+def test_stream_heartbeats_when_idle(client, mocked_search, monkeypatch):
+    """Heartbeat (2027-01): conexão OCIOSA (nenhum partial por N segundos —
+    pool de saídas fraco + browser fallback lento) recebe comentários SSE
+    ': ping' a cada SSE_PING_INTERVAL_S — mantém o proxy do dev vivo
+    (sem ele, o `next dev` corta stream ocioso em ~30s e o POST fallback
+    morre no teto de 30s dele: o 500 que aparecia no dev). Comentários são
+    ignorados por todo parser de SSE (o EventSource do front não vê nada);
+    o contrato start/partial/done segue idêntico — pings NUNCA entram nos
+    quadros event/data.
+    """
+    import asyncio
+
+    import backend.endpoints as ep
+
+    monkeypatch.setattr(ep, "SSE_PING_INTERVAL_S", 0.05)
+
+    async def slow_safe_search(scraper, origin_city, dest_city, travel_date,
+                               timeout=45.0, retries=2):
+        await asyncio.sleep(0.3)  # muito mais que o intervalo de ping
+        return []
+
+    monkeypatch.setattr(main, "safe_search", slow_safe_search)
+    text = client.get("/api/search/stream", params=STREAM_PARAMS).text
+
+    # (a) o heartbeat aconteceu: comentários ': ping' presentes no bruto
+    assert ": ping" in text, "stream ocioso deveria emitir ping p/ o proxy"
+    # (b) o contrato é inalterado: removendo os comentários, os quadros
+    #     event/data seguem exatos (start → done, sem 'ping' como event)
+    raw = "\n".join(line for line in text.split("\n") if not line.startswith(":"))
+    events = parse_sse(raw)
+    names = [n for n, _ in events]
+    assert names[0] == "start"
+    assert names[-1] == "done"
+    assert "ping" not in names

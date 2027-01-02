@@ -49,6 +49,17 @@ from backend.pipeline import (
 # Facade do item 20: ver docstring do backend/pipeline.py.
 import backend.main as main
 
+#: Intervalo do HEARTBEAT do stream SSE (2027-01): a cada N segundos de
+#: conexão OCIOSA, o gerador emite um comentário SSE (": ping\\n\\n" — linhas
+#: iniciadas com ":" são ignoradas por todo parser de SSE; o EventSource do
+#: front não vê nada, e o contrato start/partial/done/error é inalterado).
+#: Motivo: o proxy do dev (`next dev`) corta stream/POST ocioso em ~30s
+#: (ERR_INCOMPLETE_CHUNKED_ENCODING no stream; 500 no POST fallback) — com
+#: pool de saídas fraco, uma busca inteira passa de 30s SEM nenhum partial,
+#: e sem o ping o stream morre antes da `done`. 15s fica com folga no
+#: teto do proxy. Monkeypatchável nos testes.
+SSE_PING_INTERVAL_S: float = 15.0
+
 # Logger com o nome do módulo antigo (main): logs e caplog intactos.
 logger = logging.getLogger("backend.main")
 
@@ -162,7 +173,20 @@ async def search_stream(
         runner = asyncio.create_task(run_core())
         try:
             while True:
-                item = await frames.get()
+                # Heartbeat (2027-01): com o pool de saídas fraco uma busca
+                # leva min(e) e a conexão pode ficar SEM frames por 30s+ —
+                # o proxy do dev (next dev) corta stream ocioso em ~30s
+                # (ERR_INCOMPLETE_CHUNKED_ENCODING) e o POST fallback morre
+                # no teto de 30s dele (500). Emite um COMENTÁRIO SSE
+                # (linhas ": ..." são ignoradas por todo parser de SSE —
+                # EventSource do front não vê nada; o contrato
+                # start/partial/done/error é inalterado) a cada
+                # SSE_PING_INTERVAL_S de conexão ociosa.
+                try:
+                    item = await asyncio.wait_for(frames.get(), timeout=SSE_PING_INTERVAL_S)
+                except TimeoutError:  # UP041: alias do asyncio.TimeoutError (py3.11+)
+                    yield ": ping\n\n"
+                    continue
                 if item is None:
                     break
                 event, payload = item
