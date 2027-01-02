@@ -397,6 +397,11 @@ def test_pacer_second_search_terminates(monkeypatch):
     # horas mudas desligadas: o teste não depende do relógio real
     monkeypatch.setattr(settings.scraping, "quiet_hours_start", 5)
     monkeypatch.setattr(settings.scraping, "quiet_hours_end", 5)
+    # Hermeticidade (CI diário roda c/ FINDBUS_PACING_DISABLED=1, que liga a
+    # flag no load_from_yaml): este teste PRECISA do pacer ligado (asserção
+    # de sleep) — desliga a flag de forma local e reversível.
+    monkeypatch.delenv("FINDBUS_PACING_DISABLED", raising=False)
+    monkeypatch.setattr(settings.scraping, "pacing_disabled", False)
 
     pacer = su.SearchPacer()
     fake = {"now": 1_000_000.0, "sleeps": 0, "time_calls": 0}
