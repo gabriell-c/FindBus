@@ -14,7 +14,11 @@ from urllib.parse import quote_plus
 
 from src.core.models import City, TripSegment
 from src.scrapers.base import BaseScraper
-from src.scrapers.utils.fingerprint import shape_fingerprint as _fp_core
+from src.scrapers.utils.fingerprint import (
+    first_dict_sample,
+    make_bff_missing_keys,
+    make_shape_fingerprint,
+)
 from src.scrapers.utils.stealth import (
     fetch_clickbus_bff,
     human_delay_ms,
@@ -444,21 +448,13 @@ class ClickBusScraper(BaseScraper):
 
 
 # ── Sentinel de drift BFF (T1) ────────────────────────────────────────────
+# Item 18 (fábrica): o boilerplate de hash + missing_keys é compartilhado em
+# ``src/scrapers/utils/fingerprint.py``; aqui fica só o que é específico da
+# fonte (o extrator de amostra) — o hash emitido p/ o MESMO payload NÃO muda.
 
 def _first_trip_sample(data: dict) -> dict | None:
     """1 amostra de trip da BFF v6 (``trips[0]`` com os ``parts[]``)."""
-    for trip in (data or {}).get("trips") or []:
-        if isinstance(trip, dict):
-            return trip
-    return None
-
-
-def shape_fingerprint(payload: dict) -> str:
-    """Hash estável do shape da BFF v6 do ClickBus (sentinela T1).
-
-    Mesmo payload -> mesmo hash; chave de topo nova/ausente -> hash muda.
-    """
-    return _fp_core(payload, _first_trip_sample(payload))
+    return first_dict_sample(data, "trips")
 
 
 # T1: chaves de topo que a BFF v6 deve trazer. A BFF respondeu mas o parser
@@ -466,9 +462,5 @@ def shape_fingerprint(payload: dict) -> str:
 # (o shape_hash captura a mudança interna das viagens).
 _EXPECTED_TOP_KEYS: tuple[str, ...] = ("trips",)
 
-
-def bff_missing_keys(payload: dict) -> list[str]:
-    """T1: chaves de topo esperadas ausentes no payload da BFF v6."""
-    if not isinstance(payload, dict):
-        return list(_EXPECTED_TOP_KEYS)
-    return [k for k in _EXPECTED_TOP_KEYS if k not in payload]
+shape_fingerprint = make_shape_fingerprint(_first_trip_sample)
+bff_missing_keys = make_bff_missing_keys(_EXPECTED_TOP_KEYS)

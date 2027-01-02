@@ -20,7 +20,6 @@ from src.scrapers.utils.stealth import human_delay_ms, simulate_human_activity
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 from src.scrapers.stealth.block_detector import detect_challenge
 from src.scrapers.stealth.captcha import try_solve_challenge
-from src.scrapers.stealth.audit import record_bff_drift
 from src.scrapers.stealth.identity import stealth_init_script
 from src.config import settings
 
@@ -114,7 +113,11 @@ class FlixBusScraper(BaseScraper):
     source_name: str = "flixbus"
 
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
-        """Executado em thread separada — BFF direta + par (saída, identidade)."""
+        """Executado em thread separada — BFF direta + par (saída, identidade).
+        A orquestração BFF-em-1o/fallback-browser é a central do
+        ``_bff_first_search`` (item 19): BFF ok -> sem browser; vazio/falha ->
+        sentinela de drift (T1) ANTES do browser; eventos de auditoria (T2)
+        idênticos."""
         url = build_flixbus_url(origin, destination, travel_date)
         log.info(f"FlixBus: buscando {origin.name} -> {destination.name} em {travel_date}")
 
@@ -122,42 +125,26 @@ class FlixBusScraper(BaseScraper):
             log.warning(f"FlixBus: cidade sem slug_flixbus — {origin.name} ou {destination.name}")
             return []
 
+        def _attach_booking_url(trips: list[TripSegment]) -> list[TripSegment]:
+            # A BFF não carrega a URL — sela o booking_url dos trechos
+            # (o caminho browser faz o mesmo).
+            for trip in trips:
+                trip.booking_url = url
+            return trips
+
         session = orchestrator.begin_search(self.source_name)
-        try:
-            # 1) Tentativa barata: BFF direta (API que o front do FlixBus BR chama)
+        return self._bff_first_search(
+            session, fetch_flixbus_bff, parse_flixbus_bff, self._scrape_camoufox,
+            origin, destination, travel_date,
+            shape_fp=shape_fingerprint,
+            missing_keys_fn=bff_missing_keys,
             # T10: repasse do número de passageiros (products={"adult": N};
             # default 1 = comportamento antigo exato).
-            bff_data = fetch_flixbus_bff(origin, destination, travel_date,
-                                         passengers=self.passengers,
-                                         proxies=session.proxies)
-            if bff_data:
-                bff_trips = parse_flixbus_bff(bff_data, origin, destination, travel_date)
-                if bff_trips:
-                    for segment in bff_trips:
-                        segment.booking_url = url
-                    log.info(f"FlixBus: {len(bff_trips)} trechos via BFF direta (sem browser)")
-                    session.report(path="bff")
-                    return bff_trips
-                # T1 (sentinela de drift): a BFF respondeu mas o parser
-                # zerou — grava o shape antes do fallback p/ browser.
-                log.warning("FlixBus: BFF trouxe dados mas nenhum segmento válido — bff_drift (T1), usando browser")
-                record_bff_drift(
-                    source=self.source_name,
-                    exit_key=session.exit_key,
-                    shape_hash=shape_fingerprint(bff_data),
-                    missing_keys=bff_missing_keys(bff_data),
-                )
-            else:
-                log.info("FlixBus: BFF indisponível — usando browser")
-
-            # 2) Camoufox: passada principal + retry por IP direto (fluxo centralizado)
-            return self._scrape_with_direct_retry(
-                session, self._scrape_camoufox, origin, destination, travel_date, url
-            )
-        except Exception as e:
-            log.error(f"FlixBus: erro Camoufox: {e}")
-            session.report(timeout=True, zero_results=True)
-            return []
+            bff_kwargs={"passengers": self.passengers},
+            browser_args=(url,),
+            on_bff_trips=_attach_booking_url,
+            label="FlixBus",
+        )
 
     def _scrape_camoufox(self, session: SearchSession, origin: City, destination: City,
                         travel_date: date, url: str) -> tuple:

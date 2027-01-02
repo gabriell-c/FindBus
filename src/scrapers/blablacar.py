@@ -23,7 +23,6 @@ from src.scrapers.stealth.block_detector import detect_challenge
 from src.scrapers.stealth.captcha import try_solve_challenge
 from src.scrapers.stealth.identity import stealth_init_script
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
-from src.scrapers.stealth.audit import record_bff_drift
 from src.config import settings
 
 log = logging.getLogger(__name__)
@@ -216,44 +215,23 @@ class BlaBlaCarScraper(BaseScraper):
 
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Executado em thread separada — BFF direta 1ª, Camoufox sync + par
-        (saída, identidade) via orquestrador como fallback."""
+        (saída, identidade) via orquestrador como fallback. A orquestração
+        BFF-em-1o/fallback-browser é a central do ``_bff_first_search``
+        (item 19): BFF ok -> sem browser; vazio/falha -> sentinela de drift
+        (T1) ANTES do browser; eventos de auditoria (T2) idênticos."""
         url = self._build_search_url(origin, destination, travel_date)
         log.info(f"BlaBlaCar: acessando {url}")
 
         session = orchestrator.begin_search(self.source_name)
-        try:
-            # 1) Tentativa barata: BFF direta (SSR com cache embutida do
-            #    /trip/search/v9, mesma saída do par)
-            bff_data = fetch_blablacar_bff(origin, destination, travel_date,
-                                           proxies=session.proxies)
-            if bff_data:
-                bff_trips = parse_blablacar_bff(
-                    bff_data, origin, destination, travel_date, booking_url=url
-                )
-                if bff_trips:
-                    log.info(f"BlaBlaCar: {len(bff_trips)} trechos via BFF direta")
-                    session.report(path="bff")
-                    return bff_trips
-                # T1 (sentinela de drift): a BFF SSR respondeu mas o parser
-                # zerou — grava o shape antes do fallback p/ browser.
-                log.warning("BlaBlaCar: BFF trouxe dados mas nenhum segmento válido — bff_drift (T1)")
-                record_bff_drift(
-                    source=self.source_name,
-                    exit_key=session.exit_key,
-                    shape_hash=shape_fingerprint(bff_data),
-                    missing_keys=bff_missing_keys(bff_data),
-                )
-            else:
-                log.info("BlaBlaCar: BFF indisponível, usando browser")
-
-            # 2) Passada principal + retry por IP direto (fluxo centralizado)
-            return self._scrape_with_direct_retry(
-                session, self._scrape_camoufox, origin, destination, travel_date, url
-            )
-        except Exception as e:
-            log.error(f"BlaBlaCar: erro Camoufox: {e}")
-            session.report(timeout=True, zero_results=True)
-            return []
+        return self._bff_first_search(
+            session, fetch_blablacar_bff, parse_blablacar_bff, self._scrape_camoufox,
+            origin, destination, travel_date,
+            shape_fp=shape_fingerprint,
+            missing_keys_fn=bff_missing_keys,
+            parse_kwargs={"booking_url": url},
+            browser_args=(url,),
+            label="BlaBlaCar",
+        )
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""

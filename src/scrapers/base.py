@@ -1,11 +1,12 @@
 import abc
 import logging
 from datetime import date, datetime
-from typing import Callable
+from typing import Any, Callable, Mapping
 
 from src.core.models import City, TripSegment
 
 import src.cache.sqlite_cache as cache_module
+from src.scrapers.stealth.audit import record_bff_drift
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
 
 log = logging.getLogger(__name__)
@@ -92,12 +93,13 @@ class BaseScraper(abc.ABC):
         # Lista vazia = scrape falhou ou não há oferta. Não cachear, senão
         # um 404/timeout envenena a busca por horas.
         if trips:
-            cache_module.cache.set(self.source_name, *key, trips)
-            # T7: 1 linha append-only no histórico de preço local (mesmo DB
-            # do cache; o wipe cobre *.db). Só no scrape bem-sucedido — o
-            # cache HIT devolve dado já registrado, sem ponto novo. Falha de
-            # gravação degrada para warning lá dentro (nunca quebra a busca).
-            cache_module.cache.record_price_history(self.source_name, *key, trips)
+            # 14: 1 SCRAPE = 1 COMMIT — a linha de cache e a linha do
+            # histórico de preço (T7) saem na mesma transação (antes era
+            # set() + record_price_history() = 2 commits por scrape, cada
+            # um com fsync próprio — no OneDrive os fsyncs serializavam as
+            # 32 threads de busca). Falha de gravação degrada p/ warning
+            # lá dentro (nunca quebra a busca).
+            cache_module.cache.record_scrape(self.source_name, *key, trips)
         return trips
 
     def _scrape_with_direct_retry(
@@ -139,3 +141,83 @@ class BaseScraper(abc.ABC):
 
         session.report(**signals)
         return trips
+
+    def _bff_first_search(
+        self,
+        session: SearchSession,
+        fetch_bff: Callable[..., dict | None],
+        parse_bff: Callable[..., list[TripSegment]],
+        scrape_fn: Callable[..., tuple],
+        origin: City,
+        destination: City,
+        travel_date: date | datetime,
+        *,
+        shape_fp: Callable[[dict], str],
+        missing_keys_fn: Callable[[dict], list[str]],
+        bff_kwargs: Mapping[str, Any] | None = None,
+        parse_kwargs: Mapping[str, Any] | None = None,
+        browser_args: tuple = (),
+        on_bff_trips: Callable[[list[TripSegment]], list[TripSegment]] | None = None,
+        label: str | None = None,
+        fallback_label: str = "browser",
+    ) -> list[TripSegment]:
+        """Item 19: BFF-em-1o + fallback browser — a orquestração que os 6
+        ``_search_sync`` com BFF (blablacar/flixbus/buson/deonibus/
+        queropassagem/busbud) duplicavam (~180 linhas), com o MESMO contrato:
+
+        - BFF com trechos → ``session.report(path="bff")`` e devolve os
+          trechos SEM abrir browser (T2: ``path="bff"`` + ``duration_s``
+          automática da sessão — os eventos de auditoria saem iguais aos de
+          cada fonte antes da extração);
+        - BFF respondeu mas o parser zerou → ``record_bff_drift`` com a
+          sentinela da PRÓPRIA fonte (``shape_fp``/``missing_keys_fn`` = o
+          ``shape_fingerprint``/``bff_missing_keys`` do módulo BFF dela, T1)
+          ANTES do fallback;
+        - BFF indisponível (None) → fallback direto;
+        - fallback = ``_scrape_with_direct_retry`` (passada principal +
+          retry por IP direto; ``path="browser"``, T2), com ``browser_args``
+          (ex.: a URL de navegação) e, para a queropassagem, a ``scrape_fn``
+          do POST HTML legado;
+        - qualquer exceção (BFF, parse, browser) →
+          ``report(timeout=True, zero_results=True)`` e ``[]`` — a busca
+          nunca vaza exceção pro chamador.
+
+        ``label`` mantém o prefixo de log da fonte ("FlixBus:", "Buson:",
+        ...); ``fallback_label`` o nome do fallback no log ("browser" ou
+        "POST legado"). ``on_bff_trips`` é um pós-processo opcional nos
+        trechos da BFF (ex.: selar o ``booking_url`` do FlixBus).
+        """
+        name = label or self.source_name
+        kwargs: dict[str, Any] = dict(bff_kwargs or {})
+        kwargs.setdefault("proxies", session.proxies)
+        try:
+            # 1) Tentativa barata: BFF direta pela saída do par.
+            bff_data = fetch_bff(origin, destination, travel_date, **kwargs)
+            if bff_data:
+                bff_trips = parse_bff(bff_data, origin, destination, travel_date, **(parse_kwargs or {}))
+                if bff_trips:
+                    if on_bff_trips is not None:
+                        bff_trips = on_bff_trips(bff_trips)
+                    log.info(f"{name}: {len(bff_trips)} trechos via BFF direta (sem browser)")
+                    session.report(path="bff")
+                    return bff_trips
+                # T1 (sentinela de drift): a BFF respondeu mas o parser
+                # zerou — grava o shape ANTES do fallback.
+                log.warning(f"{name}: BFF trouxe dados mas nenhum trecho válido — bff_drift (T1), usando {fallback_label}")
+                record_bff_drift(
+                    source=self.source_name,
+                    exit_key=session.exit_key,
+                    shape_hash=shape_fp(bff_data),
+                    missing_keys=missing_keys_fn(bff_data),
+                )
+            else:
+                log.info(f"{name}: BFF indisponível — usando {fallback_label}")
+
+            # 2) Passada principal + retry por IP direto (fluxo centralizado).
+            return self._scrape_with_direct_retry(
+                session, scrape_fn, origin, destination, travel_date, *browser_args
+            )
+        except Exception as e:
+            log.error(f"{name}: erro na busca: {e}")
+            session.report(timeout=True, zero_results=True)
+            return []

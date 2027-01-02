@@ -19,8 +19,12 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.core.models import City, TripSegment
+# Item 17: FONTE UNICA — o builder do clickbus é o do próprio scraper
+# (``?departureDate=`` + slug_clickbus, a URL que ele navega); as cópias
+# divergentes que viviam em src/utils/booking_urls.py foram removidas.
+from src.scrapers.clickbus import build_clickbus_url
 from src.scrapers.deonibus import build_deonibus_url, parse_deonibus_html
-from src.utils.booking_urls import build_buser_url, build_clickbus_url
+from src.utils.booking_urls import build_buser_url
 
 o = City(name="A", state="MS", latitude=0, longitude=0,
          slug_clickbus="a-ms", slug_buser="a-ms")
@@ -28,9 +32,9 @@ d = City(name="B", state="SP", latitude=0, longitude=0,
          slug_clickbus="b-sp", slug_buser="b-sp")
 
 # 1) builders: slugs SEMPRE com UF (é o UF que salva — sem UF a ClickBus
-#    redireciona pra home; ?data= funciona, verificado ao vivo 2026-12-02)
+#    redireciona pra home; ?departureDate= é o parâmetro real do scraper)
 assert build_clickbus_url(o, d, date(2026, 12, 29)) == \
-    "https://www.clickbus.com.br/onibus/a-ms/b-sp?data=2026-12-29"
+    "https://www.clickbus.com.br/onibus/a-ms/b-sp?departureDate=2026-12-29"
 assert build_buser_url(o, d, date(2026, 12, 29)) == \
     "https://www.buser.com.br/onibus/a-ms/b-sp?data=2026-12-29"
 

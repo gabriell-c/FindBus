@@ -23,7 +23,6 @@ from src.scrapers.stealth.block_detector import detect_challenge
 from src.scrapers.stealth.captcha import try_solve_challenge
 from src.scrapers.stealth.identity import stealth_init_script
 from src.scrapers.stealth.orchestrator import orchestrator, SearchSession
-from src.scrapers.stealth.audit import record_bff_drift
 from src.config import settings
 
 log = logging.getLogger(__name__)
@@ -208,48 +207,27 @@ class DeOnibusScraper(BaseScraper):
             fox.__exit__(None, None, None)
 
     def _search_sync(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
-        """Executado em thread separada — Camoufox sync + par (saída, identidade)
-        via orquestrador."""
+        """Executado em thread separada — BFF direta 1ª, Camoufox sync + par
+        (saída, identidade) via orquestrador. A orquestração BFF-em-1o/
+        fallback-browser é a central do ``_bff_first_search`` (item 19):
+        BFF ok -> sem browser; vazio/falha -> sentinela de drift (T1) ANTES
+        do browser; eventos de auditoria (T2) idênticos."""
         url = self._build_search_url(origin, destination, travel_date)
         log.info(f"DeOnibus: acessando {url}")
 
         session = orchestrator.begin_search(self.source_name)
-        try:
-            # 1) Tentativa barata: BFF direta (curl_cffi, mesma saída do par)
+        return self._bff_first_search(
+            session, fetch_deonibus_bff, parse_deonibus_bff, self._scrape_camoufox,
+            origin, destination, travel_date,
+            shape_fp=shape_fingerprint,
+            missing_keys_fn=bff_missing_keys,
             # T10: repasse do número de passageiros ("Adultos" do form;
             # default 1 = comportamento antigo exato).
-            bff_data = fetch_deonibus_bff(
-                origin, destination, travel_date,
-                proxies=session.proxies, passengers=self.passengers
-            )
-            if bff_data:
-                bff_trips = parse_deonibus_bff(
-                    bff_data, origin, destination, travel_date, booking_url=url
-                )
-                if bff_trips:
-                    log.info(f"DeOnibus: {len(bff_trips)} trechos via BFF direta")
-                    session.report(path="bff")
-                    return bff_trips
-                # T1 (sentinela de drift): a BFF respondeu mas o parser
-                # zerou — grava o shape antes do fallback p/ browser.
-                log.warning("DeOnibus: BFF trouxe dados mas nenhum segmento válido — bff_drift (T1)")
-                record_bff_drift(
-                    source=self.source_name,
-                    exit_key=session.exit_key,
-                    shape_hash=shape_fingerprint(bff_data),
-                    missing_keys=bff_missing_keys(bff_data),
-                )
-            else:
-                log.info("DeOnibus: BFF indisponível, usando browser")
-
-            # 2) Passada principal + retry por IP direto (fluxo centralizado)
-            return self._scrape_with_direct_retry(
-                session, self._scrape_camoufox, origin, destination, travel_date, url
-            )
-        except Exception as e:
-            log.error(f"DeOnibus: erro Camoufox: {e}")
-            session.report(timeout=True, zero_results=True)
-            return []
+            bff_kwargs={"passengers": self.passengers},
+            parse_kwargs={"booking_url": url},
+            browser_args=(url,),
+            label="DeOnibus",
+        )
 
     async def _search(self, origin: City, destination: City, travel_date: date) -> list[TripSegment]:
         """Async wrapper que roda a busca síncrona em thread separada."""
