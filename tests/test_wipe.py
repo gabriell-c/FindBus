@@ -76,6 +76,19 @@ def test_wipe_targets_lists_only_existing_paths(tmp_path: Path) -> None:
     assert names == ["scraper_cache.db"]  # pastas ainda inexistentes ficam fora
 
 
+def test_wipe_targets_covers_wal_sidecars(tmp_path: Path) -> None:
+    """14: em journal_mode=WAL um crash pode deixar -wal/-shm por trás —
+    o canal LGPD tem que cobrir os sidecars (o glob ``*.db`` sozinho não
+    pega; em close normal eles já somem — este é o caso de crash)."""
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "scraper_cache.db").write_bytes(b"")
+    (data / "scraper_cache.db-wal").write_bytes(b"")
+    (data / "scraper_cache.db-shm").write_bytes(b"")
+    names = [t.name for t in wipe_targets(data)]
+    assert set(names) == {"scraper_cache.db", "scraper_cache.db-wal", "scraper_cache.db-shm"}
+
+
 def test_cli_wipe_with_yes_flag_removes(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["findbus", "wipe", "--yes"])
     cli_entrypoint()

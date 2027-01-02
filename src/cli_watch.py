@@ -55,9 +55,11 @@ def _city_key(city, fallback_name: str) -> str:
 
 
 def _resolve_city(name: str):
-    from src.core.distance import CityRepository
+    # 16: singleton lazy do processo (src/cli_repo) — cada `watch add`
+    # não repaga os ~0,6 s de load do catálogo de 2,3 MB.
+    from src.cli_repo import get_city_repository
 
-    return CityRepository().resolve(name)
+    return get_city_repository().resolve(name)
 
 
 def _cache():
@@ -153,8 +155,8 @@ def _refresh_triple(cache, origin_key: str, dest_key: str, date_str: str) -> boo
               "Instale o extra de API: uv sync --extra backend (ou pip install -e '.[backend]').")
         return False
 
-    from src.core.distance import CityRepository
-    repo = CityRepository()
+    from src.cli_repo import get_city_repository
+    repo = get_city_repository()
     origin = repo.resolve(origin_key)
     destination = repo.resolve(dest_key)
     # A chave pode ser o slug canônico ("sao-paulo-sp") quando a cidade não

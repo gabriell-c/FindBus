@@ -84,8 +84,10 @@ def smart_prime_routes(db_path: Path, top: int = DEFAULT_TOP, *, now: float | No
     if not keys:
         return []
     if repo is None:
-        from src.core.distance import CityRepository
-        repo = CityRepository()
+        # 16: singleton lazy do processo (src/cli_repo) — não repaga o
+        # load do catálogo de 2,3 MB em cada chamada.
+        from src.cli_repo import get_city_repository
+        repo = get_city_repository()
     slug_index: dict[str, object] = {}
     for city in repo.cities:
         for field in type(city).model_fields:

@@ -141,8 +141,10 @@ def _prime_run(routes: list[tuple[str, str]], travel_date, force: bool) -> int:
         cache_module.cache.purge_expired()
         print("Prime: cache expirado purgado (--force) — reprocessando tudo.")
 
-    from src.core.distance import CityRepository
-    repo = CityRepository()
+    # 16: singleton lazy do processo (src/cli_repo) — cada `findbus prime`
+    # não repaga os ~0,6 s de load do catálogo de 2,3 MB.
+    from src.cli_repo import get_city_repository
+    repo = get_city_repository()
     enabled = backend_main.get_enabled_scrapers()
     if not enabled:
         print("Prime: nenhuma fonte habilitada em config/default_settings.yaml — nada para estocar.")
@@ -265,8 +267,11 @@ def _run_prime(args: list[str]) -> int:
 
 def wipe_targets(data_dir: Path) -> list[Path]:
     """Caminhos que o `findbus wipe` remove: estado stealth, perfis de browser,
-    caches SQLite (``data/*.db``), dumps de debug HTML (``data/*.html``),
-    logs (``data/*.log``) e a malha em cache (``data/malhas_cache.json``).
+    caches SQLite (``data/*.db``), sidecars WAL (``*.db-wal``/``*.db-shm`` —
+    14: em journal_mode=WAL um crash pode deixar o -wal com linhas não
+    checkpointed; o glob ``*.db`` sozinho não cobria), dumps de debug HTML
+    (``data/*.html``), logs (``data/*.log``) e a malha em cache
+    (``data/malhas_cache.json``).
 
     Só caminhos existentes entram na lista; o que é versionado
     (``data/cidades_brazil.json``, ``config/``) fica fora por construção.
@@ -281,7 +286,7 @@ def wipe_targets(data_dir: Path) -> list[Path]:
         data_dir / "browser_profile",
         data_dir / "malhas_cache.json",
     ]
-    for pattern in ("*.db", "*.html", "*.log"):
+    for pattern in ("*.db", "*.db-wal", "*.db-shm", "*.html", "*.log"):
         targets.extend(sorted(data_dir.glob(pattern)))
     return [t for t in targets if t.exists()]
 

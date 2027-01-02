@@ -9,12 +9,36 @@ import unicodedata
 import gzip
 import urllib.request
 from pathlib import Path
-from typing import Optional, List, Dict, Any
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 DATA_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "cidades_brazil.json"
 MALHAS_CACHE = Path(__file__).resolve().parent.parent.parent / "data" / "malhas_cache.json"
+
+# 13: o cache de malhas (~175 MB) fica em memória UMA vez por processo —
+# antes cada fetch_malha re-parseava o JSON inteiro (~9,5 s) e re-dumpava
+# o JSON inteiro com indent=2 (~47,5 s) por município novo.
+_MALHAS_MEM: dict | None = None
+_MALHAS_DIRTY = False
+
+
+def _malhas_cache() -> dict:
+    """Carrega o malhas_cache.json na memória UMA vez (lazy por processo)."""
+    global _MALHAS_MEM
+    if _MALHAS_MEM is None:
+        _MALHAS_MEM = load_cache(MALHAS_CACHE)
+    return _MALHAS_MEM
+
+
+def flush_malhas_cache() -> bool:
+    """Salva o cache de malhas NO DISCO UMA vez por refresh (13) — só
+    quando houve fetch novo (``_MALHAS_DIRTY``). Devolve se gravou."""
+    global _MALHAS_DIRTY
+    if _MALHAS_MEM is None or not _MALHAS_DIRTY:
+        return False
+    save_cache(MALHAS_CACHE, _MALHAS_MEM)
+    _MALHAS_DIRTY = False
+    return True
 
 
 def normalize_slug(text: str) -> str:
@@ -50,7 +74,7 @@ def estimate_population(ibge_id: str, nome: str, estado: str) -> int:
     return 80000
 
 
-def get_malha_centroid(malha_data: Dict) -> Optional[Dict]:
+def get_malha_centroid(malha_data: dict) -> dict | None:
     if not malha_data or 'features' not in malha_data or not malha_data['features']:
         return None
 
@@ -83,17 +107,17 @@ def get_malha_centroid(malha_data: Dict) -> Optional[Dict]:
     return {'lat': lat_sum / len(all_points), 'lon': lon_sum / len(all_points)}
 
 
-def load_cache(path: Path) -> Dict:
+def load_cache(path: Path) -> dict:
     if path.exists():
         try:
-            with open(path, "r", encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
             pass
     return {}
 
 
-def save_cache(path: Path, cache: Dict):
+def save_cache(path: Path, cache: dict):
     try:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(cache, f, ensure_ascii=False, indent=2)
@@ -101,15 +125,15 @@ def save_cache(path: Path, cache: Dict):
         print(f"Cache save error: {e}")
 
 
-def fetch_malha(ibge_id: str) -> Optional[Dict]:
-    """Fetch malha data with caching."""
+def fetch_malha(ibge_id: str) -> dict | None:
+    """Fetch malha data with caching (13: cache em memória, gravação 1x)."""
     url = f"https://servicodados.ibge.gov.br/api/v3/malhas/municipios/{ibge_id}?formato=application/vnd.geo+json"
 
-    # Check cache
-    cache = load_cache(MALHAS_CACHE)
+    cache = _malhas_cache()
     if ibge_id in cache:
         return cache[ibge_id]
 
+    global _MALHAS_DIRTY
     for attempt in range(3):
         try:
             req = urllib.request.Request(url, headers={'Accept-Encoding': 'gzip'})
@@ -120,9 +144,9 @@ def fetch_malha(ibge_id: str) -> Optional[Dict]:
                 else:
                     data = json.loads(raw)
                 cache[ibge_id] = data
-                save_cache(MALHAS_CACHE, cache)
+                _MALHAS_DIRTY = True
                 return data
-        except Exception as e:
+        except Exception:
             if attempt < 2:
                 time.sleep(1)
 
@@ -182,7 +206,7 @@ def main():
     success_coords = 0
     failed_coords = 0
 
-    for i, muni in enumerate(cities_to_process):
+    for muni in cities_to_process:
         ibge_id = str(muni['id'])
         nome = muni['nome']
 
@@ -245,6 +269,11 @@ def main():
 
         # Rate limiting
         time.sleep(0.1)
+
+    # 13: o cache de malhas vai a disco UMA vez aqui no fim do refresh
+    # (antes era um dump de ~47,5 s por município novo).
+    if flush_malhas_cache():
+        print(f"[Cache] {MALHAS_CACHE.name} atualizado ({len(_malhas_cache())} malhas)")
 
     # Final save
     with open(DATA_PATH, "w", encoding="utf-8") as f:

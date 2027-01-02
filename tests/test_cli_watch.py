@@ -65,6 +65,62 @@ def _city_key(name: str) -> str:
     return getattr(city, "slug_clickbus", None) or city.name
 
 
+# ---------------------------------------------------------------- singleton (16)
+
+
+def test_city_repository_singleton_lazy_and_process_local(monkeypatch):
+    """16: get_city_repository constrói NO 1º uso e REUSA a instância
+    (lazy por processo, padrão do backend/main.py:71) — cada `watch add`
+    não repaga o load do catálogo. O fake hermetiza a construção (zero
+    leitura de 2,3 MB)."""
+    import src.cli_repo as cli_repo
+
+    built: list[object] = []
+
+    class FakeRepo:
+        def __init__(self) -> None:
+            built.append(self)
+
+    monkeypatch.setattr(cli_repo, "CityRepository", FakeRepo)
+    monkeypatch.setattr(cli_repo, "_repo", None)
+
+    r1 = cli_repo.get_city_repository()
+    r2 = cli_repo.get_city_repository()
+    assert r1 is r2
+    assert len(built) == 1  # construiu UMA vez, mesmo com 2 chamadas
+
+
+def test_city_repository_singleton_reset_isolates(monkeypatch):
+    """16: _reset_city_repository derruba a instância (hermetic entre
+    suítes) e o próximo get reconstrói — o conftest de sessão continua
+    isolado sem conhecer o detalhe."""
+    import src.cli_repo as cli_repo
+
+    class FakeRepo:
+        pass
+
+    monkeypatch.setattr(cli_repo, "CityRepository", FakeRepo)
+    monkeypatch.setattr(cli_repo, "_repo", None)
+
+    r1 = cli_repo.get_city_repository()
+    cli_repo._reset_city_repository()
+    r2 = cli_repo.get_city_repository()
+    assert r2 is not r1  # reconstruiu após o reset
+
+
+def test_cli_watch_uses_singleton_not_fresh_repo(monkeypatch):
+    """16: o caminho da CLI (`_resolve_city`) vai pelo singleton — um
+    repo injetado em src.cli_repo._repo é o que a CLI usa (se a CLI
+    criasse um CityRepository() novo, o sentinel não seria visto)."""
+    import src.cli_repo as cli_repo
+    import src.cli_watch as cli_watch_mod
+
+    sentinel = SimpleNamespace(resolve=lambda name: "resolved")
+    monkeypatch.setattr(cli_repo, "_repo", sentinel)
+    assert cli_watch_mod._resolve_city("qualquer") == "resolved"
+    assert cli_repo.get_city_repository() is sentinel
+
+
 # ---------------------------------------------------------------- add
 
 

@@ -12,11 +12,10 @@ import time
 import sys
 import unicodedata
 import gzip
-import hashlib
 import urllib.request
 import urllib.parse
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Any
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -24,6 +23,32 @@ DATA_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "cidades_br
 CACHE_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "nominatim_cache.json"
 MALHAS_CACHE = Path(__file__).resolve().parent.parent.parent / "data" / "malhas_cache.json"
 SIDRA_CACHE = Path(__file__).resolve().parent.parent.parent / "data" / "sidra_cache.json"
+
+# 13: o cache de malhas (~175 MB) fica em memória UMA vez por processo —
+# antes cada fetch_ibge_malha re-parseava o JSON inteiro (~9,5 s) e
+# re-dumpava o JSON inteiro com indent=2 (~47,5 s) por município novo,
+# multiplicado por 5.555 municípios num refresh completo.
+_MALHAS_MEM: dict | None = None
+_MALHAS_DIRTY = False
+
+
+def _malhas_cache() -> dict:
+    """Carrega o malhas_cache.json na memória UMA vez (lazy por processo)."""
+    global _MALHAS_MEM
+    if _MALHAS_MEM is None:
+        _MALHAS_MEM = load_cache(MALHAS_CACHE)
+    return _MALHAS_MEM
+
+
+def flush_malhas_cache() -> bool:
+    """Salva o cache de malhas NO DISCO UMA vez por refresh (13) — só
+    quando houve fetch novo (``_MALHAS_DIRTY``). Devolve se gravou."""
+    global _MALHAS_DIRTY
+    if _MALHAS_MEM is None or not _MALHAS_DIRTY:
+        return False
+    save_cache(MALHAS_CACHE, _MALHAS_MEM)
+    _MALHAS_DIRTY = False
+    return True
 
 
 def normalize_slug(text: str) -> str:
@@ -67,20 +92,27 @@ def fetch_json(url: str, use_gzip: bool = False) -> Any:
     raise RuntimeError(f"Failed to fetch {url}")
 
 
-def fetch_ibge_municipios() -> List[Dict]:
+def fetch_ibge_municipios() -> list[dict]:
     """Fetch all Brazilian municipalities from IBGE."""
     print("[Fetch] Downloading from IBGE: https://servicodados.ibge.gov.br/api/v1/localidades/municipios")
     return fetch_json("https://servicodados.ibge.gov.br/api/v1/localidades/municipios", use_gzip=True)
 
 
-def fetch_ibge_malha(ibge_id: str) -> Optional[Dict]:
-    """Fetch municipality geometry from IBGE Malhas v3."""
+def fetch_ibge_malha(ibge_id: str) -> dict | None:
+    """Fetch municipality geometry from IBGE Malhas v3.
+
+    13: lê do cache em MEMÓRIA (carregado uma vez por processo) e só marca
+    dirty — a escrita no disco acontece UMA vez por refresh, em
+    ``flush_malhas_cache()`` (antes: ``load_cache`` ~9,5 s + ``save_cache``
+    ~47,5 s POR MUNICÍPIO, por arquivo de ~175 MB).
+    """
     url = f"https://servicodados.ibge.gov.br/api/v3/malhas/municipios/{ibge_id}?formato=application/vnd.geo+json"
-    cache = load_cache(MALHAS_CACHE)
+    cache = _malhas_cache()
 
     if ibge_id in cache:
         return cache[ibge_id]
 
+    global _MALHAS_DIRTY
     for attempt in range(3):
         try:
             with urllib.request.urlopen(url, timeout=30) as response:
@@ -90,7 +122,7 @@ def fetch_ibge_malha(ibge_id: str) -> Optional[Dict]:
                 else:
                     data = json.loads(raw)
                 cache[ibge_id] = data
-                save_cache(MALHAS_CACHE, cache)
+                _MALHAS_DIRTY = True
                 return data
         except Exception as e:
             print(f"[Malha] Attempt {attempt+1} failed for {ibge_id}: {e}")
@@ -99,7 +131,7 @@ def fetch_ibge_malha(ibge_id: str) -> Optional[Dict]:
     return None
 
 
-def fetch_sidra_population(ibge_id: str) -> Optional[int]:
+def fetch_sidra_population(ibge_id: str) -> int | None:
     """Fetch population from SIDRA table 4714."""
     cache = load_cache(SIDRA_CACHE)
 
@@ -129,7 +161,7 @@ def fetch_sidra_population(ibge_id: str) -> Optional[int]:
     return None
 
 
-def geocode_nominatim(city_name: str, state: str) -> Optional[Dict]:
+def geocode_nominatim(city_name: str, state: str) -> dict | None:
     """Fallback geocoding using Nominatim."""
     cache = load_cache(CACHE_PATH)
     query = f"{city_name}, {state}, Brazil"
@@ -162,18 +194,18 @@ def geocode_nominatim(city_name: str, state: str) -> Optional[Dict]:
     return None
 
 
-def load_cache(path: Path) -> Dict:
+def load_cache(path: Path) -> dict:
     """Load cache from file."""
     if path.exists():
         try:
-            with open(path, "r", encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
             pass
     return {}
 
 
-def save_cache(path: Path, cache: Dict):
+def save_cache(path: Path, cache: dict):
     """Save cache to file."""
     try:
         with open(path, "w", encoding="utf-8") as f:
@@ -182,7 +214,7 @@ def save_cache(path: Path, cache: Dict):
         print(f"[Cache] Error saving cache: {e}")
 
 
-def get_malha_centroid(malha_data: Dict) -> Optional[Dict]:
+def get_malha_centroid(malha_data: dict) -> dict | None:
     """Extract centroid from GeoJSON malha."""
     if not malha_data or 'features' not in malha_data or not malha_data['features']:
         return None
@@ -312,6 +344,11 @@ def main():
         }
 
         cities.append(city)
+
+    # 13: o cache de malhas vai a disco UMA vez aqui no fim do refresh
+    # (antes era um dump de ~47,5 s por município novo).
+    if flush_malhas_cache():
+        print(f"[Cache] {MALHAS_CACHE.name} atualizado ({len(_malhas_cache())} malhas)")
 
     # Save results
     with open(DATA_PATH, "w", encoding="utf-8") as f:
