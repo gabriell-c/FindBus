@@ -31,14 +31,20 @@ export default function Document() {
   return (
     <Html lang="pt-BR">
       <Head>
-        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-        {/* P5/PD-1 — PWA: manifest + ícone apple-touch (icons em public/icons,
-            gerados por scripts/generate_icons.py). */}
+        {/* L1 — logo da casa (arte do usuário, 2027-01): variantes em
+            public/logo/ (preto/branco croppadas p/ o header por tema; a
+            dourada gera os ícones via resampler stdlib — favicon 64,
+            apple-touch 180, PWA 192/512 em public/icons/). O dourado é o
+            accent da casa (token --gold): lê em aba clara E escura. */}
+        <link rel="icon" type="image/png" href="/logo/findbus-favicon-64.png" />
+        {/* P5/PD-1 — PWA: manifest + ícone apple-touch (ícones derivados da
+            logo dourada, 2027-01; antes eram genéricos de
+            scripts/generate_icons.py — script fica só de referência). */}
         <link rel="manifest" href="/manifest.webmanifest" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-        <link rel="apple-touch-icon" sizes="192x192" href="/icons/icon-192.png" />
+        <link rel="apple-touch-icon" sizes="180x180" href="/logo/findbus-apple-touch-180.png" />
         {isProduction ? (
           /* P5/DE-1 — CSP de produção: script externo, não inline. Sincrono
              de propósito (rode ANTES da 1ª pintura, sem flash de tema —

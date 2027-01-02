@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/gabriell-c/FindBus/main/webapp/public/logo/findbus-logo-dourado.png" width="150" alt="FindBus" />
+</p>
+
 # FindBus — Buscador Inteligente de Passagens de Ônibus
 
 > Encontre a melhor viagem de ônibus no Brasil. Compare preços entre operadores e descubra rotas com escala que custam **muito menos** que a viagem direta.
@@ -145,7 +149,7 @@ findbus/
 │   │   └── rotation_events.jsonl  # histórico de rotações (gerado)
 │   └── browser_profile/      # perfis por identidade (gerado, não versionado)
 ├── scripts/                  # one-shots versionados (dedup_cities.py, probes _probe_*.py, qa_manual_simulation.py, run_browser_test.py)
-└── tests/                    # suíte rápida (690, inclui os 19 do test_e2e.py hermético) + 6 `integration` (rede/browser) + 5 e2e manuais de browser; a webapp tem 162 testes próprios em 20 arquivos em `webapp/test/` (Vitest)
+└── tests/                    # suíte rápida (690, inclui os 19 do test_e2e.py hermético) + 6 `integration` (rede/browser) + 5 e2e manuais de browser; a webapp tem 163 testes próprios em 21 arquivos em `webapp/test/` (Vitest)
 ```
 
 **Relógio e fusos (UT-1/UT-2, `src/utc.py`):** as expirações de cache,
@@ -655,7 +659,7 @@ Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pag
 
 ## Testes
 
-O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 6 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **162 testes de componente da webapp (Vitest, em 20 arquivos)**. A suíte rápida cresce com o repositório (**690** testes em 01/01/2027, depois da onda 2027-01b — dashboard de preço + fix do Camoufox em caminho não-ASCII; antes era 683 na onda de otimizações O1–O20, 638 na onda T1–T31, e 386 antes disso); as contagens exatas ficam no CI/`docs/ci.md`.
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 6 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **163 testes de componente da webapp (Vitest, em 21 arquivos)**. A suíte rápida cresce com o repositório (**690** testes em 01/01/2027, depois da onda 2027-01b — dashboard de preço + fix do Camoufox em caminho não-ASCII; antes era 683 na onda de otimizações O1–O20, 638 na onda T1–T31, e 386 antes disso); as contagens exatas ficam no CI/`docs/ci.md`.
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 
@@ -746,6 +750,7 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 | **Onda T1–T31** | ✅ Concluído | **8/8 fontes BFF** (BusBud T14 + qpx BFF T15 reativada); dados aditivos `TripSegment` (T3) + guard FlixBus (T4); sentinela de drift BFF (T1) + métricas por fonte (T2) + validador multi-alvo do pool (T13); `price_history` (T7) / `prices/calendar` (T8) / combo ida&volta (T9) / `passengers` (T10) / `watches` (T11) / `price_conflict` (T12); CLI `status`/`report`/`cities` + `prime --smart` (T5/T6/T26/T27/T28); webapp URL state/favoritos/calendário/a11y/.ics/summary/code-split/`SourcesPanel`+métricas (T18–T25); hardening de deploy público (T30); cobertura no CI diário (T29); higiene hermeticidade (T31). Suíte rápida 386 → **638**; webapp 65 → **134** |
 | **Onda O1–O20 (otimizações)** | ✅ Concluído | Otimizações 2027-01: teto comum de timeout BFF (O1) + poll napi 30s (O5) + caches de processo (O6/O8) + reuso de sessão DataDome (O7); evento SSE `start` (O2) + hubs parciais no timeout (O3) + orçamento global ida&volta (O4); webapp: Poppins enxuta −54% de woff2 (O9), SW quota-isolado (O10), `memo(ResultCard)` (O11), retry transitório SSE (O12); dados: malhas 1 load/save (O13), SQLite WAL + 1 commit/scrape + GC 365d (O14/O15), singleton de `CityRepository` nas CLIs (O16); débito técnico: booking URL de fonte única (O17), fábrica de sentinela T1 (O18), `_bff_first_search` em `base.py` (O19); split do `backend/main.py` em `pipeline.py`+`endpoints.py` (O20). Suíte rápida 638 → **683**; webapp 134 → **141** |
 | **Onda 2027-01b (dashboard + Camoufox-dev)** | ✅ Concluído | **Dashboard de preço local** (D1–D5, `PriceHistory`): min-preço/dia em SVG puro com hover/tooltip + "menor na janela"/"viagem mais barata registrada"/tendência 7d — consome `GET /api/prices/history` (T7, dado LOCAL), fallback silencioso, a11y, i18n pt/en; rewrite do endpoint no `next.config.js`. **Camoufox em caminho não-ASCII** (C1): fix de descompressão seletiva do `values.dat` (`camoufox_fpgen.py`, hash validado pelo pin, `.zst` intactos, zero dep nova) + seção "Caminho browser" no `findbus doctor` + evidência de browser real (`test_camoufox_fpgen_integration.py`, `integration`; screenshots em `data/debug_camoufox_smoke/`). Suíte rápida 683 → **690**; webapp 141 → **162**; `integration` 4 → **6** |
+| **L1 — logo da casa (2027-01)** | ✅ Concluído | Branding: logo do usuário em 3 variantes (preto/dourado/branco, fundo transparente) em `webapp/public/logo/` — header troca preto/branco por tema (CSS-puro `[data-theme]`, padrão W-2); a dourada (accent `--gold`) gera favicon 64, apple-touch 180 e ícones PWA 192/512 (`public/icons/`, resampler stdlib, zero dep nova) + banner do README. Anteriores: favicon SVG genérico + ícones de `generate_icons.py` (script fica só de referência). Webapp 162 → **163** |
 | Cache | ✅ Funcional | SQLite (WAL + busy_timeout, GC de `price_history` 365d), TTL 6h, cache-first (expiração estocada em UTC-epoch) + tabelas aditivas `price_history`/`watches` |
 | API REST / Frontend | ✅ Funcionais | FastAPI (`backend/`, extra `backend`) + Next.js 16 (`webapp/`), CORS restrito a localhost (T30: abrível por env em deploy público) |
 

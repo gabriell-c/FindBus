@@ -822,10 +822,21 @@ export default function Home() {
         {/* ── HEADER ── */}
         <header className="flex items-center justify-between mb-12 animate-[fadeUp_.7s_ease-out]">
           <div className="flex items-center gap-3">
-            <div className="relative w-11 h-11 rounded-xl grid place-items-center overflow-hidden" style={{ background: 'var(--btn-bg)' }}>
-              <div className="absolute inset-0" style={{ background: 'linear-gradient(135deg, var(--gold-bg), transparent)' }} />
-              <div className="absolute inset-[1px] rounded-[10px]" style={{ border: '1px solid var(--line-2)' }} />
-              <span className="relative font-semibold text-[18px] tracking-tight" style={{ color: 'var(--gold)' }}>V</span>
+            {/* L1 — logo da casa (arte do usuário): variante segue o tema por
+                [data-theme] no globals.css (mesmo padrão W-2 do toggle — sem
+                estilo inline derivado de state, SSR/hidratação idênticos).
+                O nome da marca vai no wordmark ao lado, logo alt="" (decorativo).
+                <img> puro de propósito (sem next/image): a casa não usa o
+                optimizer (CSP img-src 'self' intacta) e a troca por tema é
+                display:none CSS-puro — o wrapper do next/image quebraria a
+                sobreposição 1:1 das duas variantes. */}
+            <div className="w-11 h-11">
+              {/* eslint-disable-next-line @next/next/no-img-element -- L1: ver comentário acima */}
+              <img src="/logo/findbus-logo-preto.png" alt=""
+                className="logo-brand-light w-11 h-11 object-contain" width={44} height={44} />
+              {/* eslint-disable-next-line @next/next/no-img-element -- L1: ver comentário acima */}
+              <img src="/logo/findbus-logo-branco.png" alt=""
+                className="logo-brand-dark w-11 h-11 object-contain" width={44} height={44} />
             </div>
             <div>
               <p className="text-[18px] font-semibold tracking-tight leading-none">FindBus</p>

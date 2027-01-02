@@ -203,8 +203,9 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - **Camoufox-dev (C1):** o fallback de browser que quebrava ANTES de qualquer rede na máquina de dev (venv sob `Área de Trabalho` — caminho não-ASCII): o fpgen abre `values.dat.zst` via a extensão nativa `indexed_zstd` (bytes de caminho UTF-8 lidos como ANSI pelo C runtime no Windows → `ValueError: Unable to create a ZSTDSeekContext`). Fix (classe A, zero dep nova) em `src/scrapers/stealth/camoufox_fpgen.py`: **descompressão seletiva do `values.dat`** (hash conferido contra o pin do camoufox `fpgen-model.json`; os 3 `.zst` ficam INTACTOS — exigência do guard `is_pinned`; `python -m fpgen decompress` é proibido: apaga os .zst e o guard re-baixa o modelo). Reaplicar após `uv sync` — a seção **"Caminho browser"** do `findbus doctor` (`collect_browser_fallback`, 100% hermetic) detecta a regressão. Evidência de browser real: `tests/test_camoufox_fpgen_integration.py` (2 testes `integration` — smoke about:blank + 1 busca real de FlixBus; screenshots em `data/debug_camoufox_smoke/`, gitignored). Executado em 01/01/2027: o browser sube e lê a página (o fix resolveu a ruptura); challenge da fonte na rota de evidência é sinal HONESTO (o BFF segue sendo o 1º caminho), não regressão do fix.
 - Contagens: suíte rápida 683 → **690** (onda +6 em `test_stealth_system.py`; fechamento pós-QA +1 doctor); webapp 141 → **162** (`price-history.test.tsx` +18; pós-QA +3 memo); `integration` 4 → **6** (+2 no smoke Camoufox).
 - **Fechamento pós-QA (revisão adversarial da onda):** (1) doctor "Caminho browser" — false-positive `needs_repair` em caminho ASCII (probe do indexed_zstd ok ⇒ reclassifica p/ `ok`; o quirk só quebra em não-ASCII no Windows); (2) chip renomeado de "Melhor dia p/ comprar" p/ **"Viagem mais barata registrada"** (travel_date do min global — dado histórico local, não recomendação de "quando comprar", i18n pt/en); (3) `PriceHistory` com **`memo()`** (não re-renderiza a cada lote SSE — mesma ref. de cidades salta a execução).
+- **L1 — logo da casa (2027-01, arte do usuário):** 3 variantes (preto/dourado/branco, fundo transparente; as de UI já croppadas p/ o bbox do conteúdo) em `webapp/public/logo/` — **header** de `pages/index.tsx` troca preto (tema claro) ↔ branco (tema escuro) por CSS-puro `[data-theme]` (padrão W-2; as `<img>` são decorativas, o nome vai no wordmark); a **dourada** (accent `--gold`) gera **favicon 64 + apple-touch 180 + ícones PWA 192/512** (`public/icons/`) por resampler de box em stdlib (zero dep nova) + banner do README. O favicon SVG genérico antigo saiu de `public/`; `scripts/generate_icons.py` fica só de referência. Teste hermetico: `webapp/test/logo-branding.test.tsx`.
 
-- Contagens atuais: suíte rápida **690** testes (inclui os 19 do hermético `test_e2e.py`) + 6 `integration` + 5 e2e manuais; webapp **162** testes Vitest em 20 arquivos (`webapp/test/`)
+- Contagens atuais: suíte rápida **690** testes (inclui os 19 do hermético `test_e2e.py`) + 6 `integration` + 5 e2e manuais; webapp **163** testes Vitest em 21 arquivos (`webapp/test/`)
 
 ## Hooks Configurados
 - **SessionEnd**: Roda testes core ao final de cada sessão
@@ -231,7 +232,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   `test_e2e_browser.py` (fluxo completo no browser, manual por padrão); o CI diário roda o
   fluxo offline com cache semeada (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
   + a checagem de fluxo do Next 16 (`tests/e2e_next16_flow_check.py`)
-- **Total: suíte rápida (690 testes, inclui os 19 do `test_e2e.py`) + 6 marcados `integration` (rede real / browser real — incl. os 2 do smoke Camoufox) + 5 testes no e2e de browser manual + 162 de componente da webapp (Vitest, 20 arquivos em `webapp/test/`)**
+- **Total: suíte rápida (690 testes, inclui os 19 do `test_e2e.py`) + 6 marcados `integration` (rede real / browser real — incl. os 2 do smoke Camoufox) + 5 testes no e2e de browser manual + 163 de componente da webapp (Vitest, 21 arquivos em `webapp/test/`)**
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`; `test_e2e.py` é hermético e **entra** no gate)
   - Componentes (webapp): `cd webapp && npm run test` (Vitest)
@@ -243,7 +244,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 ## CI
 - `.github/workflows/ci.yml` — jobs `fast` (ubuntu; suíte rápida + ruff), `fast-windows`
   (windows) e `webapp` (npm ci + next build + eslint + **Vitest** `npm run test` —
-  162 testes em 20 arquivos), a cada push/PR em `main`
+  163 testes em 21 arquivos), a cada push/PR em `main`
 - `.github/workflows/integration-daily.yml` — jobs `integration` (suíte de rede real;
   **T29 (2027-01): 2º passe instrumentado de cobertura CV-1 (`--cov=src` + artifact
   `coverage-report`) AGORA roda aqui**, ANTES da suíte de rede — uma falha de rede
