@@ -614,7 +614,7 @@ Há também a página de **aviso de privacidade** em [`/privacidade`](webapp/pag
 
 ## Testes
 
-O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **134 testes de componente da webapp (Vitest, em 18 arquivos)**. A suíte rápida cresce com o repositório (**638** testes em 01/01/2027, depois da onda T1–T31; antes era 386); as contagens exatas ficam no CI/`docs/ci.md`.
+O projeto possui **suíte rápida (mocks/lógica + contrato hermético) + 4 testes de integração + 5 testes e2e manuais de browser** — três níveis — mais **141 testes de componente da webapp (Vitest, em 19 arquivos)**. A suíte rápida cresce com o repositório (**683** testes em 01/01/2027, depois da onda de otimizações O1–O20; antes era 638 na onda T1–T31, e 386 antes disso); as contagens exatas ficam no CI/`docs/ci.md`.
 
 **Suíte rápida** (segundos — mocks e lógica pura; é o que o CI `fast` roda). O `test_e2e.py` (contrato do `/api/search` via TestClient, `safe_search` mockado, sem rede) **entra** nesta suíte; só o `test_e2e_browser.py` fica de fora (precisa de servidores + browser):
 
@@ -703,7 +703,8 @@ CI (jobs `fast` e `fast-windows`) roda a suíte rápida + ruff.
 | **Cobertura (CV-1)** | ✅ Concluído | passo instrumentado (`--cov=src`) **no job diário `integration` (T29, 2027-01)** + artifact `coverage-report` — medida observada, **não** gate |
 | **Onda BFF** | ✅ Concluído | 7/7 fontes com caminho BFF: FlixBus, DeOnibus, Buson e BlaBlaCar (módulos `*_bff.py` com curl_cffi, BFF 1ª + fallback browser intacto; ClickBus/Buser já tinham BFF; QueroPassagem já era HTTP direto); suíte rápida 302 → 386 |
 | **Onda T1–T31** | ✅ Concluído | **8/8 fontes BFF** (BusBud T14 + qpx BFF T15 reativada); dados aditivos `TripSegment` (T3) + guard FlixBus (T4); sentinela de drift BFF (T1) + métricas por fonte (T2) + validador multi-alvo do pool (T13); `price_history` (T7) / `prices/calendar` (T8) / combo ida&volta (T9) / `passengers` (T10) / `watches` (T11) / `price_conflict` (T12); CLI `status`/`report`/`cities` + `prime --smart` (T5/T6/T26/T27/T28); webapp URL state/favoritos/calendário/a11y/.ics/summary/code-split/`SourcesPanel`+métricas (T18–T25); hardening de deploy público (T30); cobertura no CI diário (T29); higiene hermeticidade (T31). Suíte rápida 386 → **638**; webapp 65 → **134** |
-| Cache | ✅ Funcional | SQLite, TTL 6h, cache-first (expiração estocada em UTC-epoch) + tabelas aditivas `price_history`/`watches` |
+| **Onda O1–O20 (otimizações)** | ✅ Concluído | Otimizações 2027-01: teto comum de timeout BFF (O1) + poll napi 30s (O5) + caches de processo (O6/O8) + reuso de sessão DataDome (O7); evento SSE `start` (O2) + hubs parciais no timeout (O3) + orçamento global ida&volta (O4); webapp: Poppins enxuta −54% de woff2 (O9), SW quota-isolado (O10), `memo(ResultCard)` (O11), retry transitório SSE (O12); dados: malhas 1 load/save (O13), SQLite WAL + 1 commit/scrape + GC 365d (O14/O15), singleton de `CityRepository` nas CLIs (O16); débito técnico: booking URL de fonte única (O17), fábrica de sentinela T1 (O18), `_bff_first_search` em `base.py` (O19); split do `backend/main.py` em `pipeline.py`+`endpoints.py` (O20). Suíte rápida 638 → **683**; webapp 134 → **141** |
+| Cache | ✅ Funcional | SQLite (WAL + busy_timeout, GC de `price_history` 365d), TTL 6h, cache-first (expiração estocada em UTC-epoch) + tabelas aditivas `price_history`/`watches` |
 | API REST / Frontend | ✅ Funcionais | FastAPI (`backend/`, extra `backend`) + Next.js 16 (`webapp/`), CORS restrito a localhost (T30: abrível por env em deploy público) |
 
 ---
