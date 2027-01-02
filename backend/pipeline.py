@@ -897,12 +897,16 @@ async def _execute_search(
                 _note_sources_pulada(_idx)
                 break
             try:
+                t_src = _time()
                 res = await asyncio.wait_for(run_direct(name, scraper), timeout=remaining)
             except TimeoutError:
                 logger.warning("[Search] direct phase exhausted the %ss global deadline mid-source; remaining source(s) skipped", deadline_s)
                 # M1: a fonte ATUAL estourou o deadline ("timeout"); as
                 # seguintes NUNCA rodaram ("pulada").
-                _note_source(name, "timeout", duracao_s=round(_time() - leg_start, 2))
+                # duracao_s é POR FONTE (desde o start dela, não do leg_start —
+                # no modo sequencial o tempo é cumulativo, e o monitor precisa
+                # diagnosticar "qual provedor é lento").
+                _note_source(name, "timeout", duracao_s=round(_time() - t_src, 2))
                 _note_sources_pulada(_idx + 1)
                 break
             _res_list = res if isinstance(res, list) else []
@@ -913,7 +917,8 @@ async def _execute_search(
                 # lote (mesmo filtro/formatter da fase paralela).
                 _lot = _format_direct_trips(filter_valid_trips(_res_list), date_str)
                 # M1: status da fonte no monitor (no-op sem sink/partial).
-                _note_source(name, "ok" if _lot else "zero", len(_lot), round(_time() - leg_start, 2))
+                # duracao_s por FONTE (desde t_src), não cumulativa p/ leg_start.
+                _note_source(name, "ok" if _lot else "zero", len(_lot), round(_time() - t_src, 2))
                 if on_direct_source_done is not None:
                     await on_direct_source_done(name, _lot)
     # M1: fim da fase de diretas — fecha a entrada do monitor na ordem
