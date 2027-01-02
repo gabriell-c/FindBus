@@ -199,11 +199,12 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 - **Split (O20):** `backend/main.py` (~1.962 linhas) → **`main.py` fino (app + middlewares/security + includes) + `pipeline.py` + `endpoints.py`**, com **re-exports íntegros** (as suítes importam de `backend.main`; zero mudança de contrato — SSE incl. o `start`, watches, calendário, T2/T7–T12, hardening T30).
 
 **Onda 2027-01b: Dashboard de Preco + Camoufox-dev (01/01/2027):**
-- **Webapp (D1–D5):** `PriceHistory` (`webapp/components/PriceHistory.tsx`) — dashboard de preço da perna IDA a partir do histórico LOCAL (`GET /api/prices/history`, T7; só leitura do SQLite, postura documentada): min/dia em barras SVG PURO + hover/tooltip + eixo BRL (D1), "menor na janela" + "melhor dia p/ comprar" + delta vs mediana (D2), tendência 7d vs 7d anteriores de COLETA (o chip some quando falta metade — D3), só monta na Home com resultados (a perna VOLTA fica fora de escopo, como a barra T20) + fallback silencioso 404/janela vazia/shape quebrado (D4), a11y `aria-busy`/`role="img"`/valores em texto visível (D5); i18n pt/en nos dois (dados BRL nunca traduzidos, regra da casa P5). Zero dependência nova. O rewrite de `/api/prices/history` no `next.config.js` é obrigatório: sem ele o fetch relativo 404a no servidor Next e o painel se escondia para sempre (o fallback silencioso mascararia o sintoma).
+- **Webapp (D1–D5):** `PriceHistory` (`webapp/components/PriceHistory.tsx`) — dashboard de preço da perna IDA a partir do histórico LOCAL (`GET /api/prices/history`, T7; só leitura do SQLite, postura documentada): min/dia em barras SVG PURO + hover/tooltip + eixo BRL (D1), "menor na janela" + "viagem mais barata registrada" (travel_date do min global — não é recomendação de "quando comprar") + delta vs mediana (D2), tendência 7d vs 7d anteriores de COLETA (o chip some quando falta metade — D3), só monta na Home com resultados (a perna VOLTA fica fora de escopo, como a barra T20) + fallback silencioso 404/janela vazia/shape quebrado (D4), a11y `aria-busy`/`role="img"`/valores em texto visível (D5); i18n pt/en nos dois (dados BRL nunca traduzidos, regra da casa P5). Zero dependência nova. O rewrite de `/api/prices/history` no `next.config.js` é obrigatório: sem ele o fetch relativo 404a no servidor Next e o painel se escondia para sempre (o fallback silencioso mascararia o sintoma).
 - **Camoufox-dev (C1):** o fallback de browser que quebrava ANTES de qualquer rede na máquina de dev (venv sob `Área de Trabalho` — caminho não-ASCII): o fpgen abre `values.dat.zst` via a extensão nativa `indexed_zstd` (bytes de caminho UTF-8 lidos como ANSI pelo C runtime no Windows → `ValueError: Unable to create a ZSTDSeekContext`). Fix (classe A, zero dep nova) em `src/scrapers/stealth/camoufox_fpgen.py`: **descompressão seletiva do `values.dat`** (hash conferido contra o pin do camoufox `fpgen-model.json`; os 3 `.zst` ficam INTACTOS — exigência do guard `is_pinned`; `python -m fpgen decompress` é proibido: apaga os .zst e o guard re-baixa o modelo). Reaplicar após `uv sync` — a seção **"Caminho browser"** do `findbus doctor` (`collect_browser_fallback`, 100% hermetic) detecta a regressão. Evidência de browser real: `tests/test_camoufox_fpgen_integration.py` (2 testes `integration` — smoke about:blank + 1 busca real de FlixBus; screenshots em `data/debug_camoufox_smoke/`, gitignored). Executado em 01/01/2027: o browser sube e lê a página (o fix resolveu a ruptura); challenge da fonte na rota de evidência é sinal HONESTO (o BFF segue sendo o 1º caminho), não regressão do fix.
-- Contagens: suíte rápida 683 → **689** (+6 em `test_stealth_system.py`); webapp 141 → **159** (`price-history.test.tsx`, +18); `integration` 4 → **6** (+2 no smoke Camoufox).
+- Contagens: suíte rápida 683 → **690** (onda +6 em `test_stealth_system.py`; fechamento pós-QA +1 doctor); webapp 141 → **162** (`price-history.test.tsx` +18; pós-QA +3 memo); `integration` 4 → **6** (+2 no smoke Camoufox).
+- **Fechamento pós-QA (revisão adversarial da onda):** (1) doctor "Caminho browser" — false-positive `needs_repair` em caminho ASCII (probe do indexed_zstd ok ⇒ reclassifica p/ `ok`; o quirk só quebra em não-ASCII no Windows); (2) chip renomeado de "Melhor dia p/ comprar" p/ **"Viagem mais barata registrada"** (travel_date do min global — dado histórico local, não recomendação de "quando comprar", i18n pt/en); (3) `PriceHistory` com **`memo()`** (não re-renderiza a cada lote SSE — mesma ref. de cidades salta a execução).
 
-- Contagens atuais: suíte rápida **689** testes (inclui os 19 do hermético `test_e2e.py`) + 6 `integration` + 5 e2e manuais; webapp **159** testes Vitest em 20 arquivos (`webapp/test/`)
+- Contagens atuais: suíte rápida **690** testes (inclui os 19 do hermético `test_e2e.py`) + 6 `integration` + 5 e2e manuais; webapp **162** testes Vitest em 20 arquivos (`webapp/test/`)
 
 ## Hooks Configurados
 - **SessionEnd**: Roda testes core ao final de cada sessão
@@ -230,7 +231,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
   `test_e2e_browser.py` (fluxo completo no browser, manual por padrão); o CI diário roda o
   fluxo offline com cache semeada (`tests/e2e_seed_cache.py` + `tests/test_e2e_seed_cache.py`)
   + a checagem de fluxo do Next 16 (`tests/e2e_next16_flow_check.py`)
-- **Total: suíte rápida (689 testes, inclui os 19 do `test_e2e.py`) + 6 marcados `integration` (rede real / browser real — incl. os 2 do smoke Camoufox) + 5 testes no e2e de browser manual + 159 de componente da webapp (Vitest, 20 arquivos em `webapp/test/`)**
+- **Total: suíte rápida (690 testes, inclui os 19 do `test_e2e.py`) + 6 marcados `integration` (rede real / browser real — incl. os 2 do smoke Camoufox) + 5 testes no e2e de browser manual + 162 de componente da webapp (Vitest, 20 arquivos em `webapp/test/`)**
   - Rápida: `python -m pytest tests/ -q --ignore=tests/test_e2e_browser.py`
     (o `addopts` do pyproject já exclui `integration`; `test_e2e.py` é hermético e **entra** no gate)
   - Componentes (webapp): `cd webapp && npm run test` (Vitest)
@@ -242,7 +243,7 @@ FindBus: Buscador local-first de passagens de ônibus com escala mais baratas.
 ## CI
 - `.github/workflows/ci.yml` — jobs `fast` (ubuntu; suíte rápida + ruff), `fast-windows`
   (windows) e `webapp` (npm ci + next build + eslint + **Vitest** `npm run test` —
-  159 testes em 20 arquivos), a cada push/PR em `main`
+  162 testes em 20 arquivos), a cada push/PR em `main`
 - `.github/workflows/integration-daily.yml` — jobs `integration` (suíte de rede real;
   **T29 (2027-01): 2º passe instrumentado de cobertura CV-1 (`--cov=src` + artifact
   `coverage-report`) AGORA roda aqui**, ANTES da suíte de rede — uma falha de rede

@@ -1354,6 +1354,33 @@ def test_collect_browser_fallback_states(tmp_path, monkeypatch):
     assert rep["camoufox"]["installed"] is False
 
 
+def test_collect_browser_fallback_probe_ok_reclassifies(tmp_path, monkeypatch):
+    """Guarda contra false-positive (revisão adversarial): em máquina onde o
+    indexed_zstd ABRE o .zst (caminho ASCII / fora do Windows, probe ok=True),
+    'values.dat ausente + .zst presentes' é o estado PINADO normal — a seção
+    reporta ok, não needs_repair."""
+    import src.scrapers.stealth.camoufox_fpgen as cf
+
+    empty_cache = tmp_path / "bin-cache"
+    data, pin, _ = _fake_fpgen_model(tmp_path)  # .zst em ordem, values.dat ausente
+    monkeypatch.setattr(
+        cf, "_probe_indexed_zstd",
+        lambda zst: {"attempted": True, "ok": True, "error": None},
+    )
+    rep = cf.collect_browser_fallback(
+        data_dir=data, pin_path=pin, binary_cache_dir=empty_cache,
+    )
+    assert rep["status"] == "ok"
+    assert rep["fpgen"]["status"] == "ok"
+    assert "estado normal" in rep["fpgen"]["note"]
+    # controle: SEM probe (hermetic, como o teste acima) segue needs_repair
+    rep2 = cf.collect_browser_fallback(
+        data_dir=data, pin_path=pin, binary_cache_dir=empty_cache,
+        probe_indexed_zstd=False,
+    )
+    assert rep2["status"] == "needs_repair"
+
+
 def test_doctor_browser_fallback_section(monkeypatch):
     """C2: collect() carrega a seção browser_fallback (JSON) e o print_report
     (texto) sobrevive — mesmo padrão dos testes de seção do doctor."""

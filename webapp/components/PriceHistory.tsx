@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { useI18n } from '../i18n';
 import { formatPriceDayLabel } from './DateGrid';
 
@@ -22,7 +22,7 @@ export interface PriceHistoryEntry {
   travel_date: string;
   /** Hora da COLETA (ms UTC). Semântica: gráfico/melhor-dia agrupam por
       travel_date; a TENDÊNCIA usa ts ("7d" = 7 dias de coleta, não de
-      viagem). Trocar um pelo outro gera "melhor dia" errado. */
+      viagem). Trocar um pelo outro gera a "viagem mais barata" errada. */
   ts: number;
   /** Menor preço do LOTE daquele scrape (BRL/pessoa). */
   min_price_brl: number;
@@ -114,8 +114,10 @@ export function perDayMin(entries: PriceHistoryEntry[]): PerDayPoint[] {
 }
 
 /**
- * "Melhor dia p/ comprar": o travel_date do min GLOBAL da janela.
- * Empate → a data mais ANTECIDA (determinístico).
+ * "Viagem mais barata registrada": o travel_date do min GLOBAL da janela.
+ * É a DATA DE PARTIDA da coleta mais barata — NÃO uma recomendação de
+ * "quando comprar" (o dado é histórico local, não cotação). Empate → a
+ * data mais ANTECIDA (determinístico).
  */
 export function bestDay(entries: PriceHistoryEntry[]): { date: string; price: number } | null {
   let best: { date: string; price: number } | null = null;
@@ -185,7 +187,7 @@ const PLOT_TOP = 28;
 const PLOT_H = 140;
 const PLOT_BOTTOM = 22; // rótulo de data sob a baseline
 
-export function PriceHistory({ origin, destination }: PriceHistoryProps) {
+export const PriceHistory = memo(function PriceHistoryView({ origin, destination }: PriceHistoryProps) {
   const { t } = useI18n();
   /* Chave estável de refetch (padrão DateGrid T20): só refetcha quando as
      CIDADES mudam; as MESMAS cidades não refetcham a cada render. */
@@ -441,4 +443,4 @@ export function PriceHistory({ origin, destination }: PriceHistoryProps) {
       </div>
     </section>
   );
-}
+});

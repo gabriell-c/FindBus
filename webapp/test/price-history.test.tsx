@@ -6,7 +6,8 @@
  *  - D1: min-preço por dia da janela (30 dias), barras + hover/tooltip,
  *    eixo Y em BRL;
  *  - D2: resumo "menor na janela" (valor + dia + delta vs mediana) e
- *    "melhor dia p/ comprar";
+ *    "viagem mais barata registrada" (travel_date do min global — não é
+ *    recomendação de "quando comprar", dado histórico local);
  *  - D3: tendência 7d vs 7d anteriores (coleta, não viagem) — subindo/
  *    caindo/estável, chip OCULTO quando falta uma das metades;
  *  - D4: encadeamento na Home — só renderiza com resultados; SEM dados/
@@ -18,7 +19,9 @@
  * 100% hermético: fetch mockado (mesmo padrão do date-grid-calendar.test
  *   — `jsonResponse` + `vi.stubGlobal('fetch')`), zero rede.
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { useState } from 'react';
+import type { ReactElement } from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import {
   PriceHistory,
@@ -137,7 +140,7 @@ describe('PriceHistory — render com dados (D1)', () => {
     expect(screen.getByText('Menor na janela: R$ 89,50 (12/02)')).toBeInTheDocument();
     expect(screen.getByText('vs mediana: -10%')).toBeInTheDocument();
     expect(screen.getByText('caindo')).toBeInTheDocument();
-    expect(screen.getByText('Melhor dia p/ comprar: 12/02')).toBeInTheDocument();
+    expect(screen.getByText('Viagem mais barata registrada: 12/02')).toBeInTheDocument();
     // Postura honesta (dado local, não cotação de mercado).
     expect(screen.getByText('dados locais das suas buscas')).toBeInTheDocument();
 
@@ -334,10 +337,10 @@ describe('PriceHistory — i18n EN (D3)', () => {
     expect(screen.getByText('Lowest in window: R$ 89,50 (12/02)')).toBeInTheDocument();
     expect(screen.getByText('vs median: -10%')).toBeInTheDocument();
     expect(screen.getByText('falling')).toBeInTheDocument();
-    expect(screen.getByText('Best day to buy: 12/02')).toBeInTheDocument();
+    expect(screen.getByText('Lowest recorded price: trip on 12/02')).toBeInTheDocument();
     expect(screen.getByText('local data from your searches')).toBeInTheDocument();
     // O chip em pt (a fonte da verdade) desapareceu com a troca de idioma.
-    expect(screen.queryByText('Melhor dia p/ comprar: 12/02')).toBeNull();
+    expect(screen.queryByText('Viagem mais barata registrada: 12/02')).toBeNull();
   });
 });
 
@@ -393,5 +396,69 @@ describe('Home — painel de preço no fluxo de busca (D4)', () => {
     await new Promise((r) => setTimeout(r, 0));
     const historyCalls = fn.mock.calls.filter((c) => String(c[0]).includes('/api/prices/history'));
     expect(historyCalls).toHaveLength(0);
+  });
+});
+
+/* ══════════════════ memo — o painel não re-renderiza a cada lote SSE ═══════ */
+
+describe('PriceHistory — memo (revisão adversarial)', () => {
+  type InnerFn = (props: { origin: string; destination: string }) => ReactElement;
+  const wrapper = PriceHistory as unknown as { $$typeof: symbol; type: InnerFn };
+  const originalInner = wrapper.type;
+  let innerSpy: ReturnType<typeof vi.fn<InnerFn>>;
+
+  // Pai que re-renderiza SEM mudar as cidades (lote SSE/tecla) e um controle
+  // que TROCA as cidades (re-render legítimo).
+  function Harness({ origin, destination }: { origin: string; destination: string }) {
+    const [tick, setTick] = useState(0);
+    const [dest, setDest] = useState(destination);
+    return (
+      <div>
+        <PriceHistory origin={origin} destination={dest} />
+        <button type="button" onClick={() => setTick((v) => v + 1)}>
+          pai re-renderiza {tick}
+        </button>
+        <button type="button" onClick={() => setDest('Belo Horizonte')}>
+          cidade nova
+        </button>
+      </div>
+    );
+  }
+
+  beforeEach(() => {
+    innerSpy = vi.fn(originalInner) as ReturnType<typeof vi.fn<InnerFn>>;
+    wrapper.type = innerSpy;
+    mockHistory(HIST_PAYLOAD);
+  });
+  afterEach(() => {
+    wrapper.type = originalInner;
+  });
+
+  it('o wrapper é React.memo', () => {
+    expect(wrapper.$$typeof).toBe(Symbol.for('react.memo'));
+    expect(typeof wrapper.type).toBe('function');
+  });
+
+  it('re-render do pai com a MESMA perna não reexecuta o componente', async () => {
+    render(<Harness origin="São Paulo" destination="Curitiba" />);
+    await screen.findByText('Preços da rota (últimos 30 dias)');
+    const afterMount = innerSpy.mock.calls.length;
+    expect(afterMount).toBeGreaterThan(0);
+
+    // Mesma perna (só o pai re-renderiza) → o memo salta a execução interna.
+    fireEvent.click(screen.getByText('pai re-renderiza 0'));
+    await waitFor(() => expect(screen.getByText('pai re-renderiza 1')).toBeInTheDocument());
+    expect(innerSpy.mock.calls.length).toBe(afterMount);
+  });
+
+  it('perna NOVA executa o componente (controle — o memo não trava refetch)', async () => {
+    render(<Harness origin="São Paulo" destination="Curitiba" />);
+    await screen.findByText('Preços da rota (últimos 30 dias)');
+    const afterMount = innerSpy.mock.calls.length;
+
+    fireEvent.click(screen.getByText('cidade nova'));
+    await waitFor(() =>
+      expect(innerSpy.mock.calls.length).toBeGreaterThan(afterMount),
+    );
   });
 });

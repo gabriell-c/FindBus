@@ -94,7 +94,7 @@ export const en: Messages = {
   'pricehist.loading': 'Loading price history…',
   'pricehist.minWindow': 'Lowest in window: R$ {price} ({day})',
   'pricehist.vsMedian': 'vs median: {delta}%',
-  'pricehist.bestDay': 'Best day to buy: {day}',
+  'pricehist.bestDay': 'Lowest recorded price: trip on {day}',
   'pricehist.trend.up': 'rising',
   'pricehist.trend.down': 'falling',
   'pricehist.trend.flat': 'stable',

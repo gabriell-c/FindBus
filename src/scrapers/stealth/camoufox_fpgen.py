@@ -245,6 +245,16 @@ def collect_browser_fallback(
     status = fpgen["status"]
     cause: str | None = None
     hint = fpgen["hint"]
+    if status == "needs_repair" and probe.get("ok") is True:
+        # indexed_zstd ABRE o .zst neste caminho (caminho ASCII ou fora do
+        # Windows): "values.dat ausente + .zst presentes" é o estado PINADO
+        # normal — nada a consertar (reclassifica o false-positive p/ o
+        # doctor não sugerir repair à toa em máquinas sem o quirk).
+        fpgen["status"] = "ok"
+        fpgen["hint"] = "nada a reparar: o fpgen lê o .zst direto neste caminho (o repair só é preciso em caminho não-ASCII no Windows)"
+        fpgen["note"] = "values.dat ausente é o estado normal aqui (probe do indexed_zstd passou); o quirk ZSTDSeekContext só quebra em caminhos não-ASCII no Windows"
+        status = "ok"
+        hint = fpgen["hint"]
     if status == "needs_repair":
         if probe.get("attempted") and not probe.get("ok"):
             cause = (f"indexed_zstd não abre o .zst neste caminho ({probe.get('error')}) — com "

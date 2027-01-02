@@ -94,7 +94,7 @@ export const pt = {
   'pricehist.loading': 'Carregando histórico de preços…',
   'pricehist.minWindow': 'Menor na janela: R$ {price} ({day})',
   'pricehist.vsMedian': 'vs mediana: {delta}%',
-  'pricehist.bestDay': 'Melhor dia p/ comprar: {day}',
+  'pricehist.bestDay': 'Viagem mais barata registrada: {day}',
   'pricehist.trend.up': 'subindo',
   'pricehist.trend.down': 'caindo',
   'pricehist.trend.flat': 'estável',
